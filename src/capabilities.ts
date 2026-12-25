@@ -6,12 +6,16 @@ export type DdlOperation =
   | "drop_table"
   | "addColumn"
   | "dropColumn"
-  | "renameColumn";
+  | "renameColumn"
+  | "create_index"
+  | "drop_index";
 export type IntrospectionOperation =
   | "show_schemas"
   | "show_tables"
   | "describe_table"
-  | "show_columns";
+  | "show_columns"
+  | "show_indexes";
+export type TableConstraintName = "primaryKey" | "unique";
 export type ColumnOptionName = "nullable" | "primaryKey" | "default";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
@@ -25,6 +29,17 @@ export interface FlavorCapabilities {
   readonly dropIfExists: boolean;
   readonly alterIfExists: boolean;
   readonly notNullAddRequiresDefault: boolean;
+  /** Table-level constraints accepted by CREATE TABLE. */
+  readonly tableConstraints: readonly TableConstraintName[];
+  /** Column types accepted in a table-level unique constraint. */
+  readonly uniqueTypes: readonly ColumnTypeName[];
+  readonly uniqueIndex: boolean;
+  /** False where the database accepts DESC but discards it. */
+  readonly indexDescending: boolean;
+  readonly createIndexIfNotExists: boolean;
+  readonly dropIndexIfExists: boolean;
+  /** Index names are scoped to a table, so DROP INDEX must name it. */
+  readonly dropIndexRequiresTable: boolean;
 }
 const types: ColumnTypeName[] = [
   "boolean",
@@ -45,12 +60,15 @@ const ddl: DdlOperation[] = [
   "addColumn",
   "dropColumn",
   "renameColumn",
+  "create_index",
+  "drop_index",
 ];
 const introspection: IntrospectionOperation[] = [
   "show_schemas",
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_indexes",
 ];
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
@@ -68,6 +86,13 @@ const common = {
   dropIfExists: true,
   alterIfExists: true,
   notNullAddRequiresDefault: false,
+  tableConstraints: ["primaryKey", "unique"] as TableConstraintName[],
+  uniqueTypes: types,
+  uniqueIndex: true,
+  indexDescending: true,
+  createIndexIfNotExists: true,
+  dropIndexIfExists: true,
+  dropIndexRequiresTable: false,
 };
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
@@ -75,12 +100,15 @@ export const flavorCapabilities = Object.freeze({
     dialect: "duckdb",
     operations: [...ddl, ...introspection],
     addColumnOptions: ["nullable", "default"],
+    // DuckDB parses DESC but stores the index without it.
+    indexDescending: false,
   }),
   postgres: capabilities({
     ...common,
     dialect: "postgres",
     operations: [...ddl, ...introspection],
     primaryKeyTypes: types.filter((t) => t !== "json"),
+    uniqueTypes: types.filter((t) => t !== "json"),
     addColumnOptions: options,
   }),
   sqlite: capabilities({
@@ -90,6 +118,7 @@ export const flavorCapabilities = Object.freeze({
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
+    uniqueTypes: ["boolean", "int32", "int64", "float64", "string"],
     addColumnOptions: ["nullable", "default"],
     alterIfExists: false,
     notNullAddRequiresDefault: true,
@@ -117,8 +146,20 @@ export const flavorCapabilities = Object.freeze({
       "date",
       "timestamp",
     ],
+    uniqueTypes: [
+      "boolean",
+      "int32",
+      "int64",
+      "float64",
+      "decimal",
+      "date",
+      "timestamp",
+    ],
     addColumnOptions: options,
     alterIfExists: false,
+    createIndexIfNotExists: false,
+    dropIndexIfExists: false,
+    dropIndexRequiresTable: true,
   }),
   awsTimestream: capabilities({
     dialect: "none",
@@ -132,6 +173,13 @@ export const flavorCapabilities = Object.freeze({
     dropIfExists: false,
     alterIfExists: false,
     notNullAddRequiresDefault: false,
+    tableConstraints: [],
+    uniqueTypes: [],
+    uniqueIndex: false,
+    indexDescending: false,
+    createIndexIfNotExists: false,
+    dropIndexIfExists: false,
+    dropIndexRequiresTable: false,
   }),
 });
 export class UnsupportedOperationError extends Error {

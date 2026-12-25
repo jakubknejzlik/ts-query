@@ -264,8 +264,8 @@ Use `Q.column(name)` for strict identifier quoting; plain field strings and
 functions your application intends to expose; omitting `functions` leaves function
 names unrestricted.
 
-The new builders return copies. `CreateTable`, `DropTable`, and `AlterTable`
-implement `toSQL`, `toJSON`, `serialize`, `clone`, `getOperationType`, and
+The new builders return copies. `CreateTable`, `DropTable`, `AlterTable`,
+`CreateIndex`, and `DropIndex` implement `toSQL`, `toJSON`, `serialize`, `clone`, `getOperationType`, and
 `getTableNames`. Typed accessors include `getTableName`, `getColumns`, `getAction`,
 `getIfExists`, and `getIfNotExists` where applicable. `walk` and `summarize` also
 support these nodes. Each ALTER node represents exactly one action; requesting a
@@ -291,9 +291,53 @@ New schema AST identifiers always pass the existing identifier grammar with
 additional restrictions: tables may be `name` or `schema.name`, columns and schema
 filters are unqualified, and `*`, `@`, SQL punctuation, and quotes are rejected.
 Validated components are always quoted, including names such as `NULL`. Duplicate
-columns (case-insensitive), multiple column primary keys, nullable primary keys,
+columns (case-insensitive), multiple column-level primary keys, nullable primary keys,
 and NULL defaults on non-null columns are rejected. These restrictions apply only
 to the new nodes; existing SELECT/CTAS/CVAS identifier behavior is unchanged.
+
+### Indexes and composite keys
+
+```ts
+Q.createIndex("users_email_uq")
+  .on("app.users")
+  .column("email")
+  .unique()
+  .ifNotExists()
+  .toSQL(Q.flavors.postgres);
+// CREATE UNIQUE INDEX IF NOT EXISTS "users_email_uq" ON "app"."users" ("email")
+Q.createIndex("orders_tenant_created")
+  .on("orders")
+  .column("tenant_id")
+  .column("created_at", "DESC");
+Q.dropIndex("users_email_uq", { on: "app.users", ifExists: true });
+Q.showIndexes("app.users");
+
+Q.createTable("members")
+  .column("tenant_id", T.int64(), { nullable: false })
+  .column("user_id", T.int64(), { nullable: false })
+  .column("email", T.string())
+  .primaryKey(["tenant_id", "user_id"])
+  .unique(["tenant_id", "email"]); // MySQL refuses T.string() keys, see below
+```
+
+- **Index names** are always unqualified. The schema comes from the table given to
+  `on`, and is rendered where each dialect expects it: on the table for
+  PostgreSQL, DuckDB and MySQL, on the index name for SQLite and for `DROP INDEX`.
+- **`dropIndex` without `on`** throws on MySQL, which needs the table. Elsewhere the
+  database resolves the unqualified name itself.
+- **Authorization:** only MySQL verifies that a dropped index belongs to the `on`
+  table; other databases use just its schema. Without `on`, `getTableNames()` is
+  empty. For untrusted requests, authorize `getIndexName()` too, not only tables.
+- **Keys** may only name columns that are already defined, spelled identically.
+  Table-level primary key columns are rendered `NOT NULL`; explicitly nullable ones,
+  or a second primary key, are rejected. `unique` can be called repeatedly.
+- **DuckDB** accepts `DESC` in `CREATE INDEX` but discards it, so ts-query refuses it.
+  While a table has an index, DuckDB 2.0 allows ADD COLUMN but fails DROP and RENAME
+  COLUMN on any column with a dependency error; drop the index first.
+- **MySQL** cannot index TEXT or JSON columns without a prefix length. Composite and
+  unique keys on `T.string()`/`T.json()` therefore throw. `createIndex` does not know
+  column types, so there MySQL itself reports the error. `dropIndex("PRIMARY")` is
+  refused, because MySQL would drop the primary key.
 
 ### Capability matrix
 
@@ -316,7 +360,12 @@ feature of the underlying database.
 | CREATE single-column PK               | All types           | All except json | All supported types                     | All except string/json           | No         |
 | ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except string/json | No         |
 | ADD single-column PK                  | No                  | All except json | No                                      | All except string/json           | No         |
-| All four introspection requests       | Yes                 | Yes             | No                                      | No                               | No         |
+| Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                              | No         |
+| Table-level PK / unique types         | All types           | All except json | All supported types                     | All except string/json           | None       |
+| CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table     | No         |
+| Index column DESC                     | No                  | Yes             | Yes                                     | Yes                              | No         |
+| Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                               | No         |
+| All five introspection requests       | Yes                 | Yes             | No                                      | No                               | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -336,10 +385,15 @@ Support is checked against the documented syntax for
 [SQLite CREATE](https://www.sqlite.org/lang_createtable.html),
 [SQLite ALTER](https://www.sqlite.org/lang_altertable.html),
 [MySQL CREATE](https://dev.mysql.com/doc/refman/8.4/en/create-table.html),
-[MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html), and
+[MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html),
+[DuckDB indexes](https://duckdb.org/docs/2.0/sql/statements/create_index),
+[PostgreSQL indexes](https://www.postgresql.org/docs/current/sql-createindex.html),
+[SQLite indexes](https://www.sqlite.org/lang_createindex.html),
+[MySQL indexes](https://dev.mysql.com/doc/refman/8.4/en/create-index.html), and
 [MySQL defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html).
 Generated SQL is unit-tested for every supported flavor. DuckDB and PostgreSQL
-also have in-memory execution tests; MySQL has no execution adapter in this repo.
+also have in-memory execution tests, and index and key SQL is executed on SQLite
+too; MySQL has no execution adapter in this repo.
 The DuckDB devDependency uses platform-specific prebuilt Node-API binaries;
 loading/querying was verified on Node 20, 22, 24, 25 and 26 on macOS arm64.
 
@@ -350,6 +404,7 @@ const schemas = Q.showSchemas();
 const tables = Q.showTables({ schema: "main" }); // schema is optional
 const description = Q.describeTable("main.events");
 const columns = Q.showColumns("main.events");
+const indexes = Q.showIndexes("main.events");
 
 columns.toJSON(); // { type: "show_columns", tableName: "main.events" }
 columns.getTableName(); // "main.events"
@@ -357,7 +412,7 @@ tables.getSchema(); // "main"
 columns.toSQL(Q.flavors.duckdb); // an information_schema.columns SELECT
 ```
 
-`ShowSchemas`, `ShowTables`, `DescribeTable`, and `ShowColumns` are distinct
+`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, and `ShowIndexes` are distinct
 serializable node classes with `clone`, typed accessors, and a plain `toJSON()`
 request shape. DuckDB and PostgreSQL render information_schema queries:
 ShowSchemas returns `schema_name`; ShowTables returns `table_schema`, `table_name`,
@@ -367,6 +422,11 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_database()`. Tables/columns also use the supplied schema or
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
+ShowIndexes reads `duckdb_indexes()` or `pg_catalog`, because information_schema has
+no index view. It returns one row per index, ordered by name: `index_name`,
+`is_unique`, `is_primary`, and `definition` (the dialect's CREATE INDEX text).
+PostgreSQL includes the indexes that back primary keys and unique constraints;
+DuckDB lists only indexes made with CREATE INDEX.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
@@ -398,7 +458,7 @@ Q.deserialize(ddl, { allowedNodes: ["create_table"], allowRaw: false });
 kinds** at every query edge: `SelectQuery`, `InsertMutation`, `UpdateMutation`,
 `DeleteMutation`, existing `ctas`/`cvas`, and the exported `schemaNodeKinds`
 (`create_table`, `drop_table`, `alter_table`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`). These snake_case values also identify the new
+`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`). These snake_case values also identify the new
 `MetadataOperationType` members returned by `getOperationType()` and `summarize().kind`.
 Conditions, expressions and tables continue to use
 the existing `allowRaw`, `functions`, identifier, and depth guards. An empty
@@ -407,7 +467,7 @@ allowlist denies all query nodes. For example, CTAS requires both `ctas` and
 introspection nodes always require explicit inclusion**, even with `allowRaw: true`.
 
 New nodes always validate every field and reject unknown properties at the
-root, column, type, options, default, and ALTER-action levels. Their public
+root, column, type, options, default, index-column, and ALTER-action levels. Their public
 `fromJSON` factories also validate structure; those factories are trusted AST
 construction entry points, not authorization gates. Only `Q.deserialize` enforces
 `allowedNodes`. Supported wire versions remain unversioned and `v: 1`, including
@@ -424,13 +484,16 @@ Completed:
 - DuckDB flavor: quoting, `$n` bindings, LIMIT/OFFSET, ILIKE, literals, legacy expression parsing, and the function translations described above.
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
-- Four declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
+- CREATE/DROP INDEX with per-column direction, table-level composite primary keys and unique constraints.
+- Five declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
-- Indexes; composite PKs and constraints beyond single-column PK; ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
+- Text keys and indexes on MySQL (bounded string type or prefix length); partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
+- Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
+- ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
 - Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
@@ -439,7 +502,11 @@ Deferred:
 
 Type-level changes: the widened `MetadataOperationType` enum and `GuardQuery`
 union can break exhaustive `switch` statements (including `never` checks).
-Consumers must handle the new DDL and introspection cases.
+Consumers must handle the new DDL and introspection cases, including `create_index`,
+`drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
+(`tableConstraints`, `uniqueTypes`, `uniqueIndex`, `indexDescending`,
+`createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
+capability objects must add them to compile; at runtime, missing ones fail closed.
 
 Existing public exports, required `ISQLFlavor` members, CTAS/CVAS API,
 SQL/serialization, v1 format, and default deserialization behavior for existing

@@ -1,4 +1,4 @@
-import { CreateTable, AlterTable } from "./DDL";
+import { CreateTable, AlterTable, CreateIndex } from "./DDL";
 import { SchemaNode } from "./SchemaNode";
 import {
   Condition,
@@ -202,7 +202,7 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
       node
         .getTableNames()
         .forEach((name) => visitor.onTable?.(name, undefined, depth));
-      if (node instanceof CreateTable)
+      if (node instanceof CreateTable || node instanceof CreateIndex)
         node.getColumns().forEach((c) => column(c.name));
       if (node instanceof AlterTable) {
         const action = node.getAction();

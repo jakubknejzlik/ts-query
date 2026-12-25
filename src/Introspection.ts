@@ -3,7 +3,7 @@ import { SchemaNode } from "./SchemaNode";
 import { toSQLWithBindings, SQLWithBindings } from "./bindings";
 import { ISQLFlavor } from "./Flavor";
 import { MySQLFlavor } from "./flavors/mysql";
-import { requireCapability } from "./capabilities";
+import { UnsupportedOperationError, requireCapability } from "./capabilities";
 import { ddlIdentifier, ddlObject, invalidDdl } from "./ddl-types";
 import { MetadataOperationType, OperationType } from "./interfaces";
 import { validateSchemaNode } from "./schema-validation";
@@ -89,16 +89,28 @@ abstract class TableIntrospection extends IntrospectionNode {
   getTableNames(): string[] {
     return [this.tableName];
   }
-  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
-    validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
+  /** Render schema and table filters in SQL occurrence order. */
+  protected tableFilter(
+    flavor: ISQLFlavor,
+    schemaColumn: string,
+    tableColumn: string
+  ): string {
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
     return (
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
+      `${schemaColumn} = ` +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
-      ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+      ` AND ${tableColumn} = ${flavor.escapeValue(name)}`
+    );
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    requireCapability(flavor, this.toJSON().type);
+    return (
+      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND " +
+      this.tableFilter(flavor, "table_schema", "table_name") +
+      " ORDER BY ordinal_position"
     );
   }
 }
@@ -137,5 +149,40 @@ export class ShowColumns extends TableIntrospection {
     if (node.type !== OperationType.SHOW_COLUMNS)
       invalidDdl("Expected ShowColumns");
     return new ShowColumns(node.tableName);
+  }
+}
+/** information_schema has no index view, so each dialect reads its own catalog. */
+export class ShowIndexes extends TableIntrospection {
+  clone(): ShowIndexes {
+    return new ShowIndexes(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_INDEXES;
+  }
+  toJSON() {
+    return { type: OperationType.SHOW_INDEXES, tableName: this.getTableName() };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_indexes");
+    if (dialect === "duckdb")
+      return (
+        "SELECT index_name, is_unique, is_primary, sql AS definition FROM duckdb_indexes() WHERE database_name = current_database() AND " +
+        this.tableFilter(flavor, "schema_name", "table_name") +
+        " ORDER BY index_name"
+      );
+    if (dialect === "postgres")
+      return (
+        "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE " +
+        this.tableFilter(flavor, "n.nspname", "t.relname") +
+        " ORDER BY i.relname"
+      );
+    throw new UnsupportedOperationError("show_indexes");
+  }
+  static fromJSON(node: any): ShowIndexes {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_INDEXES)
+      invalidDdl("Expected ShowIndexes");
+    return new ShowIndexes(node.tableName);
   }
 }

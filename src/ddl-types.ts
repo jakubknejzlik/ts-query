@@ -34,6 +34,15 @@ export interface ColumnDefinition {
   readonly dataType: ColumnType;
   readonly options: Readonly<ColumnOptions>;
 }
+export type IndexDirection = "ASC" | "DESC";
+export interface IndexColumn {
+  readonly name: string;
+  readonly direction: IndexDirection;
+}
+export interface TableConstraints {
+  readonly primaryKey?: readonly string[];
+  readonly unique?: readonly (readonly string[])[];
+}
 export const invalidDdl = (message: string): never => {
   throw new DeserializeError("invalid_node", message);
 };
@@ -143,6 +152,29 @@ export function columnDefinition(
         : { default: Object.freeze({ ...options.default }) }),
     }),
   });
+}
+export function indexColumn(
+  name: string,
+  direction: IndexDirection = "ASC"
+): IndexColumn {
+  ddlIdentifier(name);
+  if (direction !== "ASC" && direction !== "DESC")
+    invalidDdl("Index direction must be ASC or DESC");
+  return Object.freeze({ name, direction });
+}
+/** Column names are compared case-insensitively, as in most databases. */
+export function hasDuplicateNames(names: readonly string[]): boolean {
+  return new Set(names.map((n) => n.toLowerCase())).size !== names.length;
+}
+export function columnNames(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || !value.length)
+    invalidDdl("A key requires a non-empty array of column names");
+  const names = Array.from(value as unknown[], (name) => {
+    ddlIdentifier(name);
+    return name;
+  });
+  if (hasDuplicateNames(names)) invalidDdl("Duplicate column name in key");
+  return Object.freeze(names);
 }
 function type(kind: Exclude<ColumnTypeName, "decimal">): ColumnType {
   return Object.freeze({ kind });

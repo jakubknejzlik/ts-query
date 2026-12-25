@@ -14,9 +14,15 @@ import {
   ColumnOptions,
   ColumnType,
   DdlLiteral,
+  IndexColumn,
+  IndexDirection,
+  TableConstraints,
   columnDefinition,
+  columnNames,
   ddlIdentifier,
   ddlObject,
+  hasDuplicateNames,
+  indexColumn,
   invalidDdl,
 } from "./ddl-types";
 import {
@@ -113,7 +119,8 @@ function columnSQL(
   column: ColumnDefinition,
   flavor: ISQLFlavor,
   caps: FlavorCapabilities,
-  adding: boolean
+  adding: boolean,
+  inPrimaryKey = false
 ): string {
   const { name, dataType, options } = column;
   requireOption(caps.types.includes(dataType.kind), `type.${dataType.kind}`);
@@ -155,7 +162,7 @@ function columnSQL(
   requireOption(!!sqlType, `type.${dataType.kind}`);
   return (
     `${identifierSQL(name, caps)} ${sqlType}` +
-    (options.nullable === false || options.primaryKey
+    (options.nullable === false || options.primaryKey || inPrimaryKey
       ? " NOT NULL"
       : options.nullable === true
       ? " NULL"
@@ -170,10 +177,12 @@ function columnSQL(
 export class CreateTable extends DdlNode {
   private readonly columns: readonly ColumnDefinition[];
   private readonly flag: boolean;
+  private readonly constraints: TableConstraints;
   constructor(
     private readonly tableName: string,
     options: { ifNotExists?: boolean } = {},
-    columns: readonly ColumnDefinition[] = []
+    columns: readonly ColumnDefinition[] = [],
+    constraints: TableConstraints = {}
   ) {
     super();
     ddlIdentifier(tableName, true);
@@ -183,32 +192,65 @@ export class CreateTable extends DdlNode {
     this.columns = Object.freeze(
       columns.map((c) => columnDefinition(c.name, c.dataType, c.options))
     );
+    ddlObject(constraints, ["primaryKey", "unique"]);
+    this.constraints = Object.freeze({
+      ...(constraints.primaryKey === undefined
+        ? {}
+        : { primaryKey: columnNames(constraints.primaryKey) }),
+      ...(constraints.unique === undefined
+        ? {}
+        : { unique: Object.freeze(constraints.unique.map(columnNames)) }),
+    });
+  }
+  private with(changes: {
+    ifNotExists?: boolean;
+    columns?: readonly ColumnDefinition[];
+    constraints?: TableConstraints;
+  }): CreateTable {
+    return new CreateTable(
+      this.tableName,
+      { ifNotExists: changes.ifNotExists ?? this.flag },
+      changes.columns ?? this.columns,
+      { ...this.constraints, ...changes.constraints }
+    );
   }
   column(
     name: string,
     dataType: ColumnType,
     options: ColumnOptions = {}
   ): CreateTable {
-    const result = new CreateTable(this.tableName, { ifNotExists: this.flag }, [
-      ...this.columns,
-      columnDefinition(name, dataType, options),
-    ]);
+    const result = this.with({
+      columns: [...this.columns, columnDefinition(name, dataType, options)],
+    });
+    validateSchemaNode(result.toJSON());
+    return result;
+  }
+  /** Table-level primary key; its columns must already be defined. */
+  primaryKey(columns: readonly string[]): CreateTable {
+    if (this.constraints.primaryKey)
+      invalidDdl("CREATE TABLE accepts one primary key");
+    const result = this.with({
+      constraints: { primaryKey: columnNames(columns) },
+    });
+    validateSchemaNode(result.toJSON());
+    return result;
+  }
+  /** Adds a unique constraint; its columns must already be defined. */
+  unique(columns: readonly string[]): CreateTable {
+    const result = this.with({
+      constraints: {
+        unique: [...this.getUniqueConstraints(), columnNames(columns)],
+      },
+    });
     validateSchemaNode(result.toJSON());
     return result;
   }
   ifNotExists(value = true): CreateTable {
-    return new CreateTable(
-      this.tableName,
-      { ifNotExists: value },
-      this.columns
-    );
+    booleanFlag(value);
+    return this.with({ ifNotExists: value });
   }
   clone(): CreateTable {
-    return new CreateTable(
-      this.tableName,
-      { ifNotExists: this.flag },
-      this.columns
-    );
+    return this.with({});
   }
   getTableName(): string {
     return this.tableName;
@@ -218,6 +260,16 @@ export class CreateTable extends DdlNode {
   }
   getColumns(): readonly ColumnDefinition[] {
     return this.columns;
+  }
+  /** Primary key columns, whether declared on the table or on a column. */
+  getPrimaryKey(): readonly string[] {
+    return (
+      this.constraints.primaryKey ??
+      this.columns.filter((c) => c.options.primaryKey).map((c) => c.name)
+    );
+  }
+  getUniqueConstraints(): readonly (readonly string[])[] {
+    return this.constraints.unique ?? [];
   }
   getIfNotExists(): boolean {
     return this.flag;
@@ -231,19 +283,48 @@ export class CreateTable extends DdlNode {
       tableName: this.tableName,
       columns: this.columns,
       ifNotExists: this.flag,
+      // Absent when unused, so existing payloads keep their exact bytes.
+      ...this.constraints,
     };
+  }
+  private constraintSQL(
+    kind: "primaryKey" | "unique",
+    names: readonly string[],
+    caps: FlavorCapabilities
+  ): string {
+    requireOption(
+      !!caps.tableConstraints?.includes(kind),
+      `create_table.${kind}`
+    );
+    const types = kind === "unique" ? caps.uniqueTypes : caps.primaryKeyTypes;
+    for (const { name, dataType } of this.columns)
+      if (names.includes(name))
+        requireOption(
+          !!types?.includes(dataType.kind),
+          `${kind}.${dataType.kind}`
+        );
+    return `${kind === "unique" ? "UNIQUE" : "PRIMARY KEY"} (${names
+      .map((name) => identifierSQL(name, caps))
+      .join(", ")})`;
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
     const caps = requireCapability(flavor, "create_table");
     if (this.flag)
       requireOption(caps.createIfNotExists, "CreateTable.ifNotExists");
+    const { primaryKey, unique = [] } = this.constraints;
+    // NOT NULL is explicit because SQLite allows NULL in table-level keys.
+    const parts = this.columns.map((c) =>
+      columnSQL(c, flavor, caps, false, primaryKey?.includes(c.name))
+    );
+    if (primaryKey)
+      parts.push(this.constraintSQL("primaryKey", primaryKey, caps));
+    for (const names of unique)
+      parts.push(this.constraintSQL("unique", names, caps));
     return `CREATE TABLE ${this.flag ? "IF NOT EXISTS " : ""}${identifierSQL(
       this.tableName,
       caps
-    )} (${this.columns
-      .map((c) => columnSQL(c, flavor, caps, false))
-      .join(", ")})`;
+    )} (${parts.join(", ")})`;
   }
   static fromJSON(node: any): CreateTable {
     validateSchemaNode(node);
@@ -252,7 +333,8 @@ export class CreateTable extends DdlNode {
     return new CreateTable(
       node.tableName,
       { ifNotExists: node.ifNotExists },
-      node.columns
+      node.columns,
+      { primaryKey: node.primaryKey, unique: node.unique }
     );
   }
 }
@@ -422,5 +504,250 @@ export class AlterTable extends DdlNode {
       { ifExists: node.ifExists },
       node.action
     );
+  }
+}
+
+/** Split a validated table name; index names share the table's schema. */
+function splitTableName(tableName: string): { schema?: string; name: string } {
+  const parts = tableName.split(".");
+  return parts.length === 2
+    ? { schema: parts[0], name: parts[1] }
+    : { name: parts[0] };
+}
+function qualifiedIndexSQL(
+  indexName: string,
+  tableName: string | undefined,
+  caps: FlavorCapabilities
+): string {
+  const schema =
+    tableName === undefined ? undefined : splitTableName(tableName).schema;
+  return identifierSQL(schema ? `${schema}.${indexName}` : indexName, caps);
+}
+export interface CreateIndexOptions {
+  on?: string;
+  unique?: boolean;
+  ifNotExists?: boolean;
+}
+export class CreateIndex extends DdlNode {
+  private readonly tableName?: string;
+  private readonly columns: readonly IndexColumn[];
+  private readonly uniqueFlag: boolean;
+  private readonly flag: boolean;
+  constructor(
+    private readonly indexName: string,
+    options: CreateIndexOptions = {},
+    columns: readonly IndexColumn[] = []
+  ) {
+    super();
+    ddlIdentifier(indexName);
+    ddlObject(options, ["on", "unique", "ifNotExists"]);
+    if (options.on !== undefined) ddlIdentifier(options.on, true);
+    this.tableName = options.on;
+    this.uniqueFlag = options.unique === undefined ? false : options.unique;
+    booleanFlag(this.uniqueFlag);
+    this.flag = options.ifNotExists === undefined ? false : options.ifNotExists;
+    booleanFlag(this.flag);
+    this.columns = Object.freeze(
+      columns.map((c) => indexColumn(c.name, c.direction))
+    );
+    if (hasDuplicateNames(this.columns.map((c) => c.name)))
+      invalidDdl("Duplicate index column name");
+  }
+  private with(
+    options: CreateIndexOptions,
+    columns: readonly IndexColumn[] = this.columns
+  ): CreateIndex {
+    return new CreateIndex(
+      this.indexName,
+      {
+        on: this.tableName,
+        unique: this.uniqueFlag,
+        ifNotExists: this.flag,
+        ...options,
+      },
+      columns
+    );
+  }
+  on(tableName: string): CreateIndex {
+    ddlIdentifier(tableName, true);
+    return this.with({ on: tableName });
+  }
+  column(name: string, direction: IndexDirection = "ASC"): CreateIndex {
+    return this.with({}, [...this.columns, indexColumn(name, direction)]);
+  }
+  unique(value = true): CreateIndex {
+    return this.with({ unique: value });
+  }
+  ifNotExists(value = true): CreateIndex {
+    return this.with({ ifNotExists: value });
+  }
+  clone(): CreateIndex {
+    return this.with({});
+  }
+  getIndexName(): string {
+    return this.indexName;
+  }
+  getTableName(): string | undefined {
+    return this.tableName;
+  }
+  getTableNames(): string[] {
+    return this.tableName === undefined ? [] : [this.tableName];
+  }
+  getColumns(): readonly IndexColumn[] {
+    return this.columns;
+  }
+  getUnique(): boolean {
+    return this.uniqueFlag;
+  }
+  getIfNotExists(): boolean {
+    return this.flag;
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.CREATE_INDEX;
+  }
+  toJSON() {
+    return {
+      type: OperationType.CREATE_INDEX,
+      indexName: this.indexName,
+      tableName: this.tableName,
+      columns: this.columns,
+      unique: this.uniqueFlag,
+      ifNotExists: this.flag,
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const caps = requireCapability(flavor, "create_index");
+    if (this.uniqueFlag) requireOption(caps.uniqueIndex, "CreateIndex.unique");
+    if (this.flag)
+      requireOption(caps.createIndexIfNotExists, "CreateIndex.ifNotExists");
+    if (this.columns.some((c) => c.direction === "DESC"))
+      requireOption(caps.indexDescending, "CreateIndex.descending");
+    const tableName = this.tableName!;
+    // SQLite qualifies the index name; the others qualify the table name.
+    const sqlite = caps.dialect === "sqlite";
+    const index = sqlite
+      ? qualifiedIndexSQL(this.indexName, tableName, caps)
+      : identifierSQL(this.indexName, caps);
+    const table = identifierSQL(
+      sqlite ? splitTableName(tableName).name : tableName,
+      caps
+    );
+    return `CREATE ${this.uniqueFlag ? "UNIQUE " : ""}INDEX ${
+      this.flag ? "IF NOT EXISTS " : ""
+    }${index} ON ${table} (${this.columns
+      .map(
+        (c) =>
+          identifierSQL(c.name, caps) + (c.direction === "DESC" ? " DESC" : "")
+      )
+      .join(", ")})`;
+  }
+  static fromJSON(node: any): CreateIndex {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.CREATE_INDEX)
+      invalidDdl("Expected CreateIndex");
+    return new CreateIndex(
+      node.indexName,
+      {
+        on: node.tableName,
+        unique: node.unique,
+        ifNotExists: node.ifNotExists,
+      },
+      node.columns
+    );
+  }
+}
+export interface DropIndexOptions {
+  on?: string;
+  ifExists?: boolean;
+}
+export class DropIndex extends DdlNode {
+  private readonly tableName?: string;
+  private readonly flag: boolean;
+  constructor(
+    private readonly indexName: string,
+    options: DropIndexOptions = {}
+  ) {
+    super();
+    ddlIdentifier(indexName);
+    ddlObject(options, ["on", "ifExists"]);
+    if (options.on !== undefined) ddlIdentifier(options.on, true);
+    this.tableName = options.on;
+    this.flag = options.ifExists === undefined ? false : options.ifExists;
+    booleanFlag(this.flag);
+  }
+  on(tableName: string): DropIndex {
+    ddlIdentifier(tableName, true);
+    return new DropIndex(this.indexName, {
+      on: tableName,
+      ifExists: this.flag,
+    });
+  }
+  ifExists(value = true): DropIndex {
+    return new DropIndex(this.indexName, {
+      on: this.tableName,
+      ifExists: value,
+    });
+  }
+  clone(): DropIndex {
+    return new DropIndex(this.indexName, {
+      on: this.tableName,
+      ifExists: this.flag,
+    });
+  }
+  getIndexName(): string {
+    return this.indexName;
+  }
+  getTableName(): string | undefined {
+    return this.tableName;
+  }
+  /** Empty without `on`; only MySQL verifies that the index is on this table. */
+  getTableNames(): string[] {
+    return this.tableName === undefined ? [] : [this.tableName];
+  }
+  getIfExists(): boolean {
+    return this.flag;
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.DROP_INDEX;
+  }
+  toJSON() {
+    return {
+      type: OperationType.DROP_INDEX,
+      indexName: this.indexName,
+      tableName: this.tableName,
+      ifExists: this.flag,
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const caps = requireCapability(flavor, "drop_index");
+    if (this.flag) requireOption(caps.dropIndexIfExists, "DropIndex.ifExists");
+    if (caps.dropIndexRequiresTable) {
+      requireOption(this.tableName !== undefined, "DropIndex.tableRequired");
+      // MySQL's DROP INDEX `PRIMARY` removes the primary key, not an index.
+      requireOption(
+        this.indexName.toUpperCase() !== "PRIMARY",
+        "DropIndex.primaryKey"
+      );
+      return `DROP INDEX ${identifierSQL(
+        this.indexName,
+        caps
+      )} ON ${identifierSQL(this.tableName!, caps)}`;
+    }
+    return `DROP INDEX ${this.flag ? "IF EXISTS " : ""}${qualifiedIndexSQL(
+      this.indexName,
+      this.tableName,
+      caps
+    )}`;
+  }
+  static fromJSON(node: any): DropIndex {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.DROP_INDEX)
+      invalidDdl("Expected DropIndex");
+    return new DropIndex(node.indexName, {
+      on: node.tableName,
+      ifExists: node.ifExists,
+    });
   }
 }
