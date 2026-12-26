@@ -175,7 +175,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_foreign_keys"],
+    operations: [...ddl, "show_indexes", "show_foreign_keys"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",

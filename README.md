@@ -373,7 +373,7 @@ feature of the underlying database.
 | Partial index (WHERE)                 | No                  | Yes             | Yes                                     | No                                         | No         |
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
-| List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 | List foreign keys                     | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
@@ -429,7 +429,7 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
 ShowIndexes reads the database's own catalog and returns one row per index, with the
-condition of a partial index in `predicate`. It also supports SQLite.
+condition of a partial index in `predicate`. It also supports SQLite and MySQL.
 ShowForeignKeys also works on MySQL (8.0+) and SQLite. It returns one row per key column:
 `constraint_index` (the same for all columns of one key), `constraint_name`,
 `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`,
@@ -495,7 +495,7 @@ Completed:
 - Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
 - CREATE/DROP INDEX with per-column direction and partial index conditions, table-level composite primary keys and unique constraints.
 - Foreign keys in CREATE TABLE and ALTER TABLE, including composite keys and referential actions.
-- Six declarative introspection nodes with DuckDB/PostgreSQL rendering, indexes also for SQLite, foreign keys also for MySQL/SQLite, and consumer-owned execution.
+- Six declarative introspection nodes with DuckDB/PostgreSQL rendering, indexes and foreign keys also for MySQL/SQLite, and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 

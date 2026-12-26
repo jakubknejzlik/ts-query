@@ -65,6 +65,17 @@ export class ExpressionBase implements ISerializable, ISequelizable {
     }
     return value;
   }
+  /**
+   * Wrap a value passed by application code. Strings are always data: only
+   * deserializeValue may interpret the wire encodings (`!!`, `!!!`, `!D!`).
+   */
+  static fromValue(value: ExpressionValue): ValueExpression {
+    if (typeof value === "string") {
+      return new ValueExpression(value);
+    }
+    return ExpressionBase.deserializeValue(value);
+  }
+  /** Decode a value from the wire format. Never pass application input here. */
   static deserializeValue(value: ExpressionValue): ValueExpression {
     if (value instanceof FunctionExpression) {
       throw new Error("FunctionExpression cannot be used as a value");
@@ -103,8 +114,8 @@ export class Expression<T = ExpressionValue> extends ExpressionBase {
     const stringMatches = value.match(/&([^#]*)&/g);
     if (stringMatches) {
       for (const match of stringMatches) {
-        value = value.replace(
-          match,
+        // A replacer function keeps `$` sequences in the literal intact.
+        value = value.replace(match, () =>
           flavor.escapeValue(match.substring(1, match.length - 1))
         );
       }
@@ -113,8 +124,7 @@ export class Expression<T = ExpressionValue> extends ExpressionBase {
     const matches = value.match(/#([^#]+)#/g);
     if (matches) {
       for (const match of matches) {
-        value = value.replace(
-          match,
+        value = value.replace(match, () =>
           flavor.escapeColumn(match.substring(1, match.length - 1))
         );
       }
@@ -127,6 +137,10 @@ export class Expression<T = ExpressionValue> extends ExpressionBase {
   }
 
   static escapeColumn(column: ExpressionRawValue): string {
+    // `#` delimits the reference, so a name containing it would end it early.
+    if (`${column}`.includes("#")) {
+      throw new Error(`Column name cannot contain "#": ${column}`);
+    }
     return `#${column}#`;
   }
   static escapeString(column: ExpressionRawValue): string {

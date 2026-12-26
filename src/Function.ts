@@ -5,6 +5,7 @@ import {
   ExpressionValue,
   FunctionExpression,
   OperationExpression,
+  ValueExpression,
 } from "./Expression";
 import { Q } from "./Query";
 
@@ -75,6 +76,18 @@ export const Function = {
     date2: ExpressionValue
   ) => {
     if (interval === "month") {
+      // Literals cannot be embedded in the free-form template below.
+      if (
+        date1 instanceof ValueExpression ||
+        date2 instanceof ValueExpression
+      ) {
+        return new FunctionExpression(
+          "TIMESTAMPDIFF",
+          Q.raw("MONTH"),
+          date1,
+          date2
+        );
+      }
       return Q.expr(
         `TIMESTAMPDIFF(MONTH, ${Expression.escapeExpressionValue(
           date1
@@ -106,7 +119,11 @@ export const Function = {
     );
   },
   string: (value: string) => {
-    return Q.expr(Expression.escapeString(`${value}`));
+    const str = `${value}`;
+    // The `&...&` encoding cannot contain "#", use a typed literal instead.
+    return str.includes("#")
+      ? Q.value(str)
+      : Q.expr(Expression.escapeString(str));
   },
   null: () => {
     return Q.expr(`NULL`);
