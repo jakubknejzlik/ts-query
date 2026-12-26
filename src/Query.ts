@@ -12,6 +12,7 @@ import {
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowPrimaryKey,
   ShowIndexes,
   ShowForeignKeys,
 } from "./Introspection";
@@ -226,7 +227,7 @@ export class QueryBase implements ISequelizable, IMetadata {
   fullJoin(table: Table, condition: Condition): this {
     return this.join(table, condition, "FULL");
   }
-  crossJoin(table: Table, condition: Condition): this {
+  crossJoin(table: Table, condition?: Condition): this {
     return this.join(table, condition, "CROSS");
   }
 
@@ -699,6 +700,8 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return DescribeTable.fromJSON(parsed);
       case OperationType.SHOW_COLUMNS:
         return ShowColumns.fromJSON(parsed);
+      case OperationType.SHOW_PRIMARY_KEY:
+        return ShowPrimaryKey.fromJSON(parsed);
       case OperationType.CREATE_INDEX:
         return CreateIndex.fromJSON(parsed);
       case OperationType.DROP_INDEX:
@@ -792,6 +795,7 @@ export const Query = {
   showTables: (options?: { schema?: string }) => new ShowTables(options),
   describeTable: (name: string) => new DescribeTable(name),
   showColumns: (name: string) => new ShowColumns(name),
+  showPrimaryKey: (name: string) => new ShowPrimaryKey(name),
   showIndexes: (name: string) => new ShowIndexes(name),
   showForeignKeys: (name: string) => new ShowForeignKeys(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
