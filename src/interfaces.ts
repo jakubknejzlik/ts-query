@@ -74,6 +74,7 @@ export enum MetadataOperationType {
   DROP_INDEX = "drop_index",
   SHOW_INDEXES = "show_indexes",
   SHOW_FOREIGN_KEYS = "show_foreign_keys",
+  SHOW_COLLATIONS = "show_collations",
 }
 export enum OperationType {
   SELECT = "SelectQuery",
@@ -94,6 +95,7 @@ export enum OperationType {
   DROP_INDEX = "drop_index",
   SHOW_INDEXES = "show_indexes",
   SHOW_FOREIGN_KEYS = "show_foreign_keys",
+  SHOW_COLLATIONS = "show_collations",
 }
 
 export interface IMetadata {

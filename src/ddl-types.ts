@@ -29,12 +29,16 @@ export type DdlLiteral =
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "string"; readonly value: string };
+/** How a string column compares text, including in its unique keys and indexes. */
+export type ColumnCollation = "caseInsensitive" | "caseSensitive";
 export interface ColumnOptions {
   nullable?: boolean;
   primaryKey?: boolean;
   /** The database assigns the ID when an insert leaves the column out. */
   autoIncrement?: boolean;
   default?: DdlLiteral;
+  /** Omitted means the default of the database, which ignores case on MySQL. */
+  collation?: ColumnCollation;
 }
 export interface ColumnDefinition {
   readonly name: string;
@@ -176,7 +180,13 @@ export function columnDefinition(
 ): ColumnDefinition {
   ddlIdentifier(name);
   validateColumnType(dataType);
-  ddlObject(options, ["nullable", "primaryKey", "autoIncrement", "default"]);
+  ddlObject(options, [
+    "nullable",
+    "primaryKey",
+    "autoIncrement",
+    "default",
+    "collation",
+  ]);
   for (const flag of [
     options.nullable,
     options.primaryKey,
@@ -185,6 +195,12 @@ export function columnDefinition(
     if (flag !== undefined && typeof flag !== "boolean")
       invalidDdl("Column flags must be booleans");
   if (options.default !== undefined) validateLiteral(options.default);
+  if (options.collation !== undefined) {
+    if (!["caseInsensitive", "caseSensitive"].includes(options.collation))
+      invalidDdl("Collation must be caseInsensitive or caseSensitive");
+    if (dataType.kind !== "string")
+      invalidDdl("Collation requires a string column");
+  }
   // Not every database checks this, and PostgreSQL does so only on insert.
   if (
     dataType.kind === "string" &&
