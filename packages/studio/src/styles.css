@@ -64,7 +64,7 @@
 .tsqs *::after {
   box-sizing: border-box;
 }
-.tsqs :is(h1, h2, p, table) {
+.tsqs :is(h1, h2, p, pre, table) {
   margin: 0;
 }
 .tsqs :is(button, input, select, textarea) {
@@ -778,4 +778,257 @@
   height: 10px;
   border-radius: 5px;
   background: var(--tsqs-line);
+}
+/* Structure */
+.tsqs .tsqs-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-switch button {
+  height: calc(var(--tsqs-control) - 4px);
+  padding: 0 12px;
+  border: 0;
+  border-radius: calc(var(--tsqs-radius) - 2px);
+  background: transparent;
+}
+.tsqs .tsqs-switch button[aria-pressed="true"] {
+  background: var(--tsqs-bg);
+  box-shadow: 0 1px 2px rgb(10 10 30 / 0.16);
+  font-weight: 600;
+}
+.tsqs .tsqs-structure {
+  display: grid;
+  gap: 28px;
+  padding: 18px 14px 28px;
+}
+.tsqs .tsqs-structure section {
+  min-width: 0;
+}
+.tsqs .tsqs-structure section > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tsqs-control);
+  margin-bottom: 8px;
+}
+.tsqs .tsqs-structure h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tsqs .tsqs-structure header .tsqs-button {
+  margin-left: auto;
+}
+.tsqs .tsqs-structure section > p {
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-structure-table + p {
+  margin-top: 8px;
+}
+.tsqs .tsqs-structure-table {
+  overflow-x: auto;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+}
+.tsqs .tsqs-structure table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tsqs .tsqs-structure :is(th, td) {
+  height: var(--tsqs-row);
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+.tsqs .tsqs-structure tbody tr {
+  border-top: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-structure thead th {
+  color: var(--tsqs-muted);
+  font-size: 13px;
+}
+.tsqs .tsqs-structure tbody th {
+  font-weight: 600;
+}
+.tsqs .tsqs-structure td:last-child {
+  /* Stays in view when the table is wider than its place. */
+  position: sticky;
+  right: 0;
+  width: 1px;
+  padding-inline: 4px;
+  background: var(--tsqs-bg);
+}
+.tsqs .tsqs-structure td code {
+  color: inherit;
+  font-size: 13px;
+}
+.tsqs :is(.tsqs-structure-name, .tsqs-structure-actions) {
+  display: flex;
+  align-items: center;
+}
+.tsqs .tsqs-structure-name {
+  gap: 6px;
+}
+.tsqs :is(.tsqs-structure-name span, .tsqs-structure-actions button) {
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-structure-actions {
+  justify-content: flex-end;
+}
+.tsqs .tsqs-structure-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 18px;
+  border-top: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-tree-title .tsqs-button {
+  height: 28px;
+  margin-left: auto;
+}
+.tsqs[data-narrow] .tsqs-tree-title .tsqs-button {
+  height: var(--tsqs-control);
+}
+.tsqs .tsqs-tree-title:has(.tsqs-button) {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+/* Forms that change the structure */
+.tsqs .tsqs-field > strong,
+.tsqs fieldset > legend {
+  font-size: 13px;
+  font-weight: 600;
+}
+.tsqs fieldset {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tsqs fieldset > legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+.tsqs .tsqs-picks > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--tsqs-control);
+}
+.tsqs .tsqs-picks .tsqs-button {
+  height: calc(var(--tsqs-control) - 6px);
+}
+.tsqs .tsqs-list {
+  gap: 10px;
+  justify-items: start;
+}
+.tsqs .tsqs-group {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+}
+.tsqs .tsqs-group > :is(.tsqs-field, .tsqs-pair) {
+  width: 100%;
+}
+.tsqs .tsqs-pair {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.tsqs .tsqs-pair > :is(.tsqs-field, .tsqs-input) {
+  flex: 1 1 0;
+}
+.tsqs .tsqs-pair > span {
+  align-self: center;
+}
+.tsqs .tsqs-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tsqs .tsqs-check span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tsqs-focus);
+}
+.tsqs[data-narrow] .tsqs-check {
+  min-height: var(--tsqs-control);
+}
+.tsqs .tsqs-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.tsqs .tsqs-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tsqs .tsqs-code {
+  margin: 0;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-side);
+  font: 12px/1.6 var(--tsqs-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tsqs .tsqs-dialog {
+  width: min(440px, calc(100% - 32px));
+  margin: auto;
+  padding: 20px;
+  border: 0;
+  border-radius: calc(var(--tsqs-radius) + 4px);
+  background: var(--tsqs-bg);
+  color: var(--tsqs-ink);
+  box-shadow: var(--tsqs-shadow);
+  line-height: 1.5;
+}
+.tsqs .tsqs-dialog::backdrop {
+  background: rgb(10 10 20 / 0.42);
+}
+.tsqs .tsqs-dialog form {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+.tsqs .tsqs-dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-dialog p {
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-button.tsqs-danger {
+  border-color: var(--tsqs-danger);
+  background: var(--tsqs-danger);
+  color: var(--tsqs-bg);
+  font-weight: 600;
+}
+.tsqs .tsqs-button.tsqs-danger:hover:not(:disabled) {
+  background: var(--tsqs-danger);
 }

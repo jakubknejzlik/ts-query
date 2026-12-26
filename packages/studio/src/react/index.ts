@@ -3,6 +3,7 @@ export {
   AccessDeniedError,
   type ColumnKind,
   type DataAdapter,
+  type Dialect,
   type QueryResult,
   type RequestOptions,
   type StudioColumn,

@@ -10,6 +10,8 @@ export interface TableTreeProps {
   current: string | null;
   onExpand: (table: string) => void;
   onOpen: (table: string, column?: string) => void;
+  /** Absent when tables cannot be created. */
+  onCreate?: () => void;
 }
 
 export function TableTree(props: TableTreeProps) {
@@ -45,6 +47,17 @@ export function TableTree(props: TableTreeProps) {
           <span className="tsqs-muted">
             {query ? `${visible.length} of ${tables.length}` : tables.length}
           </span>
+          {props.onCreate && (
+            <button
+              type="button"
+              className="tsqs-button tsqs-ghost tsqs-icon"
+              aria-label="New table"
+              title="New table"
+              onClick={props.onCreate}
+            >
+              <Icon name="plus" />
+            </button>
+          )}
         </div>
         <label className="tsqs-search">
           <Icon name="search" />

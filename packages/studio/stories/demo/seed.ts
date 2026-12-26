@@ -8,12 +8,12 @@ CREATE TABLE customers (
   email TEXT NOT NULL,
   phone TEXT,
   city TEXT NOT NULL,
-  is_active BOOLEAN NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at DATETIME NOT NULL
 );
 CREATE TABLE products (
   id INTEGER PRIMARY KEY,
-  sku TEXT NOT NULL,
+  sku TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   category TEXT NOT NULL,
   price DECIMAL(10,2) NOT NULL,
@@ -22,7 +22,7 @@ CREATE TABLE products (
 CREATE TABLE orders (
   id INTEGER PRIMARY KEY,
   customer_id INTEGER NOT NULL REFERENCES customers (id),
-  status TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
   total DECIMAL(10,2) NOT NULL,
   is_paid BOOLEAN NOT NULL,
   note TEXT,
@@ -30,7 +30,7 @@ CREATE TABLE orders (
   metadata JSON
 );
 CREATE TABLE order_items (
-  order_id INTEGER NOT NULL REFERENCES orders (id),
+  order_id INTEGER NOT NULL REFERENCES orders (id) ON DELETE CASCADE,
   product_id INTEGER NOT NULL REFERENCES products (id),
   quantity INTEGER NOT NULL,
   unit_price DECIMAL(10,2) NOT NULL,
@@ -48,6 +48,9 @@ CREATE TABLE returns (
   order_id INTEGER NOT NULL REFERENCES orders (id),
   reason TEXT NOT NULL
 );
+CREATE INDEX orders_customer_id_idx ON orders (customer_id);
+CREATE INDEX orders_created_at_idx ON orders (created_at DESC, id);
+CREATE INDEX orders_unpaid_idx ON orders (customer_id) WHERE is_paid = 0;
 `;
 
 const NAMES = ["Jana Malá", "Petr Novotný", "Lucie Horáková", "Tomáš Veselý", "Karolína Černá", "Martin Říha", "Eva Pokorná", "Café Morava", "Hotel Jizera"];

@@ -407,12 +407,14 @@ describe("createSource", () => {
       rows: [{ column_name: "id", data_type: "BIGINT", is_nullable: "NO" }],
     });
     expect(await columns.source.describeTable("orders", { signal })).toEqual([
-      { name: "id", type: "bigint", nullable: false },
+      { name: "id", type: "bigint", nullable: false, primaryKey: true },
     ]);
-    expect(columns.execute.mock.lastCall![0].toJSON()).toMatchObject({
-      type: "describe_table",
-      tableName: "orders",
-    });
+    expect(
+      columns.execute.mock.calls.map(([query]) => query.toJSON())
+    ).toMatchObject([
+      { type: "describe_table", tableName: "orders" },
+      { type: "show_primary_key", tableName: "orders" },
+    ]);
   });
 
   it("does not take an unclear answer for success", async () => {

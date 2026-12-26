@@ -14,23 +14,32 @@ import {
   createSource,
   DEFAULT_MAX_LIMIT,
   readBooleans,
+  structureOptions,
   toCsv,
   type DataAdapter,
   type RowsRequest,
   type Source,
+  type StructureQuery,
   type StudioColumn,
   type StudioFilter,
   type StudioRow,
   type StudioSort,
 } from "../core/index.js";
+import { DropDialog, type DropTarget } from "./DropDialog.js";
 import { FilterForm } from "./FilterForm.js";
 import { Icon } from "./icons.js";
 import { filterLabel } from "./labels.js";
 import { RowPanel } from "./RowPanel.js";
 import { RowsGrid, rowKey } from "./RowsGrid.js";
+import {
+  StructurePanel,
+  type Done,
+  type StructureTask,
+} from "./StructurePanel.js";
+import { StructureView } from "./StructureView.js";
 import { TableTree } from "./TableTree.js";
 import { useAsync } from "./useAsync.js";
-import { useRowWrites, type SaveRow } from "./useRowWrites.js";
+import { describeFailure, useRowWrites, type SaveRow } from "./useRowWrites.js";
 
 export interface DataStudioProps {
   /** Keep the same object between renders: a new one loads everything again. */
@@ -39,7 +48,8 @@ export interface DataStudioProps {
   defaultTable?: string;
   /** Hides the controls for editing. The API still has to refuse changes. */
   readOnly?: boolean;
-  onTableChange?: (table: string) => void;
+  /** Called with `null` when the open table was dropped. */
+  onTableChange?: (table: string | null) => void;
   theme?: "light" | "dark";
   density?: "compact" | "comfortable";
   /** Most rows one CSV export may hold. Defaults to 10,000. */
@@ -94,6 +104,10 @@ function Studio(props: DataStudioProps) {
   const [opened, setOpened] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [leaving, setLeaving] = useState<{ then: () => void } | null>(null);
+  const [mode, setMode] = useState<"rows" | "structure">("rows");
+  const [task, setTask] = useState<StructureTask | null>(null);
+  const [dropping, setDropping] = useState<DropTarget | null>(null);
+  const [revision, setRevision] = useState(0);
   const [focusColumn, setFocusColumn] = useState<string | null>(null);
   const [editing, setEditing] = useState<{
     index: number | null;
@@ -121,7 +135,7 @@ function Studio(props: DataStudioProps) {
   const size = Math.min(pageSize, maxLimit - 1);
   const request = useMemo(
     () =>
-      table !== null && columns
+      table !== null && columns && mode === "rows"
         ? buildRowsRequest(
             {
               table,
@@ -134,7 +148,7 @@ function Studio(props: DataStudioProps) {
             columns
           )
         : null,
-    [table, columns, view.filters, view.sort, view.page, search, size]
+    [table, columns, mode, view.filters, view.sort, view.page, search, size]
   );
   const answer = useAsync(request && JSON.stringify(request), async (signal) => ({
     table: request!.table,
@@ -148,13 +162,18 @@ function Studio(props: DataStudioProps) {
   const rows = loaded?.slice(0, size);
   const hasNext = (loaded?.length ?? 0) > size;
 
-  const showRow = (row: StudioRow | null) => {
+  /** Opens a form in the side panel, or closes it. */
+  const showPanel = (row: StudioRow | null, form: StructureTask | null) => {
     setOpenRow(row);
+    setTask(form);
     setOpened((count) => count + 1);
     setDirty(false);
     setLeaving(null);
   };
-  /** Asks first when the row panel holds changes that were not saved. */
+  const showRow = (row: StudioRow | null) => showPanel(row, null);
+  const showTask = (form: StructureTask) =>
+    guard(() => showPanel(null, form));
+  /** Asks first when the side panel holds changes that were not saved. */
   const guard = (then: () => void) => (dirty ? setLeaving({ then }) : then());
 
   const writes = useRowWrites(source, (update, written) => {
@@ -172,6 +191,45 @@ function Studio(props: DataStudioProps) {
     answer.reload();
   });
   const canWrite = !props.readOnly && !listing?.readOnly;
+  const options = useMemo(
+    () => structureOptions(source.dialect),
+    [source.dialect]
+  );
+  /** Runs a change of the structure. Resolves to what went wrong, or `null`. */
+  const changeStructure = async (
+    query: StructureQuery
+  ): Promise<string | null> => {
+    try {
+      await source.changeStructure(query);
+      return null;
+    } catch (reason) {
+      return describeFailure(reason);
+    }
+  };
+  const structureChanged = ({ text, open: created, columns: changed }: Done) => {
+    showRow(null);
+    setDropping(null);
+    writes.notify(text);
+    setRevision((count) => count + 1);
+    tables.reload();
+    if (changed) {
+      // Filters and sorting may name a column that is gone.
+      setView(EMPTY_VIEW);
+      if (!listed) loadColumns(table!, true);
+    }
+    if (created) {
+      schema.forget(created);
+      show(created);
+      setMode("structure");
+    }
+  };
+  const tableDropped = () => {
+    schema.forget(table!);
+    setTable(null);
+    setMode("rows");
+    setShowTables(true);
+    onTableChange?.(null);
+  };
   const hasKey = columns?.some((column) => column.primaryKey);
   const save: SaveRow | undefined =
     canWrite && hasKey
@@ -209,10 +267,10 @@ function Studio(props: DataStudioProps) {
       return;
     }
     setTable(name);
+    setEditing(null);
     setView(EMPTY_VIEW);
     setSearchInput("");
     showRow(null);
-    setEditing(null);
     exporter.dismiss();
     onTableChange?.(name);
   };
@@ -239,8 +297,17 @@ function Studio(props: DataStudioProps) {
   const schemaFailed = table !== null && !columns && schema.errors[table];
   const error = schemaFailed || answer.error;
 
-  const treePane = !narrow || showTables || table === null;
-  const rowsPane = !narrow || (!treePane && !openRow);
+  const treePane = !narrow || (!task && (showTables || table === null));
+  const rowsPane = !narrow || (!treePane && !openRow && !task);
+  const structure = mode === "structure";
+  const reload = () => {
+    if (schemaFailed) loadColumns(table!, true);
+    else if (structure) {
+      setRevision((count) => count + 1);
+      tables.reload();
+      if (!listed) loadColumns(table!, true);
+    } else answer.reload();
+  };
 
   let body: ReactNode;
   if (error) {
@@ -260,9 +327,21 @@ function Studio(props: DataStudioProps) {
               : "The data source did not answer."
         }
         action={denied ? undefined : "Try again"}
-        onAction={() =>
-          schemaFailed ? loadColumns(table!, true) : answer.reload()
-        }
+        onAction={reload}
+      />
+    );
+  } else if (structure && columns) {
+    body = (
+      <StructureView
+        source={source}
+        table={table!}
+        tables={tables.data ?? []}
+        columns={columns}
+        revision={revision}
+        options={options}
+        readOnly={!canWrite}
+        onTask={showTask}
+        onDrop={(target) => guard(() => setDropping(target))}
       />
     );
   } else if (!rows || !shown) {
@@ -329,6 +408,9 @@ function Studio(props: DataStudioProps) {
             current={table}
             onExpand={(name) => known[name] || loadColumns(name, true)}
             onOpen={open}
+            onCreate={
+              props.readOnly ? undefined : () => showTask({ kind: "newTable" })
+            }
           />
         ) : (
           <nav className="tsqs-tree" aria-label="Tables">
@@ -370,21 +452,39 @@ function Studio(props: DataStudioProps) {
               </button>
             )}
             <h1>{table}</h1>
-            {canWrite && columns && !hasKey && (
+            <div className="tsqs-switch" role="group" aria-label="View">
+              {(["rows", "structure"] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-pressed={mode === item}
+                  onClick={() =>
+                    mode !== item &&
+                    guard(() => {
+                      showRow(null);
+                      setMode(item);
+                    })
+                  }
+                >
+                  {item === "rows" ? "Rows" : "Structure"}
+                </button>
+              ))}
+            </div>
+            {!structure && canWrite && columns && !hasKey && (
               <span className="tsqs-badge">Read only: no primary key</span>
             )}
             <div className="tsqs-actions">
               <button
                 type="button"
                 className="tsqs-button tsqs-ghost tsqs-icon"
-                aria-label="Reload rows"
-                title="Reload rows"
-                onClick={() =>
-                  schemaFailed ? loadColumns(table, true) : answer.reload()
-                }
+                aria-label={`Reload ${mode}`}
+                title={`Reload ${mode}`}
+                onClick={reload}
               >
                 <Icon name="reload" />
               </button>
+              {!structure && (
+                <>
               <ColumnsMenu
                 container={root}
                 columns={columns ?? []}
@@ -411,9 +511,12 @@ function Studio(props: DataStudioProps) {
                 <Icon name="download" />
                 {!narrow && (exporter.running ? "Exporting…" : "Export CSV")}
               </button>
+                </>
+              )}
             </div>
           </header>
 
+          {!structure && (
           <div className="tsqs-bar">
             <label className="tsqs-search tsqs-rows-search">
               <Icon name="search" />
@@ -503,6 +606,7 @@ function Studio(props: DataStudioProps) {
               </button>
             )}
           </div>
+          )}
 
           {exporter.message && (
             <div className="tsqs-notice" role="status">
@@ -520,6 +624,7 @@ function Studio(props: DataStudioProps) {
 
           <div className="tsqs-scroll">{body}</div>
 
+          {!structure && (
           <footer className="tsqs-bar">
             <label className="tsqs-page-size">
               {!narrow && "Rows per page"}
@@ -560,7 +665,60 @@ function Studio(props: DataStudioProps) {
               </button>
             </div>
           </footer>
+          )}
         </section>
+      )}
+
+      {task && (
+        <StructurePanel
+          key={opened}
+          task={task}
+          table={table}
+          tables={tables.data ?? []}
+          columns={known}
+          onNeedColumns={loadColumns}
+          options={options}
+          dialect={source.dialect}
+          leaving={leaving !== null}
+          onLeave={() => {
+            showRow(null);
+            leaving?.then();
+          }}
+          onStay={() => setLeaving(null)}
+          onDirty={() => setDirty(true)}
+          onClose={() => guard(() => showRow(null))}
+          onSubmit={async (query, done) => {
+            const failed = await changeStructure(query);
+            if (failed === null) structureChanged(done);
+            return failed;
+          }}
+        />
+      )}
+
+      {dropping && table !== null && (
+        <DropDialog
+          target={dropping}
+          table={table}
+          rowCount={listing?.rowCount}
+          dialect={source.dialect}
+          onClose={() => setDropping(null)}
+          onDrop={async (query) => {
+            const failed = await changeStructure(query);
+            if (failed !== null) return failed;
+            structureChanged({
+              text: `Dropped ${
+                dropping.kind === "table"
+                  ? `table ${table}`
+                  : dropping.kind === "foreignKey"
+                  ? `foreign key ${dropping.name}`
+                  : `${dropping.kind} ${dropping.name}`
+              }`,
+              columns: dropping.kind === "column",
+            });
+            if (dropping.kind === "table") tableDropped();
+            return null;
+          }}
+        />
       )}
 
       {panelRow && columns && !(narrow && treePane) && (
@@ -773,7 +931,12 @@ function useColumns(source: Source) {
       Object.fromEntries(Object.keys(errors).map((name) => [name, true])),
     [errors]
   );
-  return { columns, errors, failed, load };
+  /** For a table that was dropped, or created under a name used before. */
+  const forget = useCallback((table: string) => {
+    started.current.delete(table);
+    setColumns(({ [table]: _, ...rest }) => rest);
+  }, []);
+  return { columns, errors, failed, load, forget };
 }
 
 function useExport(source: Source, maxRows: number) {

@@ -21,6 +21,13 @@ export interface Toast {
 
 const TOAST_TIME = 7000;
 
+/** Says why a change was refused, to follow "Not saved: ". */
+export const describeFailure = (reason: unknown) =>
+  reason instanceof AccessDeniedError
+    ? "you do not have access to change it."
+    : (reason instanceof Error && reason.message) ||
+      "the data source did not answer.";
+
 /**
  * Writes rows through the source and offers to take the last change back.
  * `onSettled` runs after every answer, with the values that were written.
@@ -31,6 +38,7 @@ export function useRowWrites(
 ) {
   const [toast, setToast] = useState<Toast | null>(null);
   const dismiss = useCallback(() => setToast(null), []);
+  const notify = useCallback((text: string) => setToast({ text }), []);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(dismiss, TOAST_TIME);
@@ -50,11 +58,7 @@ export function useRowWrites(
         ? null
         : "the row has changed since it was loaded.";
     } catch (reason) {
-      error =
-        reason instanceof AccessDeniedError
-          ? "you do not have access to change it."
-          : (reason instanceof Error && reason.message) ||
-            "the data source did not answer.";
+      error = describeFailure(reason);
     }
     settled.current(update, error === null);
     return error;
@@ -85,5 +89,5 @@ export function useRowWrites(
     return null;
   };
 
-  return { toast, dismiss, save };
+  return { toast, dismiss, notify, save };
 }

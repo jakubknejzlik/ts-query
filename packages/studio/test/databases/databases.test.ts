@@ -1,23 +1,35 @@
 import mysql from "mysql2/promise";
 import pg from "pg";
-import { Q } from "@jakub.knejzlik/ts-query";
+import { Q, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  addColumn,
+  addForeignKey,
   buildRowsRequest,
   buildRowUpdate,
+  checkStructure,
   columnKind,
+  createIndex,
   createSource,
+  createTable,
+  dropColumn,
+  dropForeignKey,
+  dropIndex,
+  dropTable,
   filterOperators,
   isEditable,
   needsValue,
+  newType,
   parseCellValue,
   parseFilterValue,
   readBooleans,
+  renameColumn,
   valueText,
   type FilterOperator,
   type QueryResult,
   type RowsRequest,
   type RowUpdate,
+  type StructureQuery,
   type StudioColumn,
   type StudioRow,
   type ViewState,
@@ -156,12 +168,7 @@ const overHttp = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 /** What an API does with a statement, after it has checked the user. */
 async function api(db: Database, body: string): Promise<QueryResult> {
   const query = Q.deserialize(body, {
-    allowedNodes: [
-      "SelectQuery",
-      "UpdateMutation",
-      "show_tables",
-      "describe_table",
-    ],
+    allowedNodes: ["SelectQuery", "UpdateMutation", ...schemaNodeKinds],
   });
   const { sql, bindings } = query.toSQLWithBindings(db.flavor);
   return db.run(sql, bindings);
@@ -341,21 +348,141 @@ describe.each([
     await expect(write(update)).rejects.toThrow();
   });
 
-  it("lists tables and columns, or says that ts-query cannot", async () => {
-    if (db.flavor === Q.flavors.mysql) {
-      await expect(source.listTables({ signal })).rejects.toThrow("show_tables");
-      return;
-    }
+  it("lists tables and columns with their keys", async () => {
     expect(await source.listTables({ signal })).toContainEqual({
       name: "samples",
       readOnly: false,
     });
     const columns = await source.describeTable("samples", { signal });
-    expect(columns.map(({ name }) => name)).toEqual(
-      db.columns.map(({ name }) => name)
+    const facts = (all: StudioColumn[]) =>
+      all.map(({ name, nullable, primaryKey = false }) => ({
+        name,
+        nullable,
+        primaryKey,
+      }));
+    expect(facts(columns)).toEqual(facts(db.columns));
+    // PostgreSQL prints an enum as USER-DEFINED.
+    const kinds = (all: StudioColumn[]) =>
+      all.filter(({ name }) => name !== "status").map(columnKind);
+    expect(kinds(columns)).toEqual(kinds(db.columns));
+  });
+
+  it("creates, changes and drops structure", async () => {
+    const mysql = db.flavor === Q.flavors.mysql;
+    const dialect = mysql ? "mysql" : "postgres";
+    const run = async (build: () => StructureQuery) => {
+      const { query, error } = checkStructure(build, dialect);
+      if (!query) throw new Error(error);
+      await source.changeStructure(query);
+    };
+    for (const name of ["notes", "people"])
+      if ((await source.listTables({ signal })).some((t) => t.name === name))
+        await run(() => dropTable(name));
+
+    const text = { ...newType(), length: "40" };
+    await run(() =>
+      createTable({
+        name: "people",
+        columns: [
+          { name: "id", type: newType("int64"), nullable: false, primaryKey: true },
+          { name: "name", type: text, nullable: false, primaryKey: false },
+          { name: "boss", type: newType("int64"), nullable: true, primaryKey: false },
+        ],
+        foreignKeys: [
+          {
+            table: "people",
+            columns: [{ own: "boss", other: "id" }],
+            onDelete: "SET NULL",
+            onUpdate: "NO ACTION",
+          },
+        ],
+      })
     );
-    expect(columns.map(columnKind).slice(0, 9)).toEqual(
-      db.columns.map(columnKind).slice(0, 9)
+    await run(() =>
+      createTable({
+        name: "notes",
+        columns: [
+          { name: "id", type: newType("int32"), nullable: false, primaryKey: true },
+          { name: "person", type: newType("int64"), nullable: true, primaryKey: false },
+        ],
+        foreignKeys: [],
+      })
     );
+    await run(() =>
+      addColumn("notes", {
+        name: "state",
+        type: text,
+        nullable: false,
+        default: "it's new",
+        references: null,
+      })
+    );
+    await run(() => renameColumn("notes", "state", "status"));
+    const columns = await source.describeTable("notes", { signal });
+    expect(columns.map(({ name }) => name)).toEqual(["id", "person", "status"]);
+    expect(columns[2]!.nullable).toBe(false);
+    expect(columns[2]!.default).toContain("new");
+
+    await run(() =>
+      createIndex(
+        "notes",
+        {
+          name: "notes_status_idx",
+          columns: [
+            { name: "status", direction: "DESC" },
+            { name: "id", direction: "ASC" },
+          ],
+          unique: true,
+          where: mysql
+            ? null
+            : { column: "id", operator: "gt", value: "10" },
+        },
+        columns
+      )
+    );
+    const indexes = await source.listIndexes("notes", { signal });
+    expect(indexes.filter((index) => index.primaryKey)).toMatchObject([
+      { unique: true, columns: "id" },
+    ]);
+    expect(indexes.find((index) => !index.primaryKey)).toEqual({
+      name: "notes_status_idx",
+      unique: true,
+      primaryKey: false,
+      columns: "status DESC, id",
+      where: mysql ? undefined : "(id > 10)",
+    });
+    await run(() => dropIndex("notes", "notes_status_idx"));
+    expect(await source.listIndexes("notes", { signal })).toHaveLength(1);
+
+    await run(() =>
+      addForeignKey("notes", {
+        name: "notes_person_fk",
+        table: "people",
+        columns: [{ own: "person", other: "id" }],
+        onDelete: "CASCADE",
+        onUpdate: "NO ACTION",
+      })
+    );
+    expect(await source.listForeignKeys("notes", { signal })).toEqual([
+      {
+        name: "notes_person_fk",
+        columns: ["person"],
+        schema: mysql ? "studio" : "public",
+        table: "people",
+        referencedColumns: ["id"],
+        onDelete: "CASCADE",
+        onUpdate: "NO ACTION",
+      },
+    ]);
+    // The database has the last word, and its reason reaches the user.
+    await expect(run(() => dropTable("people"))).rejects.toThrow(/people|notes/);
+    await run(() => dropForeignKey("notes", "notes_person_fk"));
+    expect(await source.listForeignKeys("notes", { signal })).toEqual([]);
+    await run(() => dropColumn("notes", "status"));
+    await run(() => dropTable("notes"));
+    await run(() => dropTable("people"));
+    expect(
+      (await source.listTables({ signal })).map(({ name }) => name)
+    ).not.toContain("people");
   });
 });

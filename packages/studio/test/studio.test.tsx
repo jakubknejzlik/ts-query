@@ -7,6 +7,7 @@ import type {
   RowsRequest,
   RowUpdate,
   Source,
+  StructureQuery,
   StudioRow,
 } from "../src/core/index.js";
 import {
@@ -21,7 +22,8 @@ vi.mock("../src/core/source.js", () => ({
   createSource: (adapter: unknown) => adapter,
 }));
 
-type TestSource = Omit<Source, "updateRow"> & Partial<Source>;
+type TestSource = Pick<Source, "listTables" | "describeTable" | "selectRows"> &
+  Partial<Source>;
 
 function DataStudio({
   adapter,
@@ -57,6 +59,13 @@ class FakeResizeObserver {
 beforeEach(() => {
   FakeResizeObserver.width = 1200;
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  // jsdom has no modal dialogs. The browser tests cover the real ones.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
 });
 afterEach(() => {
   cleanup();
@@ -518,5 +527,227 @@ describe("editing", () => {
     await user.click(screen.getByRole("button", { name: /^locked/ }));
     await screen.findByLabelText("Open row 1");
     expect(screen.queryByText(/^Read only/)).toBeNull();
+  });
+});
+
+describe("structure", () => {
+  const setup = async (
+    patch: Partial<TestSource> = {},
+    props: { readOnly?: boolean } = {}
+  ) => {
+    const user = userEvent.setup();
+    const changeStructure = vi.fn(async (_: StructureQuery) => {});
+    const adapter = fakeAdapter({
+      updateRow: async () => true,
+      listIndexes: vi.fn(async () => [
+        { name: "people_pkey", unique: true, primaryKey: true, columns: "id" },
+        { name: "people_name_idx", unique: false, primaryKey: false, columns: "name, id" },
+      ]),
+      listForeignKeys: vi.fn(async () => [
+        {
+          name: "people_boss_fk",
+          columns: ["boss"],
+          schema: "other",
+          table: "bosses",
+          referencedColumns: ["id"],
+          onDelete: "SET NULL",
+          onUpdate: "NO ACTION",
+        },
+      ]),
+      changeStructure,
+      ...patch,
+    });
+    const onTableChange = vi.fn();
+    render(
+      <StrictMode>
+        <DataStudio
+          adapter={adapter}
+          defaultTable="people"
+          onTableChange={onTableChange}
+          {...props}
+        />
+      </StrictMode>
+    );
+    await screen.findByText("Person 1");
+    await user.click(screen.getByRole("button", { name: "Structure" }));
+    await screen.findByText("people_pkey");
+    return { user, adapter, changeStructure, onTableChange };
+  };
+  const sent = (mock: { mock: { lastCall?: [StructureQuery] } }) =>
+    mock.mock.lastCall![0].toJSON();
+  const button = (name: string | RegExp) =>
+    screen.getByRole<HTMLButtonElement>("button", { name });
+  const submit = (panel: string) =>
+    within(screen.getByRole("complementary", { name: panel }));
+
+  it("shows the structure and stops reading rows", async () => {
+    const { adapter } = await setup();
+    expect(screen.queryByLabelText("Search rows")).toBeNull();
+    expect(screen.getByText("other.bosses (id)")).toBeTruthy();
+    expect(button("Drop people_pkey").disabled).toBe(true);
+    expect(button("Drop id").disabled).toBe(true);
+    const before = vi.mocked(adapter.selectRows).mock.calls.length;
+    await userEvent.click(button("Rows"));
+    await waitFor(() =>
+      expect(vi.mocked(adapter.selectRows).mock.calls.length).toBeGreaterThan(before)
+    );
+  });
+
+  it("adds a column and loads the table again", async () => {
+    const { user, adapter, changeStructure } = await setup();
+    await user.click(button("Add column"));
+    const panel = submit("Add column to people");
+    const name = panel.getByRole("textbox", { name: "Name" });
+    expect(document.activeElement).toBe(name);
+    await user.type(name, "NAME");
+    expect(panel.getByText("This name is already used")).toBeTruthy();
+    await user.clear(name);
+    await user.type(name, "age");
+    await user.selectOptions(panel.getByLabelText("Type"), "int32");
+    await user.type(panel.getByLabelText("Default"), "x");
+    expect(panel.getByText("Default: Enter a number")).toBeTruthy();
+    await user.clear(panel.getByLabelText("Default"));
+    await user.type(panel.getByLabelText("Default"), "18");
+    const loads = vi.mocked(adapter.describeTable).mock.calls.length;
+    await user.type(name, "{Enter}");
+    await screen.findByText("Added column age");
+    expect(sent(changeStructure)).toMatchObject({
+      type: "alter_table",
+      tableName: "people",
+      action: { kind: "addColumn", column: { name: "age" } },
+    });
+    expect(vi.mocked(adapter.describeTable).mock.calls.length).toBe(loads + 1);
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("keeps the form when the API refuses the change", async () => {
+    const { user } = await setup({
+      changeStructure: async () => {
+        throw new AccessDeniedError();
+      },
+    });
+    await user.click(button("Rename name"));
+    const panel = submit("Rename name");
+    await user.type(panel.getByLabelText("New name"), "2{Enter}");
+    expect((await panel.findByRole("alert")).textContent).toBe(
+      "Not saved: you do not have access to change it."
+    );
+    expect(panel.getByLabelText<HTMLInputElement>("New name").value).toBe("name2");
+  });
+
+  it("asks before a started form is left", async () => {
+    const { user } = await setup();
+    await user.click(button("Add index"));
+    const panel = submit("Add index to people");
+    await user.click(panel.getByRole("checkbox", { name: "name" }));
+    expect(panel.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe(
+      "people_name_idx"
+    );
+    await user.click(button(/^empty/));
+    expect(panel.getByText("Discard this form?")).toBeTruthy();
+    await user.click(button("Discard"));
+    await screen.findByRole("heading", { name: "empty" });
+  });
+
+  it("adds a foreign key of two columns", async () => {
+    const { user, changeStructure } = await setup();
+    await user.click(button("Add foreign key"));
+    const panel = submit("Add foreign key to people");
+    await user.selectOptions(panel.getByLabelText("References table"), "people");
+    // The primary key is picked first.
+    await waitFor(() =>
+      expect(
+        panel.getByLabelText<HTMLSelectElement>("Referenced column").value
+      ).toBe("id")
+    );
+    await user.selectOptions(panel.getByLabelText("Column"), "name");
+    await user.click(button("Add another pair of columns"));
+    await user.selectOptions(panel.getAllByLabelText("Column")[1]!, "id");
+    await user.selectOptions(
+      panel.getAllByLabelText("Referenced column")[1]!,
+      "name"
+    );
+    await user.selectOptions(panel.getByLabelText("On delete"), "CASCADE");
+    await user.click(panel.getByRole("button", { name: "Add foreign key" }));
+    await screen.findByText("Added foreign key to people");
+    expect(sent(changeStructure)).toMatchObject({
+      action: {
+        kind: "addForeignKey",
+        foreignKey: {
+          columns: ["name", "id"],
+          references: { columns: ["id", "name"], onDelete: "CASCADE" },
+        },
+      },
+    });
+  });
+
+  it("creates a table and opens its structure", async () => {
+    const { user, changeStructure, onTableChange } = await setup();
+    await user.click(button("New table"));
+    const panel = submit("New table");
+    await user.type(panel.getByLabelText("Name"), "trips");
+    await user.type(panel.getAllByLabelText("Column name")[1]!, "ID");
+    expect(panel.getAllByText("This name is already used")).toHaveLength(2);
+    await user.click(button("Remove column ID"));
+    await user.click(panel.getByRole("button", { name: "Create table" }));
+    await screen.findByRole("heading", { name: "trips" });
+    expect(sent(changeStructure)).toMatchObject({
+      type: "create_table",
+      columns: [{ name: "id", options: { primaryKey: true } }],
+    });
+    expect(onTableChange).toHaveBeenLastCalledWith("trips");
+    expect(button("Structure").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("drops a table only after its name was typed", async () => {
+    const { user, changeStructure, onTableChange } = await setup();
+    await user.click(button("Drop table"));
+    const dialog = within(screen.getByRole("alertdialog"));
+    const drop = dialog.getByRole<HTMLButtonElement>("button", {
+      name: "Drop table",
+    });
+    expect(drop.disabled).toBe(true);
+    await user.type(dialog.getByRole("textbox"), "people");
+    await user.click(drop);
+    await screen.findByText("Pick a table");
+    expect(sent(changeStructure)).toMatchObject({ type: "drop_table" });
+    expect(onTableChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("names the indexes that a column takes with it", async () => {
+    const { user, changeStructure } = await setup();
+    await user.click(button("Drop name"));
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByText(/may remove the index people_name_idx/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(changeStructure).not.toHaveBeenCalled();
+  });
+
+  it("leaves out what the database cannot do", async () => {
+    await setup({ dialect: "sqlite" });
+    expect(screen.queryByRole("button", { name: "Add foreign key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drop people_boss_fk" })).toBeNull();
+    expect(screen.getByText(/takes a foreign key only with a new column/)).toBeTruthy();
+  });
+
+  it("only shows the structure when Studio is read-only", async () => {
+    await setup({}, { readOnly: true });
+    for (const name of [/^Add/, /^Drop/, /^Rename/, "New table"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("shows the other lists when one fails", async () => {
+    let fail = true;
+    const { user } = await setup({
+      listForeignKeys: async () => {
+        if (fail) throw new Error("Not allowed here");
+        return [];
+      },
+    });
+    expect(await screen.findByText(/Not allowed here/)).toBeTruthy();
+    fail = false;
+    await user.click(button("Try again"));
+    await screen.findByText("This table has no foreign keys.");
   });
 });

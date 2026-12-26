@@ -124,6 +124,70 @@ test("edits a row in the form and guards unsaved changes", async ({ page }) => {
   await expect(page.getByText("Read only: no primary key")).toBeVisible();
 });
 
+test("builds a table, changes it and drops it again", async ({ page }) => {
+  await page.goto(story("playground"));
+  await page.getByRole("button", { name: "New table" }).click();
+  const form = page.getByRole("complementary");
+  await form.getByLabel("Name", { exact: true }).fill("refunds");
+  await form.getByLabel("Column name").nth(1).fill("order_id");
+  await form.getByLabel("Type").nth(1).selectOption("int64");
+  await form.getByRole("button", { name: "Add foreign key" }).click();
+  await form.getByLabel("References table").selectOption("orders");
+  await form.getByLabel("Column", { exact: true }).selectOption("order_id");
+  await expect(form.getByLabel("Referenced column")).toHaveValue("id");
+  await form.getByRole("button", { name: "Create table" }).click();
+  await expect(page.getByText("Created table refunds")).toBeVisible();
+  await expect(page.getByText("orders (id)")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add column" }).click();
+  await form.getByLabel("Name", { exact: true }).fill("reason");
+  await form.getByLabel("Can be NULL").uncheck();
+  await expect(form.getByRole("alert")).toHaveText(
+    "A column that cannot be NULL needs a default here"
+  );
+  await form.getByLabel("Default").fill("none");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("rowheader", { name: "reason" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add index" }).click();
+  await form.getByRole("checkbox", { name: "reason" }).check();
+  await form.getByRole("button", { name: "Order of reason" }).click();
+  await form.getByLabel("Only for some rows").check();
+  await form.getByLabel("Column of the condition").selectOption("reason");
+  await form.getByLabel("Condition", { exact: true }).selectOption("notEquals");
+  await form.getByLabel("Value", { exact: true }).fill("none");
+  await form.getByRole("button", { name: "Add index" }).click();
+  await expect(page.getByText("reason DESC")).toBeVisible();
+
+  // SQLite keeps a column that an index still uses.
+  await page.getByRole("button", { name: "Drop reason", exact: true }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Drop column" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Not dropped:");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Drop table" }).click();
+  await expect(dialog.getByRole("textbox")).toBeFocused();
+  await page.keyboard.type("refunds");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Dropped table refunds")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^refunds/ })).toHaveCount(0);
+});
+
+test("shows a renamed column among the rows", async ({ page }) => {
+  await page.goto(story("playground"));
+  await page.getByRole("button", { name: /^total/ }).click();
+  await page.getByRole("button", { name: "Structure" }).click();
+  await page.getByRole("button", { name: "Rename total" }).click();
+  await page.getByLabel("New name").fill("amount");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Renamed total to amount")).toBeVisible();
+  await page.getByRole("button", { name: "Rows", exact: true }).click();
+  await expect(await cell(page, 1, "amount")).not.toHaveText("NULL");
+  await expect(page.getByRole("columnheader", { name: /^total/ })).toHaveCount(0);
+});
+
 test("shows one pane at a time when it is narrow", async ({ page }) => {
   await page.goto(story("narrow"));
   await page.getByLabel("Edit row 2", { exact: true }).click();

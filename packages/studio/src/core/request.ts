@@ -58,7 +58,7 @@ export function buildRowsRequest(
   };
 }
 
-function filterCondition({ column, operator, value }: StudioFilter): Condition {
+export function filterCondition({ column, operator, value }: StudioFilter): Condition {
   switch (operator) {
     case "isNull":
       return Cond.isNull(column);

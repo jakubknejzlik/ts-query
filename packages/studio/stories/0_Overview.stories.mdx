@@ -5,15 +5,15 @@ import { Demo } from "./DataStudio.stories";
 
 # ts-query Studio
 
-`@jakub.knejzlik/ts-query-studio` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form. It is only a frontend: it sends ts-query statements to your API.
+`@jakub.knejzlik/ts-query-studio` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form, and tables, columns, indexes and foreign keys can be created, changed and dropped. It is only a frontend: it sends ts-query statements to your API.
 
 The package is not on npm yet.
 
 ## Try it
 
-The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query `SELECT` or `UPDATE`, and nothing leaves the page. Reload the page to start over.
+The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query statement, and nothing leaves the page. Reload the page to start over.
 
-Double-click a cell to edit it, or open the pencil to edit the whole row.
+Double-click a cell to edit it, or open the pencil to edit the whole row. _Structure_ shows the columns, indexes and foreign keys of the table.
 
 <Demo theme="light" density="compact" defaultTable="orders" height={620} />
 
@@ -38,12 +38,15 @@ Studio is only a frontend. Everything it does is a ts-query statement, which it 
 import type { DataAdapter } from "@jakub.knejzlik/ts-query-studio";
 
 const adapter: DataAdapter = {
+  dialect: "postgres",
   execute: (query, { signal }) =>
     api.post("/query", { query: query.serialize() }, { signal }),
 };
 ```
 
-`execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE`.
+`execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE`. A change of the structure needs no answer.
+
+`dialect` is the database behind the API: `postgres`, `mysql`, `sqlite` or `duckdb`. Studio then leaves out what that database cannot do. Without it Studio offers everything and shows the error of the API.
 
 The API decides what the user may do. Studio does not limit it, so check every statement:
 
@@ -52,7 +55,23 @@ import { Q } from "@jakub.knejzlik/ts-query";
 
 const query = Q.deserialize(body.query, {
   allowRaw: false,
-  allowedNodes: ["SelectQuery", "UpdateMutation", "show_tables", "describe_table"],
+  allowedNodes: [
+    // Browsing
+    "SelectQuery",
+    "show_tables",
+    "describe_table",
+    "show_primary_key",
+    "show_indexes",
+    "show_foreign_keys",
+    // Editing rows
+    "UpdateMutation",
+    // Changing the structure
+    "create_table",
+    "alter_table",
+    "drop_table",
+    "create_index",
+    "drop_index",
+  ],
 });
 // Check the user, the tables and the columns here.
 const { sql, bindings } = query.toSQLWithBindings(Q.flavors.postgres);
@@ -61,21 +80,22 @@ return { rows, affectedRows: rowCount };
 ```
 
 - **Limit what one statement can touch.** `allowedNodes` allows a kind of statement, not a table. An `UPDATE` without a condition changes every row, so check for the primary key when users may change only single rows. See _Guarding untrusted queries_.
-- **`allowRaw: false` is still too strict in two places.** It also refuses to set `NULL`, and names with spaces or accents.
+- **Leave out the kinds a user may not send.** Studio then shows the error of the API. Dropping a table or a column cannot be undone.
+- **`allowRaw: false` refuses names with spaces or accents.** Tables and columns with such names cannot be opened then.
 - **Send large integers and decimals as strings**, so they keep every digit.
 - **Send dates and times as the text the database prints.** Many drivers turn them into a JavaScript `Date`, which moves them to another time zone and cannot be saved back. Use `dateStrings: true` in mysql2 and `types.setTypeParser` in pg.
 - **Throw an error** to refuse a statement: Studio shows its message. Throw `AccessDeniedError` to show that the user has no access.
 
 ## Tables and columns
 
-Studio asks with `Q.showTables()` and `Q.describeTable()`. ts-query supports them in PostgreSQL and DuckDB, and they do not return primary keys. Add `listTables` or `describeTable` to the adapter for another database, or to make rows editable:
+Studio asks with `Q.showTables()`, `Q.describeTable()` and `Q.showPrimaryKey()`, which work in PostgreSQL, MySQL, SQLite and DuckDB. Add `listTables` or `describeTable` to the adapter to list something else, or to add row counts:
 
 ```ts
 const adapter: DataAdapter = {
   execute,
   listTables: ({ signal }) => api.get("/tables", { signal }),
 };
-// → [{ name: "orders", columns: [{ name: "id", type: "bigint", primaryKey: true }, …] }]
+// → [{ name: "orders", rowCount: 1240, columns: [{ name: "id", type: "bigint", primaryKey: true }, …] }]
 ```
 
 - **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise Studio loads columns when a table is opened.
@@ -88,6 +108,13 @@ const adapter: DataAdapter = {
 - **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
 - **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds.
 - **Set `readOnly`** on Studio, a table or a column to hide the controls. The API must still refuse the change.
+
+## Structure
+
+- **Every form shows the ts-query statement** before it is sent. Dropping a table asks for its name first.
+- **SQLite takes a foreign key only with a new column or a new table**, and cannot drop one. DuckDB takes it only with a new table. With `dialect` set, Studio says so in place of the button.
+- **New names use letters, digits and `_`.**
+- **ts-query does not change the type of a column, or rename a table**, so Studio does not offer it.
 
 ## Appearance
 

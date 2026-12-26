@@ -1,6 +1,14 @@
 import type {
+  AlterTable,
+  CreateIndex,
+  CreateTable,
   DescribeTable,
+  DropIndex,
+  DropTable,
   SelectQuery,
+  ShowForeignKeys,
+  ShowIndexes,
+  ShowPrimaryKey,
   ShowTables,
   UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
@@ -23,6 +31,8 @@ export interface StudioColumn {
   kind?: ColumnKind;
   nullable?: boolean;
   primaryKey?: boolean;
+  /** The default as the database prints it. */
+  default?: string;
   /** The column cannot be edited, for example because it is generated. */
   readOnly?: boolean;
 }
@@ -37,9 +47,33 @@ export interface StudioTable {
    * the table filter can match only the columns loaded so far.
    */
   columns?: StudioColumn[];
-  /** Rows cannot be edited, for example in a view. */
+  /** Neither rows nor structure can be edited, for example in a view. */
   readOnly?: boolean;
 }
+
+export interface StudioIndex {
+  name: string;
+  unique: boolean;
+  primaryKey: boolean;
+  /** Columns as the database prints them, e.g. `status, created_at DESC`. */
+  columns?: string;
+  /** Condition of a partial index. */
+  where?: string;
+}
+
+export interface StudioForeignKey {
+  /** Absent in databases that do not keep names. */
+  name?: string;
+  columns: string[];
+  schema?: string;
+  table: string;
+  referencedColumns: string[];
+  onDelete: string;
+  onUpdate: string;
+}
+
+/** Databases whose limits ts-query knows. */
+export type Dialect = "postgres" | "mysql" | "sqlite" | "duckdb";
 
 export type FilterOperator =
   | "contains"
@@ -101,12 +135,24 @@ export interface RequestOptions {
   signal: AbortSignal;
 }
 
+/** Statements that change the structure of the database. */
+export type StructureQuery =
+  | CreateTable
+  | DropTable
+  | AlterTable
+  | CreateIndex
+  | DropIndex;
+
 /** Every ts-query statement Studio sends. */
 export type StudioQuery =
   | SelectQuery
   | UpdateMutation
   | ShowTables
-  | DescribeTable;
+  | DescribeTable
+  | ShowPrimaryKey
+  | ShowIndexes
+  | ShowForeignKeys
+  | StructureQuery;
 
 export interface QueryResult {
   /**
@@ -130,12 +176,17 @@ export interface DataAdapter {
    * Throw when it is refused: the message is shown to the user.
    */
   execute(query: StudioQuery, options: RequestOptions): Promise<QueryResult>;
-  /** Replaces `Q.showTables()`, which works in PostgreSQL and DuckDB. */
-  listTables?(options: RequestOptions): Promise<StudioTable[]>;
   /**
-   * Replaces `Q.describeTable()`, which works in PostgreSQL and DuckDB and does
-   * not return primary keys. Rows can be edited only in tables with a key.
+   * The database behind the API. Studio then leaves out what that database
+   * cannot do, such as adding a foreign key to a column in SQLite. Without it
+   * Studio offers everything and shows the error of the API.
    */
+  dialect?: Dialect;
+  /**
+   * Replaces `Q.showTables()`, for example to add columns and row counts.
+   */
+  listTables?(options: RequestOptions): Promise<StudioTable[]>;
+  /** Replaces `Q.describeTable()` and `Q.showPrimaryKey()`. */
   describeTable?(
     table: string,
     options: RequestOptions

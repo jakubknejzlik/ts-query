@@ -9,6 +9,7 @@ import {
   type StudioRow,
 } from "../core/index.js";
 import { Icon } from "./icons.js";
+import { PanelFooter } from "./PanelFooter.js";
 import type { SaveRow } from "./useRowWrites.js";
 
 export interface RowPanelProps {
@@ -205,61 +206,18 @@ export function RowPanel(props: RowPanelProps) {
       >
         <div className="tsqs-fields">{columns.map(field)}</div>
         {onSave && (
-          <footer>
-            {failure && (
-              <p className="tsqs-error" role="alert">
-                {failure}
-              </p>
-            )}
-            <span className="tsqs-muted" role="status">
-              {props.leaving
-                ? `Discard ${changes}?`
-                : count
-                ? changes
-                : "No changes"}
-            </span>
-            {props.leaving ? (
-              <>
-                <button
-                  key="stay"
-                  type="button"
-                  className="tsqs-button"
-                  autoFocus
-                  onClick={props.onStay}
-                >
-                  Keep editing
-                </button>
-                <button
-                  key="discard"
-                  type="button"
-                  className="tsqs-button tsqs-error"
-                  onClick={props.onLeave}
-                >
-                  Discard
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  key="cancel"
-                  type="button"
-                  className="tsqs-button"
-                  disabled={saving}
-                  onClick={props.onClose}
-                >
-                  Cancel
-                </button>
-                <button
-                  key="save"
-                  type="submit"
-                  className="tsqs-button tsqs-primary"
-                  disabled={!count || saving || Object.keys(errors).length > 0}
-                >
-                  {saving ? "Saving…" : "Save row"}
-                </button>
-              </>
-            )}
-          </footer>
+          <PanelFooter
+            failure={failure}
+            status={count ? changes : "No changes"}
+            question={`Discard ${changes}?`}
+            leaving={props.leaving}
+            saving={saving}
+            disabled={!count || Object.keys(errors).length > 0}
+            submit="Save row"
+            onLeave={props.onLeave}
+            onStay={props.onStay}
+            onClose={props.onClose}
+          />
         )}
       </form>
     </aside>
