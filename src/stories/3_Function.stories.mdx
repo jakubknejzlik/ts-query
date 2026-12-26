@@ -81,7 +81,12 @@ Manipulate and format date values:
 
 **DateDiff**
 
-<QueryPreview code={`Fn.dateDiff('day', '2022-01-01', '2022-01-31');`} />
+<QueryPreview code={`Fn.dateDiff('day', 'finished_at', 'started_at');`} />
+<QueryPreview code={`Fn.dateDiff('hour', 'finished_at', Q.S('2024-01-01 08:00:00'));`} />
+
+The result is the first date minus the second, so it is positive when the first date is later.
+`year` and `day` compare calendar years and days. `month`, `hour`, `minute` and `second` count
+whole elapsed units, so 90 minutes is 1 hour.
 
 **DateAdd**
 

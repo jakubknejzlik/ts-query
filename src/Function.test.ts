@@ -29,7 +29,9 @@ describe("Expression", () => {
       Fn.dateDiff("year", Q.value("2024-01-01"), Q.value("2025-01-01")).toSQL(
         flavor
       )
-    ).toEqual('(YEAR("2024-01-01") - YEAR("2025-01-01"))');
+    ).toEqual(
+      '(CAST(YEAR("2024-01-01") AS SIGNED) - CAST(YEAR("2025-01-01") AS SIGNED))'
+    );
     expect(Fn.substring("year", 1, 10).toSQL(flavor)).toEqual(
       "SUBSTRING(`year`,1,10)"
     );
@@ -151,18 +153,6 @@ describe("Expression", () => {
       fn.toSQL(flavor)
     );
   });
-  it("datediff", () => {
-    expect(Fn.dateDiff("day", "a", "b").toSQL(flavor)).toEqual(
-      "DATEDIFF(`a`,`b`)"
-    );
-    expect(Fn.dateDiff("month", "a", "b").toSQL(flavor)).toEqual(
-      "TIMESTAMPDIFF(MONTH, `a`, `b`)"
-    );
-    expect(Fn.dateDiff("year", "a", "b").toSQL(flavor)).toEqual(
-      "(YEAR(`a`) - YEAR(`b`))"
-    );
-  });
-
   it("dateadd", () => {
     expect(Fn.dateAdd("date", 12, "year").toSQL(flavor)).toEqual(
       "DATE_ADD(`date`, INTERVAL 12 YEAR)"

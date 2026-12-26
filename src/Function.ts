@@ -6,6 +6,7 @@ import {
   FunctionExpression,
   OperationExpression,
 } from "./Expression";
+import { DATE_DIFF_UNITS, DateDiffUnit } from "./date-diff";
 import { Q } from "./Query";
 
 const formatDayjs = (d: Dayjs | string) =>
@@ -69,26 +70,28 @@ export const Function = {
   abs: (column: ExpressionValue) => {
     return new FunctionExpression("ABS", column);
   },
+  /**
+   * Difference date1 - date2 in the given unit, positive when date1 is later.
+   * `year` and `day` compare calendar years and days. The other units count
+   * whole elapsed units, so 90 minutes is 1 hour.
+   */
   dateDiff: (
-    interval: "year" | "month" | "day" | "hour" | "minute" | "second",
+    interval: DateDiffUnit,
     date1: ExpressionValue,
     date2: ExpressionValue
   ) => {
-    if (interval === "month") {
-      return Q.expr(
-        `TIMESTAMPDIFF(MONTH, ${Expression.escapeExpressionValue(
-          date1
-        )}, ${Expression.escapeExpressionValue(date2)})`
-      );
-    } else if (interval === "day") {
-      return new FunctionExpression("DATEDIFF", date1, date2);
-    } else {
-      return new OperationExpression(
-        "-",
-        Function.year(date1),
-        Function.year(date2)
-      );
+    if (!DATE_DIFF_UNITS.includes(interval)) {
+      throw new Error(`Invalid DATEDIFF unit: ${interval}`);
     }
+    if (interval === "day") {
+      return new FunctionExpression("DATEDIFF", date1, date2);
+    }
+    return new FunctionExpression(
+      "DATEDIFF",
+      date1,
+      date2,
+      Q.value(interval)
+    );
   },
   formatDate: (date: Dayjs) => {
     return Q.expr(`'${formatDayjs(date)}'`);
