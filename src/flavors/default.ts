@@ -8,6 +8,7 @@ import {
   FunctionExpression,
   OperationExpression,
 } from "../Expression";
+import { DateDiffArguments, parseDateDiff } from "../date-diff";
 import { ISQLFlavor } from "../Flavor";
 import { UnionType } from "../Query";
 
@@ -153,6 +154,8 @@ export class DefaultFlavor implements ISQLFlavor {
     options?: ISequelizableOptions
   ): string {
     const name = fn.name.toUpperCase();
+    const dateDiff = parseDateDiff(fn);
+    if (dateDiff) return this.escapeDateDiff(dateDiff, options);
     const args = fn.value
       .map((x) => Expression.deserialize(x))
       .map((x) => x.toSQL(this, options));
@@ -185,6 +188,20 @@ export class DefaultFlavor implements ISQLFlavor {
       } ${intervalType.toUpperCase()})`;
     }
     return `${fn.name}(${args.join(",")})`;
+  }
+  protected escapeDateDiff(
+    { date1, date2, unit }: DateDiffArguments,
+    options?: ISequelizableOptions
+  ): string {
+    const [a, b] = [date1, date2].map((date) => date.toSQL(this, options));
+    if (unit === "year") {
+      // YEAR is unsigned, so MySQL rejects a negative difference without casts.
+      return `(CAST(YEAR(${a}) AS SIGNED) - CAST(YEAR(${b}) AS SIGNED))`;
+    }
+    // TIMESTAMPDIFF subtracts its first date from the second.
+    return unit === "day"
+      ? `DATEDIFF(${a},${b})`
+      : `TIMESTAMPDIFF(${unit.toUpperCase()}, ${b}, ${a})`;
   }
   escapeOperation(
     fn: OperationExpression,
