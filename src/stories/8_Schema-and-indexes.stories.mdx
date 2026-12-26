@@ -145,6 +145,35 @@ The index name never includes a schema. ts-query takes the schema from the table
 - **MySQL** cannot index `TEXT` or `JSON` columns this way. `createIndex` does not know
   the column types, so MySQL reports that error itself.
 
+### Index only some rows
+
+Add `where` to create a partial index. This one keeps emails unique among users that are
+not deleted. PostgreSQL and SQLite support it; other flavors throw an
+`UnsupportedOperationError`.
+
+<CodePreview
+  code={`const index = Q.createIndex('users_active_email_uq')
+  .on('users')
+  .column('email')
+  .unique()
+  .where(Cond.isNull('deleted_at'))
+  .where(Cond.in('role', ['admin', 'member']));
+return {
+  postgres: index.toSQL(Q.flavors.postgres),
+  sqlite: index.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+Calling `where` again joins the conditions with `AND`. You can also pass the condition as
+the `where` option of `Q.createIndex`.
+
+An index definition cannot contain bindings, so conditions are limited to plain columns and
+string, number or boolean literals:
+
+- **Allowed:** `Cond.isNull`, `Cond.isNotNull`, comparisons with a value or another column,
+  `between`, `in`, `notIn`, `and`, `or` and `not`.
+- **Rejected:** functions, raw SQL, subqueries, `LIKE`, dates and comparisons with `null`.
+
 ## Drop an index
 
 <CodePreview
@@ -169,7 +198,7 @@ accept these requests from a client,
 ## Inspect a schema
 
 These builders describe a question about the schema. PostgreSQL and DuckDB can render
-them as SQL.
+all of them as SQL. SQLite can render `showIndexes` only.
 
 <CodePreview
   code={`return {
@@ -186,12 +215,17 @@ them as SQL.
 | `Q.showTables({ schema })`         | `table_schema`, `table_name`, `table_type`; includes views                                                |
 | `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`; ordered by position      |
 | `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
-| `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text); one row per index, by name |
+| `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
 
 - Results cover the current database, and the current schema unless you name one.
   `showSchemas` lists every schema you can see in the database.
 - `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique
-  constraints. DuckDB lists only indexes made with `CREATE INDEX`.
+  constraints. DuckDB lists only indexes made with `CREATE INDEX`, and its `predicate` is
+  always `NULL`.
+- `showIndexes` on SQLite returns `is_unique` and `is_primary` as `0` or `1`. Indexes behind
+  primary keys and unique constraints have no `definition`. The `predicate` is the text after
+  the first ` WHERE ` in the definition. If it cannot be found there, it is `NULL`, so check
+  `definition` too.
 
 You don't have to render SQL. An application with its own list of tables can read the
 request and answer it directly:

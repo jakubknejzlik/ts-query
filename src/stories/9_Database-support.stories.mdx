@@ -42,7 +42,9 @@ than the database itself.
 | `CREATE [UNIQUE] INDEX`, `DROP INDEX`     | Yes                 | Yes             | Yes                                       | Yes; drop requires the table              | No         |
 | `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
-| Introspection                             | Yes                 | Yes             | No                                        | No                                        | No         |
+| Partial index (`where`)                   | No                  | Yes             | Yes                                       | No                                        | No         |
+| `showIndexes`                             | Yes                 | Yes             | Yes                                       | No                                        | No         |
+| Other introspection                       | Yes                 | Yes             | No                                        | No                                        | No         |
 
 ### Check support in code
 
@@ -101,13 +103,13 @@ network resources. Always deserialize untrusted queries for DuckDB with
 
 ## Not supported yet
 
-- Index prefix lengths for MySQL `TEXT` columns, partial and expression indexes, index
-  methods, `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
+- Index prefix lengths for MySQL `TEXT` columns, expression indexes, index methods,
+  `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
 - Foreign keys, check constraints, named constraints, and adding or dropping constraints
   on an existing table
 - Changing a column's type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
-- Introspection for SQLite, MySQL and Timestream
+- Introspection for MySQL and Timestream, and for SQLite beyond `showIndexes`
 - Raw types, expression defaults, and exact defaults for very large numbers
 
 ## How support is tested
@@ -144,7 +146,7 @@ stay the same.
 - `MetadataOperationType` has the new members `create_index`, `drop_index` and
   `show_indexes`. Handle them in exhaustive `switch` statements.
 - `FlavorCapabilities` has new required members: `tableConstraints`, `uniqueTypes`,
-  `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`,
+  `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
   `createIndexIfNotExists`, `dropIndexIfExists` and `dropIndexRequiresTable`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
 - The string variant of `ColumnType` has an optional `length`. Handle it if you render

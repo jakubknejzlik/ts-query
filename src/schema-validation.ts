@@ -9,6 +9,8 @@ import {
   invalidDdl,
 } from "./ddl-types";
 
+import { indexConditionSQL } from "./index-condition";
+
 export const schemaNodeKinds = Object.freeze([
   "create_table",
   "drop_table",
@@ -134,6 +136,7 @@ export function validateSchemaNode(node: any): void {
         "columns",
         "unique",
         "ifNotExists",
+        "where",
       ]);
       ddlIdentifier(node.indexName);
       if (node.tableName === undefined)
@@ -146,6 +149,7 @@ export function validateSchemaNode(node: any): void {
       Array.from(node.columns, validateIndexColumn);
       if (hasDuplicateNames(node.columns.map((c) => c.name)))
         invalidDdl("Duplicate index column name");
+      if (node.where !== undefined) indexConditionSQL(node.where);
       break;
     case "drop_index":
       ddlObject(node, ["v", "type", "indexName", "tableName", "ifExists"]);

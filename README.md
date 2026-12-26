@@ -83,7 +83,7 @@ table, so apply your own policy before you run it. See
 | ----------------- | ------------------------- | --------------------- | -------------- | ------------- |
 | MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | No            |
 | PostgreSQL        | `Q.flavors.postgres`      | Yes                   | Yes            | Yes           |
-| SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | No            |
+| SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | Indexes only  |
 | DuckDB            | `Q.flavors.duckdb`        | Yes                   | Yes            | Yes           |
 | Amazon Timestream | `Q.flavors.awsTimestream` | Yes                   | No             | No            |
 

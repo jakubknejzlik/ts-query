@@ -204,6 +204,8 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         .forEach((name) => visitor.onTable?.(name, undefined, depth));
       if (node instanceof CreateTable || node instanceof CreateIndex)
         node.getColumns().forEach((c) => column(c.name));
+      if (node instanceof CreateIndex && node.getWhere())
+        condition(node.getWhere()!, depth);
       if (node instanceof AlterTable) {
         const action = node.getAction();
         if (action?.kind === "addColumn") column(action.column.name);

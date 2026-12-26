@@ -1,7 +1,7 @@
 import { DuckDBInstance } from "@duckdb/node-api";
 import { PGlite } from "@electric-sql/pglite";
 import initSqlJs from "sql.js";
-import { ISQLFlavor, L, Q, T } from "./index";
+import { Cond, ISQLFlavor, L, Q, T } from "./index";
 
 type Run = (sql: string, bindings?: unknown[]) => Promise<any[]>;
 const engines: [string, ISQLFlavor, () => Promise<[Run, () => unknown]>][] = [
@@ -41,7 +41,13 @@ const engines: [string, ISQLFlavor, () => Promise<[Run, () => unknown]>][] = [
     async () => {
       const db = new (await initSqlJs()).Database();
       return [
-        async (sql) => db.exec(sql).flatMap((result) => result.values),
+        async (sql, bindings) => {
+          const statement = db.prepare(sql, bindings as any);
+          const rows = [];
+          while (statement.step()) rows.push(statement.getAsObject());
+          statement.free();
+          return rows;
+        },
         () => db.close(),
       ];
     },
@@ -51,6 +57,8 @@ const engines: [string, ISQLFlavor, () => Promise<[Run, () => unknown]>][] = [
 describe.each(engines)("%s index and key execution", (name, flavor, open) => {
   let run: Run;
   let close: () => unknown;
+  // SQLite has no boolean type.
+  const flag = (value: boolean) => (name === "SQLite" ? Number(value) : value);
   const insert = (table: string, row: Record<string, any>) =>
     run(Q.insert(table).values([row]).toSQL(flavor));
   beforeAll(async () => {
@@ -90,6 +98,79 @@ describe.each(engines)("%s index and key execution", (name, flavor, open) => {
       await run(drop.ifExists().toSQL(flavor));
     }
   );
+  if (flavor.capabilities!.partialIndex)
+    it("lets a soft-deleted value be used again and lists the condition", async () => {
+      const table = "app.accounts";
+      await run(
+        Q.createTable(table)
+          .column("email", T.string())
+          .column("kind", T.string())
+          .column("deleted_at", T.string())
+          .toSQL(flavor)
+      );
+      await run(
+        Q.createIndex("accounts_email_uq")
+          .on(table)
+          .column("email")
+          .unique()
+          .where(Cond.isNull("deleted_at"))
+          .toSQL(flavor)
+      );
+      await insert(table, { email: "a", deleted_at: "2026-01-01" });
+      await insert(table, { email: "a", deleted_at: "2026-01-02" });
+      await insert(table, { email: "a" });
+      await expect(insert(table, { email: "a" })).rejects.toThrow();
+      // Every supported condition must be valid in a real index.
+      await run(
+        Q.createIndex("accounts_kind")
+          .on(table)
+          .column("kind")
+          .where(
+            Cond.or([
+              Cond.in("kind", ["it's", "b\\c", " where "]),
+              Cond.not(Cond.between("kind", ["x", "z"])),
+              Cond.columnNotEqual("kind", "email"),
+              Cond.notIn("email", ["q"]),
+            ])
+          )
+          .toSQL(flavor)
+      );
+      const rows = await run(Q.showIndexes(table).toSQL(flavor));
+      expect(rows.map((row) => row.index_name)).toEqual([
+        "accounts_email_uq",
+        "accounts_kind",
+      ]);
+      expect(rows[0].predicate).toBe(
+        name === "SQLite" ? "`deleted_at` IS NULL" : "(deleted_at IS NULL)"
+      );
+      expect(rows[1].predicate).toMatch(/^\(.*it''s.* where .*\)$/);
+    });
+  else
+    it("cannot create partial indexes, which is why the builder refuses them", async () => {
+      await run("CREATE TABLE p (a INTEGER)");
+      await expect(
+        run("CREATE INDEX p_a ON p (a) WHERE a IS NULL")
+      ).rejects.toThrow(/partial/i);
+    });
+  if (name === "SQLite")
+    it("finds the condition in hand-written SQL", async () => {
+      await run("CREATE TABLE hand (a TEXT, b TEXT UNIQUE)");
+      await run("create index hand_1 on hand (a)\n\twhere\n a > 'x'");
+      await run("create index hand_2 on hand (a)where(a > 'x')");
+      expect(
+        (await run(Q.showIndexes("hand").toSQL(flavor))).map((row) => [
+          row.index_name,
+          row.is_unique,
+          row.definition === null,
+          row.predicate,
+        ])
+      ).toEqual([
+        ["hand_1", 0, false, "a > 'x'"],
+        // No match is reported as NULL; the definition still has the text.
+        ["hand_2", 0, false, null],
+        ["sqlite_autoindex_hand_1", 1, true, null],
+      ]);
+    });
   it("enforces composite primary keys and unique constraints", async () => {
     await run(
       Q.createTable("members")
@@ -211,24 +292,26 @@ describe.each(engines)("%s index and key execution", (name, flavor, open) => {
         expect(rows).toEqual([
           {
             index_name: `${prefix}_a`,
-            is_unique: false,
-            is_primary: false,
-            definition: expect.stringMatching(/\(a\)/),
+            is_unique: flag(false),
+            is_primary: flag(false),
+            definition: expect.stringMatching(/\(`?a`?\)/),
+            predicate: null,
           },
           {
             index_name: `${prefix}_uq`,
-            is_unique: true,
-            is_primary: false,
-            definition: expect.stringMatching(/UNIQUE.*\(b, a\)/),
+            is_unique: flag(true),
+            is_primary: flag(false),
+            definition: expect.stringMatching(/UNIQUE.*\(`?b`?, `?a`?\)/),
+            predicate: null,
           },
         ]);
         const bound = node.toSQLWithBindings(flavor);
         expect(await run(bound.sql, bound.bindings)).toEqual(rows);
       }
-      // PostgreSQL also reports indexes that back constraints; DuckDB does not.
+      // DuckDB does not report the indexes that back constraints.
       await run(
         Q.createTable("keyed")
-          .column("a", T.int32())
+          .column("a", T.string())
           .primaryKey(["a"])
           .toSQL(flavor)
       );
@@ -236,6 +319,6 @@ describe.each(engines)("%s index and key execution", (name, flavor, open) => {
         (await run(Q.showIndexes("keyed").toSQL(flavor))).map(
           (row) => row.is_primary
         )
-      ).toEqual(name === "PostgreSQL" ? [true] : []);
+      ).toEqual(name === "DuckDB" ? [] : [flag(true)]);
     });
 });
