@@ -86,12 +86,13 @@ export const Function = {
     if (interval === "day") {
       return new FunctionExpression("DATEDIFF", date1, date2);
     }
-    return new FunctionExpression(
-      "DATEDIFF",
-      date1,
-      date2,
-      Q.value(interval)
+    // Months have always quoted strings as column names, never as expressions.
+    const [a, b] = [date1, date2].map((date) =>
+      interval === "month" && typeof date === "string"
+        ? Q.expr(Expression.escapeColumn(date))
+        : date
     );
+    return new FunctionExpression("DATEDIFF", a, b, Q.value(interval));
   },
   formatDate: (date: Dayjs) => {
     return Q.expr(`'${formatDayjs(date)}'`);
@@ -109,7 +110,11 @@ export const Function = {
     );
   },
   string: (value: string) => {
-    return Q.expr(Expression.escapeString(`${value}`));
+    const str = `${value}`;
+    // The `&...&` encoding cannot contain "#", use a typed literal instead.
+    return str.includes("#")
+      ? Q.value(str)
+      : Q.expr(Expression.escapeString(str));
   },
   null: () => {
     return Q.expr(`NULL`);

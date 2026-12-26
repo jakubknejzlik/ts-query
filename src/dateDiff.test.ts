@@ -72,6 +72,15 @@ describe("Fn.dateDiff SQL", () => {
     );
   });
 
+  it("keeps quoting month arguments as column names", () => {
+    expect(
+      Fn.dateDiff("month", "a) OR (1=1", "b").toSQL(flavors.mysql)
+    ).toEqual("TIMESTAMPDIFF(MONTH, `b`, `a) OR (1=1`)");
+    expect(() => Fn.dateDiff("month", "a#b", "b")).toThrow(
+      'Column name cannot contain "#"'
+    );
+  });
+
   it("leaves a database's own DATEDIFF signature unchanged", () => {
     const native = new FunctionExpression("DATEDIFF", Q.value("day"), "a", "b");
     expect(native.toSQL(flavors.duckdb)).toEqual(`DATEDIFF('day',"a","b")`);
