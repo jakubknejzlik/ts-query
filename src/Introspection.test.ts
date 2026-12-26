@@ -23,7 +23,7 @@ describe("Declarative introspection", () => {
         "table_schema = 'app'"
       );
       const columns =
-        "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position";
+        "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position";
       expect(Q.describeTable("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("items").toSQL(flavor)).toContain(
@@ -63,7 +63,7 @@ describe("Declarative introspection", () => {
       bindings: ["app"],
     });
     const columns =
-      "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position";
+      "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position";
     for (const name of ["describeTable", "showColumns"] as const) {
       expect(Q[name]("items").toSQLWithBindings(flavor)).toEqual({
         sql: columns,
@@ -92,7 +92,7 @@ describe("Declarative introspection", () => {
       );
       expect(Q[name]("app.items").toSQLWithBindings(flavor)).toMatchObject({
         sql: expect.stringContaining("FROM pragma_table_xinfo(?, ?)"),
-        bindings: ["items", "app"],
+        bindings: ["items", "app", "items", "app"],
       });
     }
   });

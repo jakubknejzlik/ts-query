@@ -24,6 +24,7 @@ export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
 export type ColumnOptionName =
   | "nullable"
   | "primaryKey"
+  | "autoIncrement"
   | "default"
   | "collation";
 export interface FlavorCapabilities {
@@ -109,6 +110,7 @@ const tableIntrospection = introspection.filter(
 const options: ColumnOptionName[] = [
   "nullable",
   "primaryKey",
+  "autoIncrement",
   "default",
   "collation",
 ];
@@ -158,6 +160,8 @@ export const flavorCapabilities = Object.freeze({
     ...common,
     dialect: "duckdb",
     operations: [...ddlWithoutForeignKeyAlter, ...introspection],
+    // Only a sequence as a default generates IDs, and defaults are literals.
+    createColumnOptions: options.filter((o) => o !== "autoIncrement"),
     addColumnOptions: ["nullable", "default", "collation"],
     // DuckDB parses DESC but stores the index without it.
     indexDescending: false,
