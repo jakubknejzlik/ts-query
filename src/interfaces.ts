@@ -70,6 +70,9 @@ export enum MetadataOperationType {
   DESCRIBE_TABLE = "describe_table",
   SHOW_COLUMNS = "show_columns",
   SHOW_PRIMARY_KEY = "show_primary_key",
+  CREATE_INDEX = "create_index",
+  DROP_INDEX = "drop_index",
+  SHOW_INDEXES = "show_indexes",
 }
 export enum OperationType {
   SELECT = "SelectQuery",
@@ -86,6 +89,9 @@ export enum OperationType {
   DESCRIBE_TABLE = "describe_table",
   SHOW_COLUMNS = "show_columns",
   SHOW_PRIMARY_KEY = "show_primary_key",
+  CREATE_INDEX = "create_index",
+  DROP_INDEX = "drop_index",
+  SHOW_INDEXES = "show_indexes",
 }
 
 export interface IMetadata {

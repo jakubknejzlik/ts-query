@@ -199,3 +199,78 @@ export class ShowPrimaryKey extends TableIntrospection {
     return new ShowPrimaryKey(node.tableName);
   }
 }
+/** information_schema has no index view, so each dialect reads its own catalog. */
+export class ShowIndexes extends TableIntrospection {
+  clone(): ShowIndexes {
+    return new ShowIndexes(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_INDEXES;
+  }
+  toJSON() {
+    return { type: OperationType.SHOW_INDEXES, tableName: this.getTableName() };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_indexes");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOrCurrent = () =>
+      schema === undefined ? "current_schema()" : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT index_name, is_unique, is_primary, sql AS definition, CAST(NULL AS VARCHAR) AS predicate FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = " +
+          schemaOrCurrent() +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY index_name`
+        );
+      case "postgres":
+        return (
+          "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition, pg_catalog.pg_get_expr(x.indpred, x.indrelid) AS predicate FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = " +
+          schemaOrCurrent() +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
+        );
+      case "mysql":
+        // MySQL has no definition text, so it is assembled from one row per
+        // column. The hint prevents GROUP_CONCAT from cutting it at 1024 bytes.
+        return (
+          "SELECT /*+ SET_VAR(group_concat_max_len = 65535) */ index_name AS index_name, non_unique = 0 AS is_unique, index_name = 'PRIMARY' AS is_primary, " +
+          "CONCAT('CREATE ', CASE WHEN index_type IN ('FULLTEXT', 'SPATIAL') THEN CONCAT(index_type, ' ') WHEN non_unique = 0 THEN 'UNIQUE ' ELSE '' END, " +
+          "'INDEX `', REPLACE(index_name, '`', '``'), '` ON `', REPLACE(table_schema, '`', '``'), '`.`', REPLACE(table_name, '`', '``'), '` (', " +
+          "GROUP_CONCAT(CASE WHEN column_name IS NULL THEN CONCAT('(', expression, ')') ELSE CONCAT('`', REPLACE(column_name, '`', '``'), '`', " +
+          "CASE WHEN sub_part IS NULL OR index_type = 'SPATIAL' THEN '' ELSE CONCAT('(', sub_part, ')') END) END, " +
+          "CASE WHEN collation = 'D' THEN ' DESC' ELSE '' END ORDER BY seq_in_index SEPARATOR ', '), ')', " +
+          "CASE WHEN is_visible = 'NO' THEN ' INVISIBLE' ELSE '' END) AS definition, NULL AS predicate " +
+          `FROM information_schema.statistics WHERE table_schema = ${
+            schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)
+          } AND table_name = ${flavor.escapeValue(name)} ` +
+          "GROUP BY table_schema, table_name, index_name, non_unique, index_type, is_visible ORDER BY index_name"
+        );
+      case "sqlite": {
+        // SQLite keeps the condition only inside the CREATE INDEX text. Newlines
+        // and tabs become spaces, one for one, just to find where it starts.
+        const text =
+          "UPPER(REPLACE(REPLACE(REPLACE(m.sql, CHAR(9), ' '), CHAR(10), ' '), CHAR(13), ' '))";
+        return (
+          "SELECT l.name AS index_name, l.`unique` AS is_unique, l.origin = 'pk' AS is_primary, m.sql AS definition, " +
+          `CASE WHEN l.partial THEN TRIM(SUBSTR(m.sql, NULLIF(INSTR(${text}, ' WHERE '), 0) + 7)) END AS predicate ` +
+          `FROM pragma_index_list(${flavor.escapeValue(
+            name
+          )}, ${flavor.escapeValue(schema ?? "main")}) l ` +
+          `LEFT JOIN ${flavor.escapeColumn(
+            `${schema ?? "main"}.sqlite_master`
+          )} m ON m.type = 'index' AND m.name = l.name ORDER BY l.name`
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_indexes");
+    }
+  }
+  static fromJSON(node: any): ShowIndexes {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_INDEXES)
+      invalidDdl("Expected ShowIndexes");
+    return new ShowIndexes(node.tableName);
+  }
+}

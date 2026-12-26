@@ -47,6 +47,9 @@ describe("Schema deserialization guard", () => {
     [Q.describeTable("t"), "describe_table"],
     [Q.showColumns("t"), "show_columns"],
     [Q.showPrimaryKey("t"), "show_primary_key"],
+    [Q.createIndex("i").on("t").column("c"), "create_index"],
+    [Q.dropIndex("i"), "drop_index"],
+    [Q.showIndexes("t"), "show_indexes"],
   ] as const)(
     "uses snake_case metadata, wire kinds and allowlists for %s",
     (node, kind) => {
@@ -114,7 +117,9 @@ describe("Schema deserialization guard", () => {
       tableName: "t",
       ifExists: false,
     };
-    fails(wire, "invalid_node", { allowedNodes: ["SelectQuery", "drop_table"] });
+    fails(wire, "invalid_node", {
+      allowedNodes: ["SelectQuery", "drop_table"],
+    });
     for (const value of ["SelectQuery", [1], null])
       fails(select.serialize(), "invalid_node", { allowedNodes: value } as any);
   });

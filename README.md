@@ -221,7 +221,7 @@ Default `serialize()` and `toJSON()` retain the legacy format and bytes.
 ## DuckDB, typed DDL and introspection
 
 ```ts
-import { Q, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
+import { Q, Cond, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
 
 const query = Q.select().field("id").from("events").limit(10).offset(2);
 query.toSQL(Q.flavors.duckdb);
@@ -264,8 +264,8 @@ Use `Q.column(name)` for strict identifier quoting; plain field strings and
 functions your application intends to expose; omitting `functions` leaves function
 names unrestricted.
 
-The new builders return copies. `CreateTable`, `DropTable`, and `AlterTable`
-implement `toSQL`, `toJSON`, `serialize`, `clone`, `getOperationType`, and
+The new builders return copies. `CreateTable`, `DropTable`, `AlterTable`,
+`CreateIndex`, and `DropIndex` implement `toSQL`, `toJSON`, `serialize`, `clone`, `getOperationType`, and
 `getTableNames`. Typed accessors include `getTableName`, `getColumns`, `getAction`,
 `getIfExists`, and `getIfNotExists` where applicable. `walk` and `summarize` also
 support these nodes. Each ALTER node represents exactly one action; requesting a
@@ -276,6 +276,7 @@ refers to the table, not the column.
 Types are closed tagged objects made by `T.boolean()`, `T.int32()`, `T.int64()`,
 `T.float64()`, `T.decimal(precision, scale)`, `T.string()`, `T.date()`,
 `T.timestamp()`, `T.timestamptz()`, `T.json()`, and `T.uuid()`.
+`T.string({ length })` bounds the length in characters.
 Decimals require integer precision 1–38 and scale 0–precision (MySQL scale ≤30).
 No type accepts a raw SQL string. Defaults accept only `L.null()`,
 `L.boolean(value)`, `L.number(finiteNumber)`, and `L.string(value)`; expression
@@ -291,9 +292,24 @@ New schema AST identifiers always pass the existing identifier grammar with
 additional restrictions: tables may be `name` or `schema.name`, columns and schema
 filters are unqualified, and `*`, `@`, SQL punctuation, and quotes are rejected.
 Validated components are always quoted, including names such as `NULL`. Duplicate
-columns (case-insensitive), multiple column primary keys, nullable primary keys,
+columns (case-insensitive), multiple column-level primary keys, nullable primary keys,
 and NULL defaults on non-null columns are rejected. These restrictions apply only
 to the new nodes; existing SELECT/CTAS/CVAS identifier behavior is unchanged.
+
+### Indexes and composite keys
+
+```ts
+Q.createTable("members")
+  .column("tenant_id", T.int64())
+  .column("email", T.string({ length: 191 }))
+  .column("deleted_at", T.string())
+  .primaryKey(["tenant_id", "email"]);
+Q.createIndex("members_email_uq")
+  .on("members")
+  .column("email")
+  .unique()
+  .where(Cond.isNull("deleted_at")); // optional; PostgreSQL and SQLite only
+```
 
 ### Capability matrix
 
@@ -305,18 +321,25 @@ with stable `code: "unsupported_operation"` and an `operation` field. Nothing is
 silently discarded. The matrix describes this library's supported slice, not every
 feature of the underlying database.
 
-| Capability                            | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                          | MySQL (8.0+)                     | Timestream |
-| ------------------------------------- | ------------------- | --------------- | --------------------------------------- | -------------------------------- | ---------- |
-| CREATE / DROP TABLE                   | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| ADD / DROP / RENAME COLUMN            | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| CREATE IF NOT EXISTS / DROP IF EXISTS | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| ALTER TABLE IF EXISTS                 | Yes                 | Yes             | No                                      | No                               | No         |
-| Types                                 | All `T` types       | All `T` types   | boolean, int32, int64, float64, string  | All except timestamptz, uuid     | None       |
-| CREATE nullable / typed default       | Yes                 | Yes             | Yes                                     | Yes, defaults except string/json | No         |
-| CREATE single-column PK               | All types           | All except json | All supported types                     | All except string/json           | No         |
-| ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except string/json | No         |
-| ADD single-column PK                  | No                  | All except json | No                                      | All except string/json           | No         |
-| All four introspection requests       | Yes                 | Yes             | No                                      | No                               | No         |
+| Capability                            | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                          | MySQL (8.0+)                               | Timestream |
+| ------------------------------------- | ------------------- | --------------- | --------------------------------------- | ------------------------------------------ | ---------- |
+| CREATE / DROP TABLE                   | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| ADD / DROP / RENAME COLUMN            | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| CREATE IF NOT EXISTS / DROP IF EXISTS | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| ALTER TABLE IF EXISTS                 | Yes                 | Yes             | No                                      | No                                         | No         |
+| Types                                 | All `T` types       | All `T` types   | boolean, int32, int64, float64, string  | All except timestamptz, uuid               | None       |
+| CREATE nullable / typed default       | Yes                 | Yes             | Yes                                     | Yes, defaults except unbounded string/json | No         |
+| CREATE single-column PK               | All types           | All except json | All supported types                     | All except unbounded string/json           | No         |
+| ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except unbounded string/json | No         |
+| ADD single-column PK                  | No                  | All except json | No                                      | All except unbounded string/json           | No         |
+| Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| Table-level PK / unique types         | All types           | All except json | All supported types                     | All except unbounded string/json           | None       |
+| CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table               | No         |
+| Index column DESC                     | No                  | Yes             | Yes                                     | Yes                                        | No         |
+| Partial index (WHERE)                 | No                  | Yes             | Yes                                     | No                                         | No         |
+| Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -339,7 +362,8 @@ Support is checked against the documented syntax for
 [MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html), and
 [MySQL defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html).
 Generated SQL is unit-tested for every supported flavor. DuckDB and PostgreSQL
-also have in-memory execution tests; MySQL has no execution adapter in this repo.
+also have in-memory execution tests, and index and key SQL is executed on SQLite
+too; MySQL has no execution adapter in this repo.
 The DuckDB devDependency uses platform-specific prebuilt Node-API binaries;
 loading/querying was verified on Node 20, 22, 24, 25 and 26 on macOS arm64.
 
@@ -351,6 +375,7 @@ const tables = Q.showTables({ schema: "main" }); // schema is optional
 const description = Q.describeTable("main.events");
 const columns = Q.showColumns("main.events");
 const primaryKey = Q.showPrimaryKey("main.events");
+const indexes = Q.showIndexes("main.events");
 
 columns.toJSON(); // { type: "show_columns", tableName: "main.events" }
 columns.getTableName(); // "main.events"
@@ -358,7 +383,7 @@ tables.getSchema(); // "main"
 columns.toSQL(Q.flavors.duckdb); // an information_schema.columns SELECT
 ```
 
-`ShowSchemas`, `ShowTables`, `DescribeTable`, and `ShowColumns` are distinct
+`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, and `ShowIndexes` are distinct
 serializable node classes with `clone`, typed accessors, and a plain `toJSON()`
 request shape. DuckDB and PostgreSQL render information_schema queries:
 ShowSchemas returns `schema_name`; ShowTables returns `table_schema`, `table_name`,
@@ -368,6 +393,8 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_database()`. Tables/columns also use the supplied schema or
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
+ShowIndexes reads the database's own catalog and returns one row per index, with the
+condition of a partial index in `predicate`. It also supports SQLite and MySQL.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
@@ -405,7 +432,8 @@ Q.deserialize(ddl, { allowedNodes: ["create_table"], allowRaw: false });
 kinds** at every query edge: `SelectQuery`, `InsertMutation`, `UpdateMutation`,
 `DeleteMutation`, existing `ctas`/`cvas`, and the exported `schemaNodeKinds`
 (`create_table`, `drop_table`, `alter_table`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `show_primary_key`). These snake_case values also identify the new
+`describe_table`, `show_columns`, `show_primary_key`, `create_index`, `drop_index`,
+`show_indexes`). These snake_case values also identify the new
 `MetadataOperationType` members returned by `getOperationType()` and `summarize().kind`.
 Conditions, expressions and tables continue to use
 the existing `allowRaw`, `functions`, identifier, and depth guards. An empty
@@ -414,7 +442,7 @@ allowlist denies all query nodes. For example, CTAS requires both `ctas` and
 introspection nodes always require explicit inclusion**, even with `allowRaw: true`.
 
 New nodes always validate every field and reject unknown properties at the
-root, column, type, options, default, and ALTER-action levels. Their public
+root, column, type, options, default, index-column, and ALTER-action levels. Their public
 `fromJSON` factories also validate structure; those factories are trusted AST
 construction entry points, not authorization gates. Only `Q.deserialize` enforces
 `allowedNodes`. Supported wire versions remain unversioned and `v: 1`, including
@@ -431,14 +459,18 @@ Completed:
 - DuckDB flavor: quoting, `$n` bindings, LIMIT/OFFSET, ILIKE, literals, legacy expression parsing, and the function translations described above.
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
-- Four declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
+- Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
+- CREATE/DROP INDEX with per-column direction and partial index conditions, table-level composite primary keys and unique constraints.
+- Five declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
-- Indexes; composite PKs and constraints beyond single-column PK; ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
+- Index prefix lengths for existing MySQL TEXT columns; expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
+- Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
+- ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
+- Iceberg-specific DDL; showRelations; introspection rendering for Timestream, and for SQLite/MySQL beyond indexes; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
@@ -446,7 +478,13 @@ Deferred:
 
 Type-level changes: the widened `MetadataOperationType` enum and `GuardQuery`
 union can break exhaustive `switch` statements (including `never` checks).
-Consumers must handle the new DDL and introspection cases.
+Consumers must handle the new DDL and introspection cases, including `create_index`,
+`drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
+(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
+`createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
+capability objects must add them to compile; at runtime, missing ones fail closed.
+The string member of the `ColumnType` union gained an optional `length`; code that
+renders types itself must handle it.
 
 Existing public exports, required `ISQLFlavor` members, CTAS/CVAS API,
 SQL/serialization, v1 format, and default deserialization behavior for existing
