@@ -22,11 +22,11 @@ export const schemaNodeKinds = Object.freeze([
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_primary_key",
   "create_index",
   "drop_index",
   "show_indexes",
   "show_foreign_keys",
-  "show_primary_key",
 ] as const);
 export type SchemaNodeKind = (typeof schemaNodeKinds)[number];
 export function isSchemaNodeKind(kind: unknown): kind is SchemaNodeKind {
@@ -204,9 +204,9 @@ export function validateSchemaNode(node: any): void {
       break;
     case "describe_table":
     case "show_columns":
+    case "show_primary_key":
     case "show_indexes":
     case "show_foreign_keys":
-    case "show_primary_key":
       ddlObject(node, ["v", "type", "tableName"]);
       ddlIdentifier(node.tableName, true);
       break;

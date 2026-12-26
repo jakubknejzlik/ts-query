@@ -16,9 +16,9 @@ export type IntrospectionOperation =
   | "show_tables"
   | "describe_table"
   | "show_columns"
+  | "show_primary_key"
   | "show_indexes"
-  | "show_foreign_keys"
-  | "show_primary_key";
+  | "show_foreign_keys";
 export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
 export type ColumnOptionName = "nullable" | "primaryKey" | "default";
 export interface FlavorCapabilities {
@@ -92,15 +92,13 @@ const introspection: IntrospectionOperation[] = [
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_primary_key",
   "show_indexes",
   "show_foreign_keys",
-  "show_primary_key",
 ];
-const tableIntrospection: IntrospectionOperation[] = [
-  "show_tables",
-  "describe_table",
-  "show_columns",
-];
+const tableIntrospection = introspection.filter(
+  (operation) => operation !== "show_schemas"
+);
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
@@ -166,13 +164,7 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [
-      ...ddlWithoutForeignKeyAlter,
-      ...tableIntrospection,
-      "show_indexes",
-      "show_foreign_keys",
-      "show_primary_key",
-    ],
+    operations: [...ddlWithoutForeignKeyAlter, ...tableIntrospection],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
@@ -184,13 +176,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [
-      ...ddl,
-      ...tableIntrospection,
-      "show_indexes",
-      "show_foreign_keys",
-      "show_primary_key",
-    ],
+    operations: [...ddl, ...tableIntrospection],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",
