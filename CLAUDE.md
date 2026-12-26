@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a TypeScript SQL query builder library that provides a fluent API for building SQL queries in a type-safe manner. It supports multiple SQL flavors (MySQL, SQLite, AWS Timestream) and includes features like serialization, compression, and metadata extraction.
+This is a TypeScript SQL query builder library that provides a fluent API for building SQL queries in a type-safe manner. It supports multiple SQL flavors (MySQL, PostgreSQL, SQLite, DuckDB, AWS Timestream) and includes features like serialization, compression, and metadata extraction.
 
 ## Common Development Commands
 
@@ -27,6 +27,8 @@ npm run storybook  # Start Storybook dev server on port 6006
 npm run build-storybook  # Build static Storybook site
 ```
 
+User documentation lives in `src/stories/*.stories.mdx` and is published to GitHub Pages from `main`. The README is a short introduction that links to it; put reference details in the stories.
+
 ## Architecture Overview
 
 ### Core Classes and Concepts
@@ -39,7 +41,7 @@ npm run build-storybook  # Build static Storybook site
 
 4. **Mutations** - Located in `src/Mutation.ts`. Includes `InsertMutation`, `UpdateMutation`, and `DeleteMutation` classes for DML operations.
 
-5. **SQL Flavors** - Located in `src/flavors/`. Each flavor (MySQL, SQLite, PostgreSQL, AWS Timestream) extends the base flavor and customizes SQL generation, escaping rules, and type conversions.
+5. **SQL Flavors** - Located in `src/flavors/`. Each flavor (MySQL, PostgreSQL, SQLite, DuckDB, AWS Timestream) extends the base flavor and customizes SQL generation, escaping rules, and type conversions.
 
 ### Key Interfaces
 

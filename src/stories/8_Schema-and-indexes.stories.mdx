@@ -1,0 +1,223 @@
+import { Meta } from "@storybook/addon-docs";
+import { CodePreview } from "./CodePreview";
+
+<Meta title="8. Schema and indexes" />
+
+# Schema and indexes
+
+Create, change and inspect tables with typed builders. Every builder returns a new
+copy, can be serialized, and renders SQL for a chosen flavor.
+
+If a database does not support an operation, type or option, rendering throws an
+`UnsupportedOperationError`. Nothing is silently left out. See
+[Database support](?path=/docs/9-database-support--docs) for the full matrix.
+
+## Create a table
+
+<CodePreview
+  code={`const table = Q.createTable('events')
+  .ifNotExists()
+  .column('id', T.int64(), { primaryKey: true })
+  .column('label', T.string(), { nullable: false })
+  .column('amount', T.decimal(18, 2))
+  .column('active', T.boolean(), { default: L.boolean(true) });
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  duckdb: table.toSQL(Q.flavors.duckdb),
+  mysql: table.toSQL(Q.flavors.mysql),
+};`}
+/>
+
+### Column options
+
+- `nullable`: `false` renders `NOT NULL`, `true` renders `NULL`. Omit it to use the
+  database default.
+- `primaryKey`: makes a single column the primary key. For several columns, use
+  [`.primaryKey([...])`](#primary-keys-and-unique-constraints).
+- `default`: a typed literal made with `L`.
+
+### Column types
+
+| Type                          | Meaning                                                             |
+| ----------------------------- | ------------------------------------------------------------------- |
+| `T.boolean()`                 | Boolean                                                             |
+| `T.int32()`, `T.int64()`      | Integers                                                            |
+| `T.float64()`                 | Double-precision number                                             |
+| `T.decimal(precision, scale)` | Exact number; precision 1–38, scale from 0 to precision (MySQL ≤30) |
+| `T.string()`                  | Text without a length limit                                         |
+| `T.string({ length })`        | `VARCHAR(length)`, in characters                                    |
+| `T.date()`                    | Date                                                                |
+| `T.timestamp()`               | Timestamp without a timezone                                        |
+| `T.timestamptz()`             | Timestamp with a timezone                                           |
+| `T.json()`, `T.uuid()`        | JSON and UUID                                                       |
+
+Not every database supports every type. See
+[how types are rendered](?path=/docs/9-database-support--docs#column-types).
+
+### Strings with a length
+
+Use `T.string({ length })` for a text column that is part of a key or has a default on
+MySQL, because MySQL does not allow either on `TEXT`.
+
+- PostgreSQL and MySQL reject values that are too long. **DuckDB and SQLite accept
+  them**, so check the length in your application there.
+- The maximum is 16383 on MySQL and 10485760 elsewhere.
+- In a MySQL key, a column can have at most 768 characters. MySQL also limits a whole
+  key to 3072 bytes, at up to 4 bytes per character, and reports that error itself.
+- A default longer than the length is rejected.
+
+### Defaults
+
+A default can only be a literal: `L.null()`, `L.boolean(value)`, `L.number(value)` or
+`L.string(value)`. Raw SQL and expressions are rejected.
+
+- Defaults are always escaped inline, also with `toSQLWithBindings`.
+- Numbers have JavaScript precision, so very large integers and decimals are not exact.
+- The database checks whether a default fits its column type.
+- MySQL string defaults that contain a backslash are refused, because their meaning
+  depends on `sql_mode`.
+
+## Primary keys and unique constraints
+
+<CodePreview
+  code={`const table = Q.createTable('members')
+  .column('tenant_id', T.int64())
+  .column('user_id', T.int64())
+  .column('email', T.string({ length: 191 }))
+  .primaryKey(['tenant_id', 'user_id'])
+  .unique(['tenant_id', 'email']);
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  mysql: table.toSQL(Q.flavors.mysql),
+};`}
+/>
+
+- Define the columns first, and spell their names the same way in the key.
+- Primary key columns are rendered `NOT NULL`. A column marked `nullable: true` or a
+  second primary key is rejected.
+- Call `unique` again to add another constraint.
+
+## Change a table
+
+Each `alterTable` builder makes exactly one change. Use another builder for the next one.
+
+<CodePreview
+  code={`return [
+  Q.alterTable('events').addColumn('created', T.timestamp()),
+  Q.alterTable('events').renameColumn('label', 'name'),
+  Q.alterTable('events').dropColumn('amount'),
+  Q.alterTable('events', { ifExists: true }).dropColumn('active'),
+].map((change) => change.toSQL(Q.flavors.postgres));`}
+/>
+
+`ifExists` refers to the table, not the column. Only PostgreSQL and DuckDB support it.
+
+## Drop a table
+
+<CodePreview
+  code={`return Q.dropTable('events', { ifExists: true }).toSQL(Q.flavors.postgres);`}
+/>
+
+## Create an index
+
+<CodePreview
+  code={`const unique = Q.createIndex('users_email_uq')
+  .on('app.users')
+  .column('email')
+  .unique();
+const sorted = Q.createIndex('orders_tenant_created')
+  .on('orders')
+  .column('tenant_id')
+  .column('created_at', 'DESC');
+return {
+  postgres: [unique, sorted].map((index) => index.toSQL(Q.flavors.postgres)),
+  sqlite: [unique, sorted].map((index) => index.toSQL(Q.flavors.sqlite)),
+  mysql: [unique, sorted].map((index) => index.toSQL(Q.flavors.mysql)),
+};`}
+/>
+
+The index name never includes a schema. ts-query takes the schema from the table in
+`on` and puts it where the database expects it, as the SQLite output shows.
+
+- `.ifNotExists()` works everywhere except MySQL.
+- **DuckDB** accepts `DESC` but ignores it, so ts-query refuses it there. While a table
+  has an index, DuckDB 2.0 cannot drop or rename any of its columns. Drop the index first.
+- **MySQL** cannot index `TEXT` or `JSON` columns this way. `createIndex` does not know
+  the column types, so MySQL reports that error itself.
+
+## Drop an index
+
+<CodePreview
+  code={`const drop = Q.dropIndex('users_email_uq', { on: 'app.users' });
+return {
+  postgres: drop.toSQL(Q.flavors.postgres),
+  sqlite: drop.toSQL(Q.flavors.sqlite),
+  mysql: drop.toSQL(Q.flavors.mysql),
+};`}
+/>
+
+- `on` is required on MySQL. Elsewhere it only supplies the schema, and without it the
+  database looks up the index name itself.
+- `ifExists` works everywhere except MySQL.
+- On MySQL, dropping an index called `PRIMARY` is refused, because it would drop the
+  primary key.
+
+**Security:** only MySQL checks that the index belongs to the table in `on`. If you
+accept these requests from a client,
+[authorize the index name too](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).
+
+## Inspect a schema
+
+These builders describe a question about the schema. PostgreSQL and DuckDB can render
+them as SQL.
+
+<CodePreview
+  code={`return {
+  schemas: Q.showSchemas().toSQL(Q.flavors.postgres),
+  tables: Q.showTables({ schema: 'app' }).toSQL(Q.flavors.postgres),
+  columns: Q.showColumns('app.users').toSQL(Q.flavors.postgres),
+  indexes: Q.showIndexes('app.users').toSQL(Q.flavors.duckdb),
+};`}
+/>
+
+| Builder                            | Result columns                                                                                            |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `Q.showSchemas()`                  | `schema_name`                                                                                             |
+| `Q.showTables({ schema })`         | `table_schema`, `table_name`, `table_type`; includes views                                                |
+| `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`; ordered by position      |
+| `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
+| `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text); one row per index, by name |
+
+- Results cover the current database, and the current schema unless you name one.
+  `showSchemas` lists every schema you can see in the database.
+- `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique
+  constraints. DuckDB lists only indexes made with `CREATE INDEX`.
+
+You don't have to render SQL. An application with its own list of tables can read the
+request and answer it directly:
+
+<CodePreview
+  code={`const request = Q.showColumns('app.users');
+return {
+  isShowColumns: request instanceof ShowColumns,
+  table: request.getTableName(),
+  json: request.toJSON(),
+};`}
+/>
+
+## Names
+
+Schema builders are stricter about names than queries are:
+
+- Tables can be `name` or `schema.name`. Columns, indexes and schema filters cannot
+  contain a dot.
+- `*`, `@`, quotes and SQL punctuation are rejected.
+- Names are always quoted, so reserved words are safe.
+- Two columns whose names differ only in case are rejected.
+
+## Shared methods
+
+Schema builders have `toSQL`, `toSQLWithBindings`, `toJSON`, `serialize`, `clone`,
+`getOperationType` and `getTableNames`, and getters for their own fields, such as
+`getColumns` or `getIndexName`. They work with `walk` and `summarize`. To accept them
+from a client, see [Schema requests](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).

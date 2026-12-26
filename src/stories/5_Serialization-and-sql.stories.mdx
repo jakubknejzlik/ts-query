@@ -5,7 +5,8 @@ import { CodePreview } from "./CodePreview";
 
 # SQL Conversion
 
-Easily convert queries to SQL using different flavors. Each flavor formats the SQL specifically for a given database engine, ensuring compatibility and optimal performance.
+Convert a query to SQL with a flavor, which formats it for a given database. See
+[Database support](?path=/docs/9-database-support--docs) for all flavors and their differences.
 
 For example, a query using the `month` function can be converted to SQL suitable for MySQL, SQLite, or Amazon Timestream:
 
@@ -40,9 +41,25 @@ return {
 };`}
 />
 
+### Reference
+
+`toSQLWithBindings(flavor?, options?)` is a method of queries, mutations, conditions,
+expressions and schema builders. The package also exports it as a function,
+`toSQLWithBindings(query, flavor?, options?)`. The `options` are the
+[transformations](?path=/docs/6-transformations--docs).
+
+- Values in conditions, `IN` lists, function arguments, mutations, `LIMIT` and `OFFSET`
+  become bindings, in the order they appear in the SQL. Names stay quoted in the SQL.
+- Use `Q.value(value)` for a literal. Raw SQL stays in the SQL text.
+- Bindings keep their JavaScript type, for example `boolean` or `bigint`. Your database
+  driver must support it or you must convert it.
+- Column defaults in schema builders are always inline.
+- A custom flavor can change the placeholder with `parameterPlaceholder(index)`, where
+  the first index is 1.
+
 # Serialization & Deserialization
 
-Serialization preserves query structure between the client and server. It does not authorize tables or columns, or make raw SQL safe. Use the opt-in guards below for untrusted input. This is especially useful for distributed applications, caching mechanisms, and logging purposes.
+Serialization preserves query structure between the client and server. It does not authorize tables or columns, or make raw SQL safe. Use the opt-in guards below for untrusted input.
 
 ### Serializing on the Client
 
@@ -52,7 +69,7 @@ Convert a query into a serialized format before sending it to the server. This e
 
 ### Deserializing on the Server
 
-Reconstruct the serialized query on the backend and convert it into SQL for execution. This allows for dynamic query generation and execution while maintaining security and consistency.
+Reconstruct the serialized query on the backend and convert it into SQL for execution.
 
 <CodePreview
   code={`const serialized = Q.select().from('table').serialize({version: 1});
@@ -63,7 +80,35 @@ return Q.deserialize(serialized, {
 }).toSQLWithBindings(Q.flavors.sqlite);`}
 />
 
-Before rendering, use the exported `walk(query, visitor)` or `summarize(query)` to apply your table, column, and operation policy. See [Guarding untrusted queries](/docs/7-guarding-untrusted-queries--docs) for live guard, policy, and tenant filter examples. Default `serialize()` stays unversioned; `serialize({version: 1})` adds the root version envelope.
+Before rendering, use the exported `walk(query, visitor)` or `summarize(query)` to apply your table, column, and operation policy. See [Guarding untrusted queries](?path=/docs/7-guarding-untrusted-queries--docs) for live guard, policy, and tenant filter examples. Default `serialize()` stays unversioned; `serialize({version: 1})` adds the root version envelope.
+
+## Wire format
+
+`serialize({ version: 1 })` adds a version to the root object:
+
+<CodePreview
+  code={`return JSON.parse(
+  Q.select()
+    .field(Fn.count('id'), 'total')
+    .from('users')
+    .where(Cond.equal('name', 'Alice'))
+    .serialize({ version: 1 }),
+);`}
+/>
+
+The version applies to the whole tree, so nested queries have none. Without the option,
+`serialize()` and `toJSON()` keep the older format without a version. `Q.deserialize`
+accepts both, and rejects any other version with the code `unsupported_version`.
+
+Expressions are stored as strings:
+
+| Expression   | Encoding               |
+| ------------ | ---------------------- |
+| Value        | `!!!<JSON>`            |
+| Date         | `!D!<milliseconds>!!`  |
+| Raw SQL      | `!!<JSON>!!`           |
+| Function     | `FN(<JSON array>)`     |
+| Arithmetic   | `OP(<JSON array>)`     |
 
 # Compression
 
@@ -73,13 +118,13 @@ You can also serialize with compression (gzip + base64 output):
   code={`return Q.select().from('table').serialize({compress:true});`}
 />
 
-In case of large queries it may be required to make the serialization output smaller (eg. AWS Lambda has payload size limit to 6MB). Following query serializes to large blob due to large number of fields:
+This helps with payload limits, such as 6 MB for a synchronous AWS Lambda call. This query is large because it has many fields:
 
 <CodePreview
   code={`return Q.select().addFields(Array(2000).fill(null).map((_,i)=>({name:'field'+i}))).from('table').serialize().length;`}
 />
 
-But when You use compression, You can make it smaller.
+With compression, it is much smaller:
 
 <CodePreview
   code={`return Q.select().addFields(Array(2000).fill(null).map((_,i)=>({name:'field'+i}))).from('table').serialize({compress:true}).length;`}

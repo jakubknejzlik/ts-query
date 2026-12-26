@@ -9,9 +9,16 @@ The Function Builder is a comprehensive utility designed to construct various SQ
 
 ## Basic Usage
 
-The `Function` object is your starting point for creating SQL function expressions:
+Use `Fn` to create SQL function expressions:
 
 <QueryPreview code={`Fn.sum('amount');`} />
+
+### Columns and values
+
+A plain string argument is a **column name**. Wrap text in `Q.S(...)`, and numbers or other
+values in `Q.value(...)`:
+
+<QueryPreview code={`Fn.concat('first_name', Q.S(' '), 'last_name');`} />
 
 ## Function Types
 
@@ -59,13 +66,23 @@ Compute a single result from a set of input values:
 
 <QueryPreview code={`Fn.count('column');`} />
 
+### Numeric Functions
+
+**Abs**
+
+<QueryPreview code={`Fn.abs('balance');`} />
+
 ### String Functions
 
-Manipulate and format date values:
+Manipulate text values:
 
 **Substring**
 
 <QueryPreview code={`Fn.substring('created_at',1,4);`} />
+
+**Concat**
+
+<QueryPreview code={`Fn.concat('city', Q.S(', '), 'country');`} />
 
 ### Date Functions
 
@@ -81,7 +98,10 @@ Manipulate and format date values:
 
 **DateDiff**
 
-<QueryPreview code={`Fn.dateDiff('day', '2022-01-01', '2022-01-31');`} />
+<QueryPreview code={`Fn.dateDiff('day', 'finished_at', 'started_at');`} />
+
+`day` and `month` render functions that work on MySQL only. Any other unit, including
+`hour`, `minute` and `second`, currently subtracts just the years of the two dates.
 
 **DateAdd**
 
@@ -94,11 +114,11 @@ Execute logic based on conditions:
 
 **IfNull**
 
-<QueryPreview code={`Fn.ifnull('column', 'default_value');`} />
+<QueryPreview code={`Fn.ifnull('nickname', Q.S('unknown'));`} />
 
 **If**
 
-<QueryPreview code={`Fn.if(Cond.equal('status', 'active'), 'Yes', 'No');`} />
+<QueryPreview code={`Fn.if(Cond.equal('status', 'active'), Q.S('Yes'), Q.S('No'));`} />
 
 ### Advanced functions
 
@@ -112,7 +132,7 @@ Execute logic based on conditions:
 
 Combining functions to create complex expressions:
 
-<QueryPreview code={`Fn.sum(Fn.ifnull('revenue', 0));`} />
+<QueryPreview code={`Fn.sum(Fn.ifnull('revenue', Q.value(0)));`} />
 
 ## Conclusion
 

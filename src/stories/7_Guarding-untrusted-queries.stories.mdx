@@ -248,3 +248,117 @@ const result = query.toSQLWithBindings(Q.flavors.sqlite, {
 });
 return { summary, ...result };`}
 />
+
+## Schema requests
+
+Schema changes and introspection are always rejected unless you list them in
+`allowedNodes`, even with `allowRaw: true`. The list is exact and case-sensitive.
+
+<CodePreview
+  code={`const input = Q.showColumns('app.users').serialize({ version: 1 });
+const accepted = Q.deserialize(input, {
+  allowedNodes: ['show_columns'],
+  allowRaw: false,
+}).toJSON();
+try {
+  Q.deserialize(input, { allowRaw: false });
+  return { accepted, withoutAllowlist: 'Unexpectedly accepted' };
+} catch (error) {
+  if (!(error instanceof DeserializeError)) throw error;
+  return { accepted, withoutAllowlist: error.code };
+}`}
+/>
+
+Allowing a kind of request does not decide who may use it on which table. Check
+`getTableNames()` against your own policy.
+
+**Dropping an index needs one more check.** Only MySQL verifies that the index belongs to
+the table in `on`; other databases use just its schema. Without `on`, `getTableNames()` is
+empty. Authorize `getIndexName()` too:
+
+<CodePreview
+  code={`const input = Q.dropIndex('users_email_uq').serialize({ version: 1 });
+const node = Q.deserialize(input, {
+  allowedNodes: ['drop_index'],
+  allowRaw: false,
+});
+return { tables: node.getTableNames(), index: node.getIndexName() };`}
+/>
+
+Schema requests are validated in full: unknown properties, types and invalid names are
+rejected with `invalid_node`. `CreateTable.fromJSON` and similar methods run the same
+validation but do not check `allowedNodes`, so use `Q.deserialize` for untrusted input.
+
+## Reference
+
+### Deserialize options
+
+All options are optional, and leaving one out applies no limit. The exception is schema
+requests, which always need `allowedNodes`.
+
+- `allowRaw`: `false` rejects raw SQL, including `Q.raw()`, `Q.null()` and expressions
+  written as text, such as `"COUNT(id)"`. Use `Fn.count('id')` and `Q.value(null)`
+  instead. An empty `Cond.in` or `Cond.notIn` is also rejected, because it is stored as
+  raw `NULL`.
+- `functions`: allowed function names, in any letter case. `[]` allows none. It cannot see
+  functions inside raw SQL, so combine it with `allowRaw: false`.
+- `maxDepth`: how deep queries can be nested. The root is 0, and each subquery, union part
+  or source query adds 1.
+- `allowedNodes`: allowed kinds of queries, at every level. `[]` allows none. The kinds are
+  `SelectQuery`, `InsertMutation`, `UpdateMutation`, `DeleteMutation`, `ctas` (table from
+  a query), `cvas` (view from a query), and the schema kinds below. A table created from a
+  query needs both `ctas` and `SelectQuery`.
+
+The schema kinds are exported as `schemaNodeKinds`: `create_table`, `drop_table`,
+`alter_table`, `create_index`, `drop_index`, `show_schemas`, `show_tables`,
+`describe_table`, `show_columns` and `show_indexes`.
+
+### Error codes
+
+`DeserializeError` has one of these values in `code`:
+
+| Code                   | Reason                                                  |
+| ---------------------- | ------------------------------------------------------- |
+| `raw_not_allowed`      | Raw SQL with `allowRaw: false`                          |
+| `function_not_allowed` | A function that is not in `functions`                   |
+| `max_depth_exceeded`   | Nesting deeper than `maxDepth`                          |
+| `node_not_allowed`     | A kind missing in `allowedNodes`, or any schema request without it |
+| `invalid_node`         | Malformed structure, name, operator or type             |
+| `unsupported_version`  | A version other than 1                                  |
+
+### walk and summarize
+
+Both accept queries, mutations and schema builders. They do not change the query or apply
+transformations.
+
+`walk(query, visitor)` calls these optional methods for every occurrence. Throw from one
+to reject the query.
+
+```ts
+interface QueryVisitor {
+  onTable?(name: string, alias: string | undefined, depth: number): void;
+  onColumn?(table: string | undefined, name: string): void;
+  onFunction?(name: string): void;
+  onSubquery?(depth: number): void; // also called for parts of a union
+  onUnion?(): void;
+  onRaw?(): void; // the contents of raw SQL are not inspected
+  onMutation?(kind: "insert" | "update" | "delete"): void;
+}
+```
+
+`summarize(query)` returns the same information without duplicates, in the order it was
+first seen:
+
+```ts
+interface QuerySummary {
+  tables: string[];
+  columns: { table?: string; name: string }[];
+  functions: string[];
+  maxDepth: number;
+  hasRaw: boolean;
+  hasUnion: boolean;
+  kind: MetadataOperationType;
+}
+```
+
+The `table` of a column is the prefix written in the query, which can be an alias.
