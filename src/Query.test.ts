@@ -205,6 +205,12 @@ describe("Query builder SQL", () => {
       "SELECT * FROM `table` CROSS JOIN `otherTable` AS `aliasOtherTable` ON `table`.`foo` = `aliasOtherTable`.`bar`"
     );
   });
+  it("should handle CROSS JOIN without a condition", () => {
+    const query = Query.select().from("users").crossJoin(Q.table("orders", "o"));
+    const sql = "SELECT * FROM `users` CROSS JOIN `orders` AS `o`";
+    expect(query.toSQL(flavor)).toEqual(sql);
+    expect(Q.deserialize(query.serialize()).toSQL(flavor)).toEqual(sql);
+  });
   it("should handle multiple JOINS", () => {
     expect(
       Query.select()

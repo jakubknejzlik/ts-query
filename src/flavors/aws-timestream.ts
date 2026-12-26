@@ -5,6 +5,7 @@ import {
   ExpressionValue,
   FunctionExpression,
 } from "../Expression";
+import { DateDiffArguments, isDateLiteral } from "../date-diff";
 import { DefaultFlavor } from "./default";
 
 export class AWSTimestreamFlavor extends DefaultFlavor {
@@ -81,5 +82,28 @@ export class AWSTimestreamFlavor extends DefaultFlavor {
       return `date_add('${intervalType}', ${interval}, ${args[0]})`;
     }
     return super.escapeFunction(fn, options);
+  }
+
+  /** Untyped literals would not resolve to a date function or operator. */
+  private escapeDate(
+    date: ExpressionValue,
+    options?: ISequelizableOptions
+  ): string {
+    const sql = ExpressionBase.deserialize(date).toSQL(this, options);
+    return isDateLiteral(date) ? `CAST(${sql} AS TIMESTAMP)` : sql;
+  }
+
+  protected escapeDateDiff(
+    { date1, date2, unit }: DateDiffArguments,
+    options?: ISequelizableOptions
+  ): string {
+    const [a, b] = [date1, date2].map((date) => {
+      const sql = this.escapeDate(date, options);
+      // Compare calendar days, not elapsed 24-hour periods.
+      return unit === "day" ? `date_trunc('day', ${sql})` : sql;
+    });
+    if (unit === "year") return `(YEAR(${a}) - YEAR(${b}))`;
+    // date_diff subtracts its first date from the second.
+    return `date_diff('${unit}', ${b}, ${a})`;
   }
 }
