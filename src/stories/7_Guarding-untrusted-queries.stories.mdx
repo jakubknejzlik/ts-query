@@ -285,6 +285,9 @@ const node = Q.deserialize(input, {
 return { tables: node.getTableNames(), index: node.getIndexName() };`}
 />
 
+**Dropping a foreign key (since version 0.17)** needs the same care on PostgreSQL, where the
+name can match any constraint of the table. Authorize the `name` from `getAction()` too.
+
 Schema requests are validated in full: unknown properties, types and invalid names are
 rejected with `invalid_node`. `CreateTable.fromJSON` and similar methods run the same
 validation but do not check `allowedNodes`, so use `Q.deserialize` for untrusted input.
@@ -311,8 +314,8 @@ requests, which always need `allowedNodes`.
 
 The schema kinds are exported as `schemaNodeKinds`: `create_table`, `drop_table`,
 `alter_table`, `create_index`, `drop_index`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `show_primary_key` and `show_indexes`. The index kinds and
-`show_primary_key` are available since version 0.17.
+`describe_table`, `show_columns`, `show_primary_key`, `show_indexes` and `show_foreign_keys`.
+The index kinds, `show_primary_key` and `show_foreign_keys` are available since version 0.17.
 
 ### Error codes
 

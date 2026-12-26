@@ -73,6 +73,7 @@ export {
   DropIndex,
 } from "./DDL";
 export type {
+  AddColumnOptions,
   AlterTableAction,
   CreateIndexOptions,
   DropIndexOptions,
@@ -84,6 +85,7 @@ export {
   ShowColumns,
   ShowPrimaryKey,
   ShowIndexes,
+  ShowForeignKeys,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
@@ -95,6 +97,10 @@ export type {
   IndexColumn,
   IndexDirection,
   TableConstraints,
+  ReferentialAction,
+  ForeignKeyReference,
+  ForeignKeyDefinition,
+  ColumnReference,
 } from "./ddl-types";
 export { flavorCapabilities, UnsupportedOperationError } from "./capabilities";
 export type {

@@ -28,9 +28,9 @@ everywhere; see the [known differences](?path=/docs/3-functions--docs#known-diff
 ## Schema support matrix
 
 Schema builders are checked. The matrix shows what ts-query supports, which can be less
-than the database itself. Indexes, `showIndexes`, `showPrimaryKey`, string lengths,
-unique constraints, primary keys over several columns, and all introspection on SQLite and
-MySQL are available since version 0.17.
+than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
+`showForeignKeys`, string lengths, unique constraints, primary keys over several columns,
+and all introspection on SQLite and MySQL are available since version 0.17.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -46,8 +46,13 @@ MySQL are available since version 0.17.
 | `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
 | Partial index (`where`)                   | No                  | Yes             | Yes                                       | No                                        | No         |
+| Foreign key in `createTable`              | Yes, without a name | Yes             | Yes, within one schema                    | Yes                                       | No         |
+| `onDelete`, `onUpdate`                    | `NO ACTION`, `RESTRICT` | All         | All                                       | All except `SET DEFAULT`                  | No         |
+| Add, drop foreign key                     | No                  | Yes             | No                                        | Yes                                       | No         |
+| Add a column with a foreign key           | No                  | Yes             | Yes; default must be `NULL`               | Yes                                       | No         |
 | `showPrimaryKey`                          | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showIndexes`                             | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| `showForeignKeys`                         | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showSchemas`                             | Yes                 | Yes             | No                                        | No                                        | No         |
 | `showTables`, `showColumns`, `describeTable` | Yes               | Yes             | Yes                                       | Yes                                       | No         |
 
@@ -110,8 +115,9 @@ network resources. Always deserialize untrusted queries for DuckDB with
 
 - Index prefix lengths for MySQL `TEXT` columns, expression indexes, index methods,
   `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
-- Foreign keys, check constraints, named constraints, and adding or dropping constraints
-  on an existing table
+- Check constraints, names for primary keys and unique constraints, and adding or dropping
+  them on an existing table
+- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
 - Changing a column's type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
 - Introspection for Timestream, and `showSchemas` for SQLite and MySQL
@@ -120,8 +126,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
 ## How support is tested
 
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
-DuckDB and PostgreSQL, and index, key and introspection SQL against SQLite. The test suite
-does not run anything on a MySQL server.
+DuckDB and PostgreSQL, and index, key, foreign key and introspection SQL against SQLite.
+The test suite does not run anything on a MySQL server.
 
 Database references:
 
@@ -161,11 +167,14 @@ These changes affect results:
 These changes affect TypeScript types only:
 
 - `MetadataOperationType` has the new members `create_index`, `drop_index`,
-  `show_primary_key` and `show_indexes`. Handle them in exhaustive `switch` statements.
+  `show_primary_key`, `show_indexes` and `show_foreign_keys`. Handle them in exhaustive `switch` statements.
 - `FlavorCapabilities` has new required members: `tableConstraints`, `uniqueTypes`,
   `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
-  `createIndexIfNotExists`, `dropIndexIfExists` and `dropIndexRequiresTable`. Add them to
+  `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`,
+  `referentialActions`, `foreignKeyNames` and `addColumnReferences`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
+- `AlterTableAction` has the new kinds `addForeignKey` and `dropForeignKey`. Handle them in
+  exhaustive `switch` statements.
 - The string variant of `ColumnType` has an optional `length`. Handle it if you render
   column types yourself.
 
