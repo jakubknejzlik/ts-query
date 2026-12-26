@@ -62,7 +62,25 @@ export class ShowTables extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, "show_tables");
+    const { dialect } = requireCapability(flavor, "show_tables");
+    if (dialect === "mysql")
+      return (
+        // MySQL 8 returns upper-case names unless every column has an alias.
+        "SELECT table_schema AS table_schema, table_name AS table_name, table_type AS table_type FROM information_schema.tables WHERE table_schema = " +
+        (this.schema === undefined
+          ? "DATABASE()"
+          : flavor.escapeValue(this.schema)) +
+        " ORDER BY table_name"
+      );
+    if (dialect === "sqlite") {
+      const schema = this.schema ?? "main";
+      return (
+        `SELECT ${flavor.escapeValue(schema)} AS table_schema, name AS table_name, ` +
+        "CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS table_type " +
+        `FROM ${flavor.escapeColumn(`${schema}.sqlite_master`)} ` +
+        "WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
+      );
+    }
     return (
       "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = " +
       (this.schema === undefined
@@ -91,10 +109,28 @@ abstract class TableIntrospection extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
+    const { dialect } = requireCapability(flavor, this.toJSON().type);
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
+    if (dialect === "mysql")
+      return (
+        // column_type keeps what data_type drops: length, unsigned, enum values.
+        "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position FROM information_schema.columns WHERE table_schema = " +
+        (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+        ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+      );
+    if (dialect === "sqlite")
+      return (
+        // Only a single INTEGER primary key refuses NULL without NOT NULL.
+        // table_xinfo also lists generated columns; hidden = 1 marks the
+        // internal columns of virtual tables.
+        "SELECT name AS column_name, type AS data_type, " +
+        "CASE WHEN `notnull` OR (pk AND MAX(pk) OVER () = 1 AND UPPER(type) = 'INTEGER') THEN 'NO' ELSE 'YES' END AS is_nullable, " +
+        "dflt_value AS column_default, cid + 1 AS ordinal_position " +
+        `FROM pragma_table_xinfo(${flavor.escapeValue(name)}, ${flavor.escapeValue(schema ?? "main")}) ` +
+        "WHERE hidden <> 1 ORDER BY cid"
+      );
     return (
       "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
@@ -139,6 +175,66 @@ export class ShowColumns extends TableIntrospection {
     return new ShowColumns(node.tableName);
   }
 }
+/** Lists the key columns in key order; a table without a primary key has no rows. */
+export class ShowPrimaryKey extends TableIntrospection {
+  clone(): ShowPrimaryKey {
+    return new ShowPrimaryKey(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_PRIMARY_KEY;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_PRIMARY_KEY,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_primary_key");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT unnest(constraint_column_names) AS column_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' AND database_name = current_database() AND schema_name = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+        );
+      case "postgres":
+        // information_schema.table_constraints hides keys from read-only roles.
+        return (
+          "SELECT a.attname AS column_name, CAST(k.ord AS integer) AS ordinal_position FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum WHERE c.contype = 'p' AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY k.ord`
+        );
+      case "mysql":
+        // Without aliases MySQL 8 returns upper-case result column names.
+        return (
+          "SELECT column_name AS column_name, ordinal_position AS ordinal_position FROM information_schema.key_column_usage WHERE constraint_name = 'PRIMARY' AND table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+        );
+      case "sqlite":
+        return (
+          `SELECT name AS column_name, pk AS ordinal_position FROM pragma_table_info(${flavor.escapeValue(name)}` +
+          (schema === undefined ? "" : `, ${flavor.escapeValue(schema)}`) +
+          ") WHERE pk > 0 ORDER BY pk"
+        );
+      default:
+        throw new UnsupportedOperationError("show_primary_key");
+    }
+  }
+  static fromJSON(node: any): ShowPrimaryKey {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_PRIMARY_KEY)
+      invalidDdl("Expected ShowPrimaryKey");
+    return new ShowPrimaryKey(node.tableName);
+  }
+}
 /** information_schema has no index view, so each dialect reads its own catalog. */
 export class ShowIndexes extends TableIntrospection {
   clone(): ShowIndexes {
@@ -170,6 +266,22 @@ export class ShowIndexes extends TableIntrospection {
           "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition, pg_catalog.pg_get_expr(x.indpred, x.indrelid) AS predicate FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = " +
           schemaOrCurrent() +
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
+        );
+      case "mysql":
+        // MySQL has no definition text, so it is assembled from one row per
+        // column. The hint prevents GROUP_CONCAT from cutting it at 1024 bytes.
+        return (
+          "SELECT /*+ SET_VAR(group_concat_max_len = 65535) */ index_name AS index_name, non_unique = 0 AS is_unique, index_name = 'PRIMARY' AS is_primary, " +
+          "CONCAT('CREATE ', CASE WHEN index_type IN ('FULLTEXT', 'SPATIAL') THEN CONCAT(index_type, ' ') WHEN non_unique = 0 THEN 'UNIQUE ' ELSE '' END, " +
+          "'INDEX `', REPLACE(index_name, '`', '``'), '` ON `', REPLACE(table_schema, '`', '``'), '`.`', REPLACE(table_name, '`', '``'), '` (', " +
+          "GROUP_CONCAT(CASE WHEN column_name IS NULL THEN CONCAT('(', expression, ')') ELSE CONCAT('`', REPLACE(column_name, '`', '``'), '`', " +
+          "CASE WHEN sub_part IS NULL OR index_type = 'SPATIAL' THEN '' ELSE CONCAT('(', sub_part, ')') END) END, " +
+          "CASE WHEN collation = 'D' THEN ' DESC' ELSE '' END ORDER BY seq_in_index SEPARATOR ', '), ')', " +
+          "CASE WHEN is_visible = 'NO' THEN ' INVISIBLE' ELSE '' END) AS definition, NULL AS predicate " +
+          `FROM information_schema.statistics WHERE table_schema = ${
+            schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)
+          } AND table_name = ${flavor.escapeValue(name)} ` +
+          "GROUP BY table_schema, table_name, index_name, non_unique, index_type, is_visible ORDER BY index_name"
         );
       case "sqlite": {
         // SQLite keeps the condition only inside the CREATE INDEX text. Newlines

@@ -16,6 +16,7 @@ export type IntrospectionOperation =
   | "show_tables"
   | "describe_table"
   | "show_columns"
+  | "show_primary_key"
   | "show_indexes"
   | "show_foreign_keys"
   | "show_collations";
@@ -98,9 +99,13 @@ const introspection: IntrospectionOperation[] = [
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_primary_key",
   "show_indexes",
   "show_foreign_keys",
 ];
+const tableIntrospection = introspection.filter(
+  (operation) => operation !== "show_schemas"
+);
 const options: ColumnOptionName[] = [
   "nullable",
   "primaryKey",
@@ -175,8 +180,7 @@ export const flavorCapabilities = Object.freeze({
     dialect: "sqlite",
     operations: [
       ...ddlWithoutForeignKeyAlter,
-      "show_indexes",
-      "show_foreign_keys",
+      ...tableIntrospection,
       "show_collations",
     ],
     types: ["boolean", "int32", "int64", "float64", "string"],
@@ -190,7 +194,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_foreign_keys", "show_collations"],
+    operations: [...ddl, ...tableIntrospection, "show_collations"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",

@@ -83,6 +83,7 @@ export {
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowPrimaryKey,
   ShowIndexes,
   ShowForeignKeys,
   ShowCollations,
