@@ -7,6 +7,7 @@ export class SQLiteFlavor extends MySQLFlavor {
   readonly capabilities: FlavorCapabilities = flavorCapabilities.sqlite;
   // protected columnQuotes: string = "'"
   protected stringQuotes: string = "'";
+  protected backslashEscapes = false;
   escapeFunction(
     fn: FunctionExpression,
     options?: ISequelizableOptions
