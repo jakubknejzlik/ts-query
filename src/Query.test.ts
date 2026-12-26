@@ -205,6 +205,16 @@ describe("Query builder SQL", () => {
       "SELECT * FROM `table` CROSS JOIN `otherTable` AS `aliasOtherTable` ON `table`.`foo` = `aliasOtherTable`.`bar`"
     );
   });
+  it("should handle CROSS JOIN without condition", () => {
+    expect(
+      Query.select()
+        .from("table")
+        .crossJoin(Q.table("otherTable", "aliasOtherTable"))
+        .toSQL(flavor)
+    ).toEqual(
+      "SELECT * FROM `table` CROSS JOIN `otherTable` AS `aliasOtherTable`"
+    );
+  });
   it("should handle multiple JOINS", () => {
     expect(
       Query.select()
