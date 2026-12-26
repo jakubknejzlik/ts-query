@@ -89,7 +89,7 @@ try {
 }`}
 />
 
-### Table Aliasing:
+### Table Aliasing
 
 Sometimes, for the sake of clarity or to avoid column name conflicts, you might want to alias a table:
 
@@ -101,11 +101,21 @@ Q.select().from('table', 't');
 
 ### Union
 
+The default is `UNION`, which removes duplicate rows. Pass `UnionType.UNION_ALL` to keep them:
+
 <QueryPreview
   code={`
 Q.select()
   .from('users')
   .union(Q.select().from('users2'))
+`}
+/>
+
+<QueryPreview
+  code={`
+Q.select()
+  .from('users')
+  .union(Q.select().from('users2'), UnionType.UNION_ALL)
 `}
 />
 
@@ -183,6 +193,7 @@ Q.select()
   );
 `}
 />
+
 ### Cross Join
 
 A cross join returns the Cartesian product of the two tables, combining each row from the first table with every row from the second table:
@@ -195,9 +206,11 @@ Q.select()
 `}
 />
 
+Before version 0.17, the TypeScript type of `crossJoin` also requires a condition.
+
 ### Join Conditions
 
-The join condition is specified using the `Conditions` object. This condition determines how the tables are joined.
+The join condition is specified using `Cond`. This condition determines how the tables are joined.
 
 For example, joining users and orders on user ID:
 
@@ -260,7 +273,7 @@ Q.select()
 
 You can also join with a subquery as a table source. This is useful for aggregating or filtering data before joining.
 
-**Important:** You must wrap the subquery with `Q.table()` when using it in a join. Passing a subquery directly to `leftJoin()` or other join methods will result in an error.
+**Important:** You must wrap the subquery with `Q.table()` when using it in a join. Passing a subquery directly to `leftJoin()` or another join method is a type error, and in JavaScript it renders invalid SQL.
 
 <QueryPreview
   code={`
@@ -290,7 +303,7 @@ Q.select().from('table').where(Cond.equal('fieldName', 'foo')).where(Cond.lessTh
 
 ### Optional WHERE Conditions
 
-You can also add where conditions optionaly by providing empty values. For example all of these conditions are not applied
+`Cond.and([])` and `Cond.or([])` add no filter, and neither does `where(null)`. This makes optional filters easy to build:
 
 <QueryPreview
   code={`
@@ -298,11 +311,11 @@ Q.select()
   .from('table')
   .where(Cond.and([]))
   .where(Cond.or([]))
-  .where(Cond.in('foo', 1>2 ? ['abc'] : []));
+  .where(null);
 `}
 />
 
-Also nested conditions are filtered
+Empty groups inside other conditions are left out too:
 
 <QueryPreview
   code={`
@@ -310,12 +323,14 @@ Q.select()
   .from('table')
   .where(Cond.and([
     Cond.equal('foo','blah'), 
-    Cond.or([
-      Cond.in('foo',[])
-    ])
+    Cond.or([])
   ]));
 `}
 />
+
+An empty `Cond.in` is different. It stays in the query and matches nothing, so an empty
+list never means "no filter". Leave the condition out yourself if you want every row. See
+[Empty IN](?path=/docs/2-conditions--docs#empty-in-is-fail-closed).
 
 ### LIMIT and OFFSET
 
@@ -327,11 +342,11 @@ Q.select().from('table').limit(10);
 `}
 />
 
-If you want to skip a certain number of rows before retrieving the result set, use the offset method:
+To skip rows before the result starts, add an offset. MySQL and SQLite accept `OFFSET` only together with `LIMIT`:
 
 <QueryPreview
   code={`
-Q.select().from('table').offset(5);
+Q.select().from('table').limit(10).offset(5);
 `}
 />
 
@@ -375,11 +390,26 @@ You can also reset group by configuration:
 
 <QueryPreview
   code={`
-Q.select().from('table').groupBy('fieldName').removeGroupBy().groupBy('fieldName2','DESC');
+Q.select().from('table').groupBy('fieldName').removeGroupBy().groupBy('fieldName2');
 `}
 />
 
-### Complex Table Sources:
+### HAVING
+
+Filter groups with `having`:
+
+<QueryPreview
+  code={`
+Q.select()
+  .from('orders')
+  .addField('user_id')
+  .addField(Fn.count('*'), 'total')
+  .groupBy('user_id')
+  .having(Cond.greaterThan(Fn.count('*'), 5));
+`}
+/>
+
+### Complex Table Sources
 
 For more advanced queries, you might need to use subqueries as a table source:
 
@@ -400,6 +430,10 @@ You can also generate insert/update/delete statements
 Q.insert('table').values([{foo:'blah'}]);
 `}
 />
+
+When you insert several rows, each must have the same columns as the first one. Since version
+0.17 their order does not matter. In earlier versions, also keep the same order, or values end
+up in the wrong columns.
 
 ### Insert select
 
@@ -521,7 +555,8 @@ Q.select()
 
 ## Create Table As Select (CTAS)
 
-Create a new table from a SELECT query:
+Create a new table from a SELECT query. To define columns yourself, see
+[Schema and indexes](?path=/docs/8-schema-and-indexes--docs).
 
 <QueryPreview
   code={`
@@ -531,11 +566,20 @@ Q.createTableAs('new_table', Q.select().from('users').where(Cond.equal('active',
 
 ### CREATE OR REPLACE TABLE
 
-Use `createOrReplaceTableAs` to replace the table if it already exists:
+Use `createOrReplaceTableAs` to replace the table if it already exists. MySQL,
+PostgreSQL and SQLite do not have this statement; DuckDB does:
 
 <QueryPreview
   code={`
 Q.createOrReplaceTableAs('new_table', Q.select().from('users'));
+`}
+/>
+
+### CREATE TABLE IF NOT EXISTS
+
+<QueryPreview
+  code={`
+Q.createTableIfNotExistsAs('new_table', Q.select().from('users'));
 `}
 />
 
@@ -562,6 +606,8 @@ Q.createViewAs('active_users', Q.select().from('users').where(Cond.equal('active
 
 ### CREATE OR REPLACE VIEW
 
+SQLite does not have this statement.
+
 <QueryPreview
   code={`
 Q.createOrReplaceViewAs('active_users', Q.select().from('users').where(Cond.equal('active', true)));
@@ -570,37 +616,33 @@ Q.createOrReplaceViewAs('active_users', Q.select().from('users').where(Cond.equa
 
 ## Immutability
 
-One of the key features of the Query Builder is its immutability. This ensures that once a query is constructed, it cannot be changed, preventing unintended side-effects:
+Every method returns a new query and leaves the original as it was:
 
 ```tsx
 const originalQuery = Q.select().from("table").orderBy("bar", "DESC");
 const newQuery = originalQuery.orderBy("foo");
 ```
 
-This design ensures that queries can be safely reused and extended without affecting the original query.
+You can safely reuse a base query and extend it in different ways.
 
-## Advanced Conditions:
+## Advanced Conditions
 
 Advanced conditions provide more flexibility in filtering data:
 
 - `Cond.in(...)`: Checks if a column's value is within a set of values.
-- `Cond.null(...)`: Checks if a column's value is NULL.
-- `Cond.notNull(...)`: Checks if a column's value is NOT NULL.
+- `Cond.isNull(...)`: Checks if a column's value is NULL.
+- `Cond.isNotNull(...)`: Checks if a column's value is NOT NULL.
 - `Cond.columnEqual(...)`: Compares two columns for equality.
 
-## Cloning:
+## Serialization
 
-If you need to create a copy of a query to make variations without affecting the original, you can use the `clone` method:
+Store a query or send it over the network, and rebuild it on the other side:
 
-```tsx
-originalQuery.clone();
-```
+<CodePreview
+  code={`const serialized = Q.select().from('users').serialize();
+return Q.deserialize(serialized).toSQL(Q.flavors.mysql);`}
+/>
 
-## Serialization:
-
-For scenarios where you might need to store the query structure or send it across a network, the Query Builder provides serialization methods:
-
-```tsx
-const serialized = query.serialize();
-SelectQuery.deserialize(serialized);
-```
+See [Serialization & SQL](?path=/docs/5-serialization-sql--docs) for the options, and
+[Guarding untrusted queries](?path=/docs/7-guarding-untrusted-queries--docs) before you
+accept a query from a client.
