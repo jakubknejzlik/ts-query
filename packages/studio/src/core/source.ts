@@ -1,0 +1,147 @@
+import { Q } from "@jakub.knejzlik/ts-query";
+import { toUpdateMutation } from "./edit.js";
+import { toSelectQuery } from "./request.js";
+import type {
+  DataAdapter,
+  RequestOptions,
+  RowsRequest,
+  RowUpdate,
+  StructureQuery,
+  StudioColumn,
+  StudioForeignKey,
+  StudioIndex,
+  StudioRow,
+  StudioTable,
+} from "./types.js";
+
+/** What the components ask for. Every request becomes one ts-query statement. */
+export interface Source {
+  listTables(options: RequestOptions): Promise<StudioTable[]>;
+  describeTable(
+    table: string,
+    options: RequestOptions
+  ): Promise<StudioColumn[]>;
+  selectRows(
+    request: RowsRequest,
+    options: RequestOptions
+  ): Promise<StudioRow[]>;
+  /** Resolves to `false` when no row matched. */
+  updateRow(update: RowUpdate): Promise<boolean>;
+  listIndexes(table: string, options: RequestOptions): Promise<StudioIndex[]>;
+  listForeignKeys(
+    table: string,
+    options: RequestOptions
+  ): Promise<StudioForeignKey[]>;
+  changeStructure(query: StructureQuery): Promise<void>;
+  dialect?: DataAdapter["dialect"];
+  maxLimit?: number;
+}
+
+const isTrue = (value: unknown) =>
+  value === true || String(value) === "1" || value === "YES";
+const text = (value: unknown) =>
+  value === null || value === undefined ? undefined : String(value);
+
+/** The part of `CREATE INDEX … (a, b DESC) WHERE …` in brackets. */
+export function indexColumns(definition: string): string | undefined {
+  // A name may hold a bracket too, so quoted text is stepped over.
+  const parts = definition.matchAll(/"[^"]*"|`[^`]*`|'[^']*'|[()]/g);
+  let depth = 0;
+  let start = 0;
+  for (const { 0: part, index } of parts) {
+    if (part === "(" && depth++ === 0) start = index + 1;
+    if (part === ")" && --depth === 0)
+      return definition.slice(start, index).replace(/["`]/g, "");
+  }
+  return undefined;
+}
+
+export function createSource(adapter: DataAdapter): Source {
+  const read: DataAdapter["execute"] = (query, options) =>
+    adapter.execute(query, options);
+  const rowsOf = async (...args: Parameters<typeof read>) => {
+    const { rows } = await read(...args);
+    if (!rows) throw new Error("The data source returned no rows");
+    return rows;
+  };
+
+  return {
+    maxLimit: adapter.maxLimit,
+    dialect: adapter.dialect,
+
+    async listTables(options) {
+      if (adapter.listTables) return adapter.listTables(options);
+      const rows = await rowsOf(Q.showTables(), options);
+      return rows.map((row) => ({
+        name: String(row.table_name),
+        readOnly: /view/i.test(String(row.table_type)),
+      }));
+    },
+
+    async describeTable(table, options) {
+      if (adapter.describeTable) return adapter.describeTable(table, options);
+      const [rows, key] = await Promise.all([
+        rowsOf(Q.describeTable(table), options),
+        rowsOf(Q.showPrimaryKey(table), options),
+      ]);
+      const keys = new Set(key.map((row) => row.column_name));
+      return rows.map((row) => ({
+        name: String(row.column_name),
+        type: String(row.data_type).toLowerCase(),
+        nullable: isTrue(row.is_nullable),
+        primaryKey: keys.has(row.column_name),
+        default: text(row.column_default),
+      }));
+    },
+
+    selectRows: (request, options) => rowsOf(toSelectQuery(request), options),
+
+    async updateRow(update) {
+      // A change that was sent must not be cancelled half way.
+      const { signal } = new AbortController();
+      const { affectedRows } = await read(toUpdateMutation(update), { signal });
+      if (affectedRows === undefined)
+        throw new Error(
+          "the data source did not say whether the row was changed."
+        );
+      return affectedRows > 0;
+    },
+
+    async listIndexes(table, options) {
+      const rows = await rowsOf(Q.showIndexes(table), options);
+      return rows.map((row) => ({
+        name: String(row.index_name),
+        unique: isTrue(row.is_unique),
+        primaryKey: isTrue(row.is_primary),
+        columns: indexColumns(text(row.definition) ?? ""),
+        where: text(row.predicate),
+      }));
+    },
+
+    async listForeignKeys(table, options) {
+      const rows = await rowsOf(Q.showForeignKeys(table), options);
+      const keys = new Map<string, StudioForeignKey>();
+      // One row for each column, in the order of the key.
+      for (const row of rows) {
+        const id = String(row.constraint_index);
+        const key = keys.get(id) ?? {
+          name: text(row.constraint_name),
+          columns: [],
+          schema: text(row.referenced_table_schema),
+          table: String(row.referenced_table_name),
+          referencedColumns: [],
+          onDelete: String(row.on_delete),
+          onUpdate: String(row.on_update),
+        };
+        key.columns.push(String(row.column_name));
+        key.referencedColumns.push(text(row.referenced_column_name) ?? "?");
+        keys.set(id, key);
+      }
+      return [...keys.values()];
+    },
+
+    async changeStructure(query) {
+      await read(query, { signal: new AbortController().signal });
+    },
+  };
+}
