@@ -14,15 +14,20 @@ import {
 import {
   ColumnDefinition,
   ColumnOptions,
+  ColumnReference,
   ColumnType,
   DdlLiteral,
+  ForeignKeyDefinition,
+  ForeignKeyReference,
   IndexColumn,
   IndexDirection,
   TableConstraints,
   columnDefinition,
   columnNames,
+  columnReference,
   ddlIdentifier,
   ddlObject,
+  foreignKeyDefinition,
   hasDuplicateNames,
   indexColumn,
   invalidDdl,
@@ -34,13 +39,26 @@ import {
 } from "./schema-validation";
 
 export type AlterTableAction =
-  | { readonly kind: "addColumn"; readonly column: ColumnDefinition }
+  | {
+      readonly kind: "addColumn";
+      readonly column: ColumnDefinition;
+      readonly references?: ColumnReference;
+    }
   | { readonly kind: "dropColumn"; readonly name: string }
   | {
       readonly kind: "renameColumn";
       readonly name: string;
       readonly newName: string;
-    };
+    }
+  | {
+      readonly kind: "addForeignKey";
+      readonly foreignKey: ForeignKeyDefinition;
+    }
+  | { readonly kind: "dropForeignKey"; readonly name: string };
+export interface AddColumnOptions extends ColumnOptions {
+  /** Declares a foreign key on the new column. */
+  references?: ColumnReference;
+}
 
 abstract class DdlNode extends SchemaNode {
   toSQLWithBindings(flavor?: ISQLFlavor): SQLWithBindings {
@@ -79,7 +97,7 @@ function literalSQL(value: DdlLiteral, caps: FlavorCapabilities): string {
   return `'${value.value.replace(/'/g, "''")}'`;
 }
 function requireKeyType(
-  kind: "primaryKey" | "unique",
+  kind: "primaryKey" | "unique" | "foreignKey",
   dataType: ColumnType,
   caps: FlavorCapabilities
 ): void {
@@ -90,7 +108,8 @@ function requireKeyType(
     );
     return;
   }
-  const types = kind === "unique" ? caps.uniqueTypes : caps.primaryKeyTypes;
+  // A foreign key references a unique key, so it needs a type usable in one.
+  const types = kind === "primaryKey" ? caps.primaryKeyTypes : caps.uniqueTypes;
   requireOption(!!types?.includes(dataType.kind), `${kind}.${dataType.kind}`);
 }
 const typeSQL = {
@@ -211,6 +230,60 @@ function columnSQL(
       : "")
   );
 }
+/** Distinct table names, the altered or created table first. */
+function withReferencedTables(
+  tableName: string,
+  references: readonly { readonly table: string }[]
+): string[] {
+  return Array.from(new Set([tableName, ...references.map((r) => r.table)]));
+}
+function referencedTableSQL(
+  tableName: string,
+  referenced: string,
+  caps: FlavorCapabilities
+): string {
+  const { schema, name } = splitTableName(referenced);
+  if (caps.dialect !== "sqlite" || schema === undefined)
+    return identifierSQL(referenced, caps);
+  // SQLite cannot qualify the referenced table; it is always in the same schema.
+  const own = splitTableName(tableName).schema ?? "main";
+  requireOption(
+    own.toLowerCase() === schema.toLowerCase(),
+    "foreignKey.schema",
+    "SQLite foreign keys cannot reference a table in another schema"
+  );
+  return identifierSQL(name, caps);
+}
+function foreignKeySQL(
+  tableName: string,
+  { columns, references }: ForeignKeyDefinition,
+  caps: FlavorCapabilities,
+  inline = false
+): string {
+  const { name, table, onDelete, onUpdate } = references;
+  if (name !== undefined)
+    requireOption(caps.foreignKeyNames, "foreignKey.name");
+  for (const [option, action] of [
+    ["onDelete", onDelete],
+    ["onUpdate", onUpdate],
+  ] as const)
+    if (action !== undefined)
+      requireOption(
+        !!caps.referentialActions?.includes(action),
+        `foreignKey.${option}.${action}`
+      );
+  const list = (names: readonly string[]) =>
+    names.map((n) => identifierSQL(n, caps)).join(", ");
+  return (
+    (name === undefined ? "" : `CONSTRAINT ${identifierSQL(name, caps)} `) +
+    (inline ? "" : `FOREIGN KEY (${list(columns)}) `) +
+    `REFERENCES ${referencedTableSQL(tableName, table, caps)} (${list(
+      references.columns
+    )})` +
+    (onDelete === undefined ? "" : ` ON DELETE ${onDelete}`) +
+    (onUpdate === undefined ? "" : ` ON UPDATE ${onUpdate}`)
+  );
+}
 
 export class CreateTable extends DdlNode {
   private readonly columns: readonly ColumnDefinition[];
@@ -230,7 +303,7 @@ export class CreateTable extends DdlNode {
     this.columns = Object.freeze(
       columns.map((c) => columnDefinition(c.name, c.dataType, c.options))
     );
-    ddlObject(constraints, ["primaryKey", "unique"]);
+    ddlObject(constraints, ["primaryKey", "unique", "foreignKeys"]);
     this.constraints = Object.freeze({
       ...(constraints.primaryKey === undefined
         ? {}
@@ -238,6 +311,15 @@ export class CreateTable extends DdlNode {
       ...(constraints.unique === undefined
         ? {}
         : { unique: Object.freeze(constraints.unique.map(columnNames)) }),
+      ...(constraints.foreignKeys === undefined
+        ? {}
+        : {
+            foreignKeys: Object.freeze(
+              constraints.foreignKeys.map((key) =>
+                foreignKeyDefinition(key.columns, key.references)
+              )
+            ),
+          }),
     });
   }
   private with(changes: {
@@ -283,6 +365,22 @@ export class CreateTable extends DdlNode {
     validateSchemaNode(result.toJSON());
     return result;
   }
+  /** Adds a foreign key; its own columns must already be defined. */
+  foreignKey(
+    columns: readonly string[],
+    references: ForeignKeyReference
+  ): CreateTable {
+    const result = this.with({
+      constraints: {
+        foreignKeys: [
+          ...this.getForeignKeys(),
+          foreignKeyDefinition(columns, references),
+        ],
+      },
+    });
+    validateSchemaNode(result.toJSON());
+    return result;
+  }
   ifNotExists(value = true): CreateTable {
     booleanFlag(value);
     return this.with({ ifNotExists: value });
@@ -293,8 +391,12 @@ export class CreateTable extends DdlNode {
   getTableName(): string {
     return this.tableName;
   }
+  /** The created table, followed by the tables its foreign keys reference. */
   getTableNames(): string[] {
-    return [this.tableName];
+    return withReferencedTables(
+      this.tableName,
+      this.getForeignKeys().map((key) => key.references)
+    );
   }
   getColumns(): readonly ColumnDefinition[] {
     return this.columns;
@@ -308,6 +410,9 @@ export class CreateTable extends DdlNode {
   }
   getUniqueConstraints(): readonly (readonly string[])[] {
     return this.constraints.unique ?? [];
+  }
+  getForeignKeys(): readonly ForeignKeyDefinition[] {
+    return this.constraints.foreignKeys ?? [];
   }
   getIfNotExists(): boolean {
     return this.flag;
@@ -325,17 +430,24 @@ export class CreateTable extends DdlNode {
       ...this.constraints,
     };
   }
-  private constraintSQL(
-    kind: "primaryKey" | "unique",
+  private requireConstraint(
+    kind: "primaryKey" | "unique" | "foreignKey",
     names: readonly string[],
     caps: FlavorCapabilities
-  ): string {
+  ): void {
     requireOption(
       !!caps.tableConstraints?.includes(kind),
       `create_table.${kind}`
     );
     for (const { name, dataType } of this.columns)
       if (names.includes(name)) requireKeyType(kind, dataType, caps);
+  }
+  private constraintSQL(
+    kind: "primaryKey" | "unique",
+    names: readonly string[],
+    caps: FlavorCapabilities
+  ): string {
+    this.requireConstraint(kind, names, caps);
     return `${kind === "unique" ? "UNIQUE" : "PRIMARY KEY"} (${names
       .map((name) => identifierSQL(name, caps))
       .join(", ")})`;
@@ -354,6 +466,10 @@ export class CreateTable extends DdlNode {
       parts.push(this.constraintSQL("primaryKey", primaryKey, caps));
     for (const names of unique)
       parts.push(this.constraintSQL("unique", names, caps));
+    for (const key of this.getForeignKeys()) {
+      this.requireConstraint("foreignKey", key.columns, caps);
+      parts.push(foreignKeySQL(this.tableName, key, caps));
+    }
     return `CREATE TABLE ${this.flag ? "IF NOT EXISTS " : ""}${identifierSQL(
       this.tableName,
       caps
@@ -367,7 +483,11 @@ export class CreateTable extends DdlNode {
       node.tableName,
       { ifNotExists: node.ifNotExists },
       node.columns,
-      { primaryKey: node.primaryKey, unique: node.unique }
+      {
+        primaryKey: node.primaryKey,
+        unique: node.unique,
+        foreignKeys: node.foreignKeys,
+      }
     );
   }
 }
@@ -448,6 +568,17 @@ export class AlterTable extends DdlNode {
                 action.column.dataType,
                 action.column.options
               ),
+              ...(action.references === undefined
+                ? {}
+                : { references: columnReference(action.references) }),
+            }
+          : action.kind === "addForeignKey"
+          ? {
+              kind: action.kind,
+              foreignKey: foreignKeyDefinition(
+                action.foreignKey.columns,
+                action.foreignKey.references
+              ),
             }
           : { ...action }
       );
@@ -463,12 +594,38 @@ export class AlterTable extends DdlNode {
   addColumn(
     name: string,
     dataType: ColumnType,
-    options: ColumnOptions = {}
+    options: AddColumnOptions = {}
   ): AlterTable {
+    ddlObject(options, [
+      "nullable",
+      "primaryKey",
+      "autoIncrement",
+      "default",
+      "references",
+    ]);
+    const { references, ...columnOptions } = options;
     return this.withAction({
       kind: "addColumn",
-      column: columnDefinition(name, dataType, options),
+      column: columnDefinition(name, dataType, columnOptions),
+      ...(references === undefined ? {} : { references }),
     });
+  }
+  /** Adds a foreign key on existing columns. */
+  addForeignKey(
+    columns: readonly string[],
+    references: ForeignKeyReference
+  ): AlterTable {
+    return this.withAction({
+      kind: "addForeignKey",
+      foreignKey: foreignKeyDefinition(columns, references),
+    });
+  }
+  /**
+   * Drops a foreign key by its constraint name. PostgreSQL has no syntax
+   * limited to foreign keys, so there the name can match any constraint.
+   */
+  dropForeignKey(name: string): AlterTable {
+    return this.withAction({ kind: "dropForeignKey", name });
   }
   dropColumn(name: string): AlterTable {
     return this.withAction({ kind: "dropColumn", name });
@@ -485,8 +642,16 @@ export class AlterTable extends DdlNode {
   getTableName(): string {
     return this.tableName;
   }
+  /** The altered table, followed by the table a new foreign key references. */
   getTableNames(): string[] {
-    return [this.tableName];
+    const { action } = this;
+    const references =
+      action?.kind === "addColumn"
+        ? action.references
+        : action?.kind === "addForeignKey"
+        ? action.foreignKey.references
+        : undefined;
+    return withReferencedTables(this.tableName, references ? [references] : []);
   }
   getIfExists(): boolean {
     return this.flag;
@@ -508,6 +673,17 @@ export class AlterTable extends DdlNode {
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
     const action = this.action!;
+    if (
+      flavor.capabilities?.dialect === "sqlite" &&
+      (action.kind === "addForeignKey" || action.kind === "dropForeignKey")
+    )
+      requireOption(
+        false,
+        action.kind,
+        action.kind === "addForeignKey"
+          ? "SQLite can add a foreign key only with a new column (addColumn with references) or in createTable; for an existing column, rebuild the table"
+          : "SQLite cannot drop a foreign key; rebuild the table without it"
+      );
     const caps = requireCapability(flavor, action.kind);
     if (this.flag) requireOption(caps.alterIfExists, "AlterTable.ifExists");
     const prefix = `ALTER TABLE ${this.flag ? "IF EXISTS " : ""}${identifierSQL(
@@ -516,7 +692,22 @@ export class AlterTable extends DdlNode {
     )} `;
     if (action.kind === "addColumn")
       return (
-        prefix + `ADD COLUMN ${columnSQL(action.column, flavor, caps, true)}`
+        prefix +
+        `ADD COLUMN ${columnSQL(action.column, flavor, caps, true)}` +
+        (action.references
+          ? this.addedReferenceSQL(action.column, action.references, caps)
+          : "")
+      );
+    if (action.kind === "addForeignKey")
+      return (
+        prefix + `ADD ${foreignKeySQL(this.tableName, action.foreignKey, caps)}`
+      );
+    if (action.kind === "dropForeignKey")
+      return (
+        prefix +
+        `DROP ${
+          caps.dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"
+        } ${identifierSQL(action.name, caps)}`
       );
     if (action.kind === "dropColumn")
       return prefix + `DROP COLUMN ${identifierSQL(action.name, caps)}`;
@@ -526,6 +717,31 @@ export class AlterTable extends DdlNode {
         action.newName,
         caps
       )}`
+    );
+  }
+  private addedReferenceSQL(
+    column: ColumnDefinition,
+    { column: referenced, ...options }: ColumnReference,
+    caps: FlavorCapabilities
+  ): string {
+    requireOption(caps.addColumnReferences, "addColumn.references");
+    requireKeyType("foreignKey", column.dataType, caps);
+    const value = column.options.default;
+    // SQLite refuses this only once the table has rows.
+    requireOption(
+      caps.dialect !== "sqlite" || !value || value.kind === "null",
+      "addColumn.references.default",
+      "SQLite requires a new column with a foreign key to default to NULL"
+    );
+    const key = foreignKeyDefinition([column.name], {
+      ...options,
+      columns: [referenced],
+    });
+    // MySQL silently ignores a foreign key declared inside the column.
+    const separate = caps.dialect === "mysql";
+    return (
+      (separate ? ", ADD " : " ") +
+      foreignKeySQL(this.tableName, key, caps, !separate)
     );
   }
   static fromJSON(node: any): AlterTable {

@@ -46,9 +46,38 @@ export interface IndexColumn {
   readonly name: string;
   readonly direction: IndexDirection;
 }
+export const referentialActions = Object.freeze([
+  "NO ACTION",
+  "RESTRICT",
+  "CASCADE",
+  "SET NULL",
+  "SET DEFAULT",
+] as const);
+export type ReferentialAction = (typeof referentialActions)[number];
+interface ForeignKeyOptions {
+  /** Constraint name; needed later to drop the foreign key. */
+  readonly name?: string;
+  /** Referenced table, as `name` or `schema.name`. */
+  readonly table: string;
+  readonly onDelete?: ReferentialAction;
+  readonly onUpdate?: ReferentialAction;
+}
+export interface ForeignKeyReference extends ForeignKeyOptions {
+  /** Referenced columns, in the order of the referencing columns. */
+  readonly columns: readonly string[];
+}
+export interface ColumnReference extends ForeignKeyOptions {
+  /** Referenced column. */
+  readonly column: string;
+}
+export interface ForeignKeyDefinition {
+  readonly columns: readonly string[];
+  readonly references: ForeignKeyReference;
+}
 export interface TableConstraints {
   readonly primaryKey?: readonly string[];
   readonly unique?: readonly (readonly string[])[];
+  readonly foreignKeys?: readonly ForeignKeyDefinition[];
 }
 export const invalidDdl = (message: string): never => {
   throw new DeserializeError("invalid_node", message);
@@ -212,6 +241,50 @@ export function columnNames(value: unknown): readonly string[] {
   });
   if (hasDuplicateNames(names)) invalidDdl("Duplicate column name in key");
   return Object.freeze(names);
+}
+function foreignKeyOptions(value: any): ForeignKeyOptions {
+  const { name, table, onDelete, onUpdate } = value;
+  if (name !== undefined) ddlIdentifier(name);
+  ddlIdentifier(table, true);
+  for (const action of [onDelete, onUpdate])
+    if (action !== undefined && !referentialActions.includes(action))
+      invalidDdl("Unknown referential action");
+  return {
+    ...(name === undefined ? {} : { name }),
+    table,
+    ...(onDelete === undefined ? {} : { onDelete }),
+    ...(onUpdate === undefined ? {} : { onUpdate }),
+  };
+}
+export function foreignKeyDefinition(
+  columns: readonly string[],
+  references: ForeignKeyReference
+): ForeignKeyDefinition {
+  ddlObject(references, ["name", "table", "columns", "onDelete", "onUpdate"]);
+  const names = columnNames(columns);
+  const referenced = columnNames(references.columns);
+  if (names.length !== referenced.length)
+    invalidDdl("A foreign key must reference as many columns as it has");
+  return Object.freeze({
+    columns: names,
+    references: Object.freeze({
+      ...foreignKeyOptions(references),
+      columns: referenced,
+    }),
+  });
+}
+export function columnReference(value: ColumnReference): ColumnReference {
+  ddlObject(value, ["name", "table", "column", "onDelete", "onUpdate"]);
+  ddlIdentifier(value.column);
+  return Object.freeze({ ...foreignKeyOptions(value), column: value.column });
+}
+/** SET NULL on a non-null column could only ever fail. */
+export function requireNullableForSetNull(
+  { onDelete, onUpdate }: ForeignKeyOptions,
+  nonNull: boolean
+): void {
+  if (nonNull && [onDelete, onUpdate].includes("SET NULL"))
+    invalidDdl("SET NULL requires nullable foreign key columns");
 }
 function type(kind: Exclude<ColumnTypeName, "decimal" | "string">): ColumnType {
   return Object.freeze({ kind });

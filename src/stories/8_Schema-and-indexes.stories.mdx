@@ -131,6 +131,65 @@ return {
   last row. `autoIncrement` prevents that.
 - DuckDB has no automatic IDs and refuses the option.
 
+## Foreign keys
+
+_Since version 0.17._
+
+<CodePreview
+  code={`const table = Q.createTable('orders')
+  .column('tenant_id', T.int64())
+  .column('user_id', T.int64())
+  .foreignKey(['tenant_id', 'user_id'], {
+    name: 'orders_user_fk',
+    table: 'users',
+    columns: ['tenant_id', 'id'],
+    onDelete: 'CASCADE',
+  });
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- `name`, `onDelete` and `onUpdate` are optional. The actions are `NO ACTION`, `RESTRICT`,
+  `CASCADE`, `SET NULL` and `SET DEFAULT`. Set a `name` if you may want to drop the key later.
+- Define the columns first. List the referenced columns in the same order.
+- `SET NULL` on a column that cannot be null is rejected, because it could only fail.
+- Call `foreignKey` again to add another one.
+- `getTableNames` and `summarize` include the referenced tables.
+
+### Add or drop a foreign key
+
+<CodePreview
+  code={`const alter = Q.alterTable('orders');
+const added = alter.addForeignKey(['user_id'], {
+  name: 'orders_user_fk',
+  table: 'users',
+  columns: ['id'],
+});
+const dropped = alter.dropForeignKey('orders_user_fk');
+const newColumn = alter.addColumn('coupon_id', T.int64(), {
+  references: { table: 'coupons', column: 'id', onDelete: 'SET NULL' },
+});
+return {
+  postgres: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.postgres)),
+  mysql: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.mysql)),
+  sqlite: newColumn.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- **SQLite and Cloudflare D1** can add a foreign key only with a new column, which must
+  default to `NULL`. `addForeignKey` and `dropForeignKey` throw, because the table would
+  have to be rebuilt. The referenced table must be in the same schema.
+- **SQLite** enforces foreign keys only with `PRAGMA foreign_keys = ON`. D1 always does.
+- **MySQL** accepts `SET DEFAULT` but does not perform it, so ts-query refuses it there.
+- **DuckDB** supports foreign keys only in `createTable`, without a name and with
+  `NO ACTION` or `RESTRICT`.
+
+**Security:** PostgreSQL has no command only for foreign keys, so `dropForeignKey` drops
+any constraint with that name, including a primary key. If you accept these requests from
+a client, [authorize the name too](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).
+
 ## Change a table
 
 Each `alterTable` builder makes exactly one change. Use another builder for the next one.
@@ -237,7 +296,8 @@ accept these requests from a client,
 
 These builders describe a question about the schema. PostgreSQL and DuckDB can render
 all of them as SQL. SQLite and MySQL can render all except `showSchemas`, since version
-0.17. `showPrimaryKey` and `showIndexes` are available since version 0.17 on every database.
+0.17. `showPrimaryKey`, `showIndexes` and `showForeignKeys` are available since version 0.17
+on every database.
 
 <CodePreview
   code={`return {
@@ -246,6 +306,7 @@ all of them as SQL. SQLite and MySQL can render all except `showSchemas`, since 
   columns: Q.showColumns('app.users').toSQL(Q.flavors.postgres),
   primaryKey: Q.showPrimaryKey('app.users').toSQL(Q.flavors.mysql),
   indexes: Q.showIndexes('app.users').toSQL(Q.flavors.duckdb),
+  foreignKeys: Q.showForeignKeys('app.orders').toSQL(Q.flavors.sqlite),
 };`}
 />
 
@@ -257,6 +318,7 @@ all of them as SQL. SQLite and MySQL can render all except `showSchemas`, since 
 | `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
 | `Q.showPrimaryKey(table)`          | `column_name`, `ordinal_position` (the position in the key, from 1); one row per key column, in key order |
 | `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
+| `Q.showForeignKeys(table)`         | `constraint_index`, `constraint_name`, `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`, `referenced_column_name`, `on_delete`, `on_update`; one row per key column |
 
 - Results cover the current database, and the current schema unless you name one.
   `showSchemas` lists every schema you can see in the database.
@@ -284,6 +346,9 @@ all of them as SQL. SQLite and MySQL can render all except `showSchemas`, since 
 - On SQLite, indexes behind primary keys and unique constraints have no `definition`. The
   `predicate` is the text after the first ` WHERE ` in the definition. If it cannot be found
   there, it is `NULL`, so check `definition` too.
+- In `showForeignKeys`, rows with the same `constraint_index` belong to one foreign key. The
+  number can change when keys are added or dropped. `constraint_name` is always `NULL` on
+  SQLite, which does not report it.
 
 You don't have to render SQL. An application with its own list of tables can read the
 request and answer it directly:
@@ -301,7 +366,7 @@ return {
 
 Schema builders are stricter about names than queries are:
 
-- Tables can be `name` or `schema.name`. Columns, indexes and schema filters cannot
+- Tables can be `name` or `schema.name`. Columns, indexes, foreign keys and schema filters cannot
   contain a dot.
 - `*`, `@`, quotes and SQL punctuation are rejected.
 - Names are always quoted, so reserved words are safe.
