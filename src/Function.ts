@@ -6,6 +6,7 @@ import {
   FunctionExpression,
   OperationExpression,
 } from "./Expression";
+import { DATE_DIFF_UNITS, DateDiffUnit } from "./date-diff";
 import { Q } from "./Query";
 
 const formatDayjs = (d: Dayjs | string) =>
@@ -69,26 +70,31 @@ export const Function = {
   abs: (column: ExpressionValue) => {
     return new FunctionExpression("ABS", column);
   },
+  /**
+   * Difference from start to end in the given unit, positive when end is later.
+   * `year` and `day` compare calendar years and days. The other units count
+   * whole elapsed units, so 90 minutes is 1 hour.
+   */
   dateDiff: (
-    interval: "year" | "month" | "day" | "hour" | "minute" | "second",
-    date1: ExpressionValue,
-    date2: ExpressionValue
+    interval: DateDiffUnit,
+    start: ExpressionValue,
+    end: ExpressionValue
   ) => {
-    if (interval === "month") {
-      return Q.expr(
-        `TIMESTAMPDIFF(MONTH, ${Expression.escapeExpressionValue(
-          date1
-        )}, ${Expression.escapeExpressionValue(date2)})`
-      );
-    } else if (interval === "day") {
-      return new FunctionExpression("DATEDIFF", date1, date2);
-    } else {
-      return new OperationExpression(
-        "-",
-        Function.year(date1),
-        Function.year(date2)
-      );
+    if (!DATE_DIFF_UNITS.includes(interval)) {
+      throw new Error(`Invalid DATEDIFF unit: ${interval}`);
     }
+    // Like MySQL's DATEDIFF, the serialized call subtracts its second date from
+    // the first, so queries serialized by older versions keep their result.
+    if (interval === "day") {
+      return new FunctionExpression("DATEDIFF", end, start);
+    }
+    // Months have always quoted strings as column names, never as expressions.
+    const [from, to] = [start, end].map((date) =>
+      interval === "month" && typeof date === "string"
+        ? Q.expr(Expression.escapeColumn(date))
+        : date
+    );
+    return new FunctionExpression("DATEDIFF", to, from, Q.value(interval));
   },
   formatDate: (date: Dayjs) => {
     return Q.expr(`'${formatDayjs(date)}'`);
@@ -106,7 +112,11 @@ export const Function = {
     );
   },
   string: (value: string) => {
-    return Q.expr(Expression.escapeString(`${value}`));
+    const str = `${value}`;
+    // The `&...&` encoding cannot contain "#", use a typed literal instead.
+    return str.includes("#")
+      ? Q.value(str)
+      : Q.expr(Expression.escapeString(str));
   },
   null: () => {
     return Q.expr(`NULL`);

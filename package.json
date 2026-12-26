@@ -1,6 +1,6 @@
 {
   "name": "@jakub.knejzlik/ts-query",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "TypeScript implementation of SQL builder",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -50,6 +50,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-live": "^4.1.5",
+    "remark-gfm": "^3.0.1",
     "sql.js": "1.17.0",
     "storybook": "^7.6.8",
     "ts-jest": "^29.1.1",

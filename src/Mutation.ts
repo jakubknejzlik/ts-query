@@ -21,6 +21,27 @@ import {
 type RowRecord = Record<string, Expression>;
 type RowRecordInput = Record<string, Expression | any>;
 
+/** All rows share one column list, so each must have exactly its columns. */
+function assertSameColumns(
+  columns: string[],
+  row: RowRecord,
+  index: number
+): void {
+  const keys = Object.keys(row);
+  const missing = columns.filter((column) => !keys.includes(column));
+  const extra = keys.filter((key) => !columns.includes(key));
+  if (!missing.length && !extra.length) return;
+  const details = [
+    missing.length && `missing ${missing.join(", ")}`,
+    extra.length && `unexpected ${extra.join(", ")}`,
+  ].filter(Boolean);
+  throw new Error(
+    `Insert row ${index} must have the same columns as the first row: ${details.join(
+      "; "
+    )}`
+  );
+}
+
 export class MutationBase {
   toSQLWithBindings(
     flavor?: ISQLFlavor,
@@ -201,17 +222,16 @@ export class InsertMutation
       return options.transformInsertMutation(this).toSQL(flavor, options, true);
     }
     if (this._values) {
-      return `INSERT INTO ${this._table.toSQL(flavor)} (${Object.keys(
-        this._values[0]
-      )
+      const columns = Object.keys(this._values[0]);
+      return `INSERT INTO ${this._table.toSQL(flavor)} (${columns
         .map((k) => flavor.escapeColumn(k))
         .join(", ")}) VALUES ${this._values
-        .map(
-          (value) =>
-            `(${Object.values(value)
-              .map((v) => flavor.escapeValue(v))
-              .join(", ")})`
-        )
+        .map((row, index) => {
+          assertSameColumns(columns, row, index);
+          return `(${columns
+            .map((column) => flavor.escapeValue(row[column]))
+            .join(", ")})`;
+        })
         .join(", ")}`;
     }
     if (this._selectWithColumns) {

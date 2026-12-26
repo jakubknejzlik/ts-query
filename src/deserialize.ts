@@ -42,6 +42,9 @@ export const isIdentifier = (value: unknown): value is string =>
     value
   );
 
+/** Exact wire form of `Q.null()`; it carries no caller-supplied SQL. */
+const NULL_MARKER = '!!"NULL"!!';
+
 /** Validate the wire format before invoking any of the legacy AST constructors. */
 export function validateSerializedQuery(
   root: unknown,
@@ -123,7 +126,7 @@ export function validateSerializedQuery(
     if (kind === "expression" || kind === "value") {
       if (!scalar(node) || (kind === "expression" && node === null))
         invalid("Invalid expression");
-      if (typeof node !== "string") continue;
+      if (typeof node !== "string" || node === NULL_MARKER) continue;
       if (node.startsWith("!!") && node.endsWith("!!")) {
         raw();
         if (!scalar(JSON.parse(node.slice(2, -2))))

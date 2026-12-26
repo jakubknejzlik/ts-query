@@ -63,7 +63,7 @@ describe("SQLite table and column listings", () => {
       data_type: string,
       is_nullable: string,
       column_default: string | null = null,
-    is_auto_increment = "NO"
+      is_auto_increment = "NO"
     ) => ({
       column_name,
       data_type,

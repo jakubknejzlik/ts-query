@@ -46,6 +46,10 @@ describe("Schema deserialization guard", () => {
     [Q.showTables(), "show_tables"],
     [Q.describeTable("t"), "describe_table"],
     [Q.showColumns("t"), "show_columns"],
+    [Q.showPrimaryKey("t"), "show_primary_key"],
+    [Q.createIndex("i").on("t").column("c"), "create_index"],
+    [Q.dropIndex("i"), "drop_index"],
+    [Q.showIndexes("t"), "show_indexes"],
   ] as const)(
     "uses snake_case metadata, wire kinds and allowlists for %s",
     (node, kind) => {
@@ -74,6 +78,7 @@ describe("Schema deserialization guard", () => {
       Q.showTables(),
       Q.describeTable("t"),
       Q.showColumns("t"),
+      Q.showPrimaryKey("t"),
     ])
       for (const compress of [false, true]) {
         const input = node.serialize({ compress });
@@ -112,7 +117,9 @@ describe("Schema deserialization guard", () => {
       tableName: "t",
       ifExists: false,
     };
-    fails(wire, "invalid_node", { allowedNodes: ["SelectQuery", "drop_table"] });
+    fails(wire, "invalid_node", {
+      allowedNodes: ["SelectQuery", "drop_table"],
+    });
     for (const value of ["SelectQuery", [1], null])
       fails(select.serialize(), "invalid_node", { allowedNodes: value } as any);
   });
@@ -165,6 +172,7 @@ describe("Schema deserialization guard", () => {
       { ...Q.showTables().toJSON(), extra: true },
       { ...Q.describeTable("t").toJSON(), extra: true },
       { ...Q.showColumns("t").toJSON(), extra: true },
+      { ...Q.showPrimaryKey("t").toJSON(), extra: true },
     ])
       fails(node, "invalid_node", allow);
   });
@@ -245,6 +253,7 @@ describe("Schema deserialization guard", () => {
       { type: "show_tables", schema: "a.b" },
       { type: "describe_table", tableName: "*" },
       { type: "show_columns" },
+      { type: "show_primary_key" },
     ])
       fails(node, "invalid_node", allow);
   });

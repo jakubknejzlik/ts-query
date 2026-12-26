@@ -5,6 +5,7 @@ import {
 } from "../Expression";
 import { ISequelizableOptions } from "../interfaces";
 import { flavorCapabilities } from "../capabilities";
+import { DateDiffArguments, isDateLiteral, parseDateDiff } from "../date-diff";
 import { DefaultFlavor } from "./default";
 
 /** DuckDB uses one-based $n parameters and ANSI quoted identifiers. */
@@ -70,6 +71,8 @@ export class DuckDBFlavor extends DefaultFlavor {
       }
       return `(${date} + INTERVAL '${amount} ${unit}')`;
     }
+    const dateDiff = parseDateDiff(fn);
+    if (dateDiff) return this.escapeDateDiff(dateDiff, options);
     if (name === "YEAR" || name === "MONTH")
       return `EXTRACT(${name} FROM ${args().join(", ")})`;
     if (name === "IF") {
@@ -78,6 +81,34 @@ export class DuckDBFlavor extends DefaultFlavor {
     }
     if (name === "IFNULL") return `COALESCE(${args().join(",")})`;
     return `${fn.name}(${args().join(",")})`;
+  }
+  /** Untyped literals would not resolve to a date function or operator. */
+  private escapeDate(
+    date: ExpressionValue,
+    options?: ISequelizableOptions
+  ): string {
+    const sql = ExpressionBase.deserialize(date).toSQL(this, options);
+    return isDateLiteral(date) ? `CAST(${sql} AS TIMESTAMP)` : sql;
+  }
+
+  protected escapeDateDiff(
+    { date1, date2, unit }: DateDiffArguments,
+    options?: ISequelizableOptions
+  ): string {
+    const [a, b] = [date1, date2].map((date) => this.escapeDate(date, options));
+    if (unit === "year") {
+      return `(EXTRACT(YEAR FROM ${a}) - EXTRACT(YEAR FROM ${b}))`;
+    }
+    if (unit === "month") {
+      // DATE_SUB would count January 31 to February 29 as a month.
+      const age = `AGE(CAST(${a} AS TIMESTAMP), CAST(${b} AS TIMESTAMP))`;
+      return `CAST(EXTRACT(YEAR FROM ${age}) * 12 + EXTRACT(MONTH FROM ${age}) AS INTEGER)`;
+    }
+    // Both functions subtract their first date from the second: DATE_DIFF counts
+    // calendar boundaries, DATE_SUB whole elapsed units.
+    return unit === "day"
+      ? `DATE_DIFF('day', ${b}, ${a})`
+      : `DATE_SUB('${unit}', ${b}, ${a})`;
   }
   escapeLikeCondition(
     column: string,

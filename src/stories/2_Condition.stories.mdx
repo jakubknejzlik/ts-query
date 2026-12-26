@@ -10,7 +10,7 @@ The Condition Builder provides a set of utilities to construct SQL conditions. I
 
 ## Basic Usage
 
-To start building a condition, use the `Conditions` object:
+To start building a condition, use `Cond`:
 
 <QueryPreview
   code={`
@@ -98,7 +98,7 @@ Cond.between('foo', [dayjs().startOf('year'), dayjs().endOf('day')]);
 `}
 />
 
-Note: outputing SQL depends on [timezone of flavor](/docs/4-dates-and-timezones--docs).
+Note: the SQL depends on the [timezone of the flavor](?path=/docs/4-dates-and-timezones--docs).
 
 ### IN
 
@@ -112,7 +112,7 @@ Cond.in('foo', [1, 2, 3]);
 
 #### IN with a subquery
 
-`Cond.in` also accepts a `SelectQuery` as its value, generating a `IN (SELECT …)`
+`Cond.in` also accepts a `SelectQuery` as its value, generating an `IN (SELECT …)`
 subquery. The subquery is fully serializable, so it survives a
 `serialize`/`deserialize` round-trip identically to its direct `toSQL` output:
 
@@ -125,8 +125,8 @@ Cond.in('id', Q.select().field('user_id').from('orders').where(Cond.equal('activ
 
 #### Empty IN is fail-closed
 
-An empty (or \`null\`) value list renders \`IN (NULL)\` — a condition that never
-matches — instead of being dropped. This is intentional: an empty \`IN\` must
+An empty (or `null`) value list renders `IN (NULL)`, a condition that never
+matches, instead of being dropped. This is intentional: an empty `IN` must
 never silently mean "no filter", which would expose every row. Because it is a
 real condition, it also survives serialization:
 
@@ -241,7 +241,7 @@ To check if a column's value is NULL:
 
 <QueryPreview
   code={`
-Cond.null('foo');
+Cond.isNull('foo');
 `}
 />
 
@@ -251,7 +251,7 @@ To check if a column's value is NOT NULL:
 
 <QueryPreview
   code={`
-Cond.notNull('foo');
+Cond.isNotNull('foo');
 `}
 />
 
@@ -302,24 +302,17 @@ Or negate other condition types:
 
 <QueryPreview
   code={`
-// NOT (foo IN (1, 2, 3))
-Cond.not(Cond.in('foo', [1, 2, 3]));
-
-// NOT (price BETWEEN 10 AND 50)
 Cond.not(Cond.between('price', [10, 50]));
-
-// NOT (name LIKE '%test%')
-Cond.not(Cond.like('name', '%test%'));
 `}
 />
 
 ## Conditions with functions
 
-To check if a column's value does not match a pattern:
+A condition can compare the result of a function instead of a column:
 
 <QueryPreview
   code={`
-Cond.notLike(Fn.sum('foo'), 'He_lo wor%');
+Cond.greaterThan(Fn.year('created_at'), 2020);
 `}
 />
 
