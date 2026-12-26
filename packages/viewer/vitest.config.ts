@@ -10,5 +10,10 @@ export default defineConfig({
       ),
     },
   },
-  test: { include: ["test/**/*.test.{ts,tsx}"] },
+  test: {
+    // The databases need Docker and run with `npm run test:databases`.
+    include: process.env.DATABASES
+      ? ["test/databases/*.test.ts"]
+      : ["test/*.test.{ts,tsx}"],
+  },
 });

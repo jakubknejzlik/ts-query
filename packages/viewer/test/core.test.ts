@@ -5,9 +5,11 @@ import {
   collectRows,
   columnKind,
   filterOperators,
+  isSearchable,
   needsValue,
   parseCellValue,
   parseFilterValue,
+  readBooleans,
   toCsv,
   toUpdateMutation,
   valueText,
@@ -42,6 +44,8 @@ describe("columnKind", () => {
     ["datetime", "datetime"],
     ["jsonb", "json"],
     ["bytea", "other"],
+    ["tinyint(1)", "boolean"],
+    ["tinyint(4)", "number"],
   ])("%s is %s", (type, kind) => {
     expect(columnKind(column(type))).toBe(kind);
   });
@@ -80,21 +84,24 @@ describe("against SQLite", () => {
     columns = await adapter.describeTable("orders", { signal });
   });
 
-  const select = (patch: Partial<ViewState>) =>
-    adapter.selectRows(
-      buildRowsRequest(
-        {
-          table: "orders",
-          filters: [],
-          search: "",
-          sort: null,
-          page: 0,
-          pageSize: 100,
-          ...patch,
-        },
-        columns
-      ),
-      { signal }
+  const select = async (patch: Partial<ViewState>) =>
+    readBooleans(
+      columns,
+      await adapter.selectRows(
+        buildRowsRequest(
+          {
+            table: "orders",
+            filters: [],
+            search: "",
+            sort: null,
+            page: 0,
+            pageSize: 100,
+            ...patch,
+          },
+          columns
+        ),
+        { signal }
+      )
     );
 
   it("lists tables with columns and keys", async () => {
@@ -347,4 +354,27 @@ describe("row updates", () => {
     expect(await adapter.updateRow!(back)).toBe(true);
     expect(note()).toBeNull();
   });
+});
+
+describe("isSearchable", () => {
+  it.each([
+    ["text", true],
+    ["character varying(20)", true],
+    ["VARCHAR(20)", true],
+    ["longtext", true],
+    ["uuid", false],
+    ["enum('text')", false],
+    ["integer", false],
+  ])("%s: %s", (type, expected) => {
+    expect(isSearchable(column(type))).toBe(expected);
+  });
+});
+
+it("reads 1 and 0 of a boolean column", () => {
+  expect(
+    readBooleans(
+      [column("tinyint(1)"), { name: "n", type: "int" }],
+      [{ c: 1, n: 1 }, { c: "0", n: 0 }, { c: null }, { c: true }]
+    )
+  ).toEqual([{ c: true, n: 1 }, { c: false, n: 0 }, { c: null }, { c: true }]);
 });

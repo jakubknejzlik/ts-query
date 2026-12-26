@@ -1,7 +1,6 @@
 import { Q } from "@jakub.knejzlik/ts-query";
 import type { Database } from "@sqlite.org/sqlite-wasm";
 import {
-  columnKind,
   toSelectQuery,
   toUpdateMutation,
   type DataAdapter,
@@ -43,15 +42,7 @@ export function sqliteAdapter(db: Database): DataAdapter {
       const { sql, bindings } = toSelectQuery(request).toSQLWithBindings(
         Q.flavors.sqlite
       );
-      const rows = db.selectObjects(sql, bindings as never);
-      // SQLite stores booleans as 0 and 1.
-      const booleans = describe(request.table).filter(
-        (column) => columnKind(column) === "boolean"
-      );
-      for (const row of rows)
-        for (const { name } of booleans)
-          if (row[name] !== null) row[name] = Boolean(row[name]) as never;
-      return rows;
+      return db.selectObjects(sql, bindings as never);
     },
     async updateRow(update) {
       const { sql, bindings } = toUpdateMutation(update).toSQLWithBindings(

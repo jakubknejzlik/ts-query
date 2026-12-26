@@ -1,8 +1,14 @@
-import type { ColumnKind, FilterOperator, ViewerColumn } from "./types.js";
+import type {
+  ColumnKind,
+  FilterOperator,
+  ViewerColumn,
+  ViewerRow,
+} from "./types.js";
 
 const KINDS: [RegExp, ColumnKind][] = [
   [/^(json|variant|super)/, "json"],
-  [/^bool/, "boolean"],
+  // MySQL has no boolean type and prints BOOL as tinyint(1).
+  [/^(bool|tinyint\(1\))/, "boolean"],
   [/^(timestamp|datetime)/, "datetime"],
   [/^date$/, "date"],
   [
@@ -20,13 +26,20 @@ export function columnKind(column: ViewerColumn): ColumnKind {
   return KINDS.find(([pattern]) => pattern.test(type))?.[1] ?? "other";
 }
 
+/** Searching inside the text fails on types such as uuid in PostgreSQL. */
+export const isSearchable = (column: ViewerColumn) =>
+  columnKind(column) === "text" &&
+  /^(n?(var)?char|character|bpchar|(tiny|medium|long|ci|n)?text|string|n?clob)/i.test(
+    column.type.trim()
+  );
+
 export const isSortable = (column: ViewerColumn) =>
   columnKind(column) !== "json";
 
 const NULL_CHECKS: FilterOperator[] = ["isNull", "isNotNull"];
 
 const OPERATORS: Record<ColumnKind, FilterOperator[]> = {
-  text: ["contains", "equals", "notEquals", "startsWith", ...NULL_CHECKS],
+  text: ["equals", "notEquals", ...NULL_CHECKS],
   number: ["equals", "notEquals", "gt", "gte", "lt", "lte", ...NULL_CHECKS],
   boolean: ["isTrue", "isFalse", ...NULL_CHECKS],
   date: ["equals", "gte", "lte", ...NULL_CHECKS],
@@ -36,7 +49,9 @@ const OPERATORS: Record<ColumnKind, FilterOperator[]> = {
 };
 
 export const filterOperators = (column: ViewerColumn): FilterOperator[] =>
-  OPERATORS[columnKind(column)];
+  isSearchable(column)
+    ? ["contains", "equals", "notEquals", "startsWith", ...NULL_CHECKS]
+    : OPERATORS[columnKind(column)];
 
 const VALUELESS: ReadonlySet<FilterOperator> = new Set([
   "isTrue",
@@ -47,6 +62,9 @@ const VALUELESS: ReadonlySet<FilterOperator> = new Set([
 
 export const needsValue = (operator: FilterOperator) =>
   !VALUELESS.has(operator);
+
+export const isUuid = (text: string) =>
+  /^[\da-f]{8}(-?[\da-f]{4}){3}-?[\da-f]{12}$/i.test(text);
 
 export const isCalendarDate = (value: string) => {
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -85,8 +103,28 @@ export function parseFilterValue(
       return match && isCalendarDate(match[1]!) ? text.replace("T", " ") : null;
     }
     default:
+      if (/^uuid$/i.test(column.type)) return isUuid(text) ? text : null;
       return input;
   }
+}
+
+/** Databases without a boolean type return 1 and 0. */
+export function readBooleans(
+  columns: ViewerColumn[],
+  rows: ViewerRow[]
+): ViewerRow[] {
+  const names = columns
+    .filter((column) => columnKind(column) === "boolean")
+    .map((column) => column.name);
+  if (!names.length) return rows;
+  const read = (value: unknown) =>
+    value === 1 || value === "1" ? true : value === 0 || value === "0" ? false : value;
+  return rows.map((row) => ({
+    ...row,
+    ...Object.fromEntries(
+      names.filter((name) => name in row).map((name) => [name, read(row[name])])
+    ),
+  }));
 }
 
 export function formatValue(value: unknown): string {

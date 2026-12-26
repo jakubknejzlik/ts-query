@@ -107,7 +107,8 @@ export interface DataAdapter {
   ): Promise<ViewerColumn[]>;
   /**
    * Returns at most `request.limit` rows, keyed by column name. Send integers
-   * and decimals that do not fit a JavaScript number as strings.
+   * and decimals that do not fit a JavaScript number as strings, and dates and
+   * times as the text the database prints.
    */
   selectRows(
     request: RowsRequest,

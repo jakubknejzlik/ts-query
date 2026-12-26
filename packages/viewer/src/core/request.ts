@@ -1,5 +1,5 @@
 import { Cond, Q, type Condition, type SelectQuery } from "@jakub.knejzlik/ts-query";
-import { columnKind, isSortable } from "./columns.js";
+import { isSearchable, isSortable } from "./columns.js";
 import type {
   RowsRequest,
   ViewerColumn,
@@ -43,7 +43,7 @@ export function buildRowsRequest(
 ): RowsRequest {
   const text = state.search.trim();
   const searchable = columns
-    .filter((column) => columnKind(column) === "text")
+    .filter(isSearchable)
     .map((column) => column.name);
   return {
     table: state.table,

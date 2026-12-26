@@ -12,8 +12,10 @@ import {
   buildRowsRequest,
   collectRows,
   DEFAULT_MAX_LIMIT,
+  readBooleans,
   toCsv,
   type DataAdapter,
+  type RowsRequest,
   type ViewerColumn,
   type ViewerFilter,
   type ViewerRow,
@@ -131,7 +133,10 @@ function Viewer(props: DataViewerProps) {
   );
   const answer = useAsync(request && JSON.stringify(request), async (signal) => ({
     table: request!.table,
-    rows: await adapter.selectRows(request!, { signal }),
+    rows: readBooleans(
+      columns!,
+      await adapter.selectRows(request!, { signal })
+    ),
   }));
   // Rows of the previous table must not appear under the columns of this one.
   const loaded = answer.data?.table === table ? answer.data.rows : undefined;
@@ -389,10 +394,13 @@ function Viewer(props: DataViewerProps) {
                 aria-label="Export CSV"
                 disabled={!request || !shown || exporter.running}
                 onClick={() =>
-                  exporter.run({
-                    ...request!,
-                    columns: shown!.map((column) => column.name),
-                  })
+                  exporter.run(
+                    {
+                      ...request!,
+                      columns: shown!.map((column) => column.name),
+                    },
+                    shown!
+                  )
                 }
               >
                 <Icon name="download" />
@@ -769,7 +777,7 @@ function useExport(adapter: DataAdapter, maxRows: number) {
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
-  const run = async (request: Parameters<typeof collectRows>[1]) => {
+  const run = async (request: RowsRequest, columns: ViewerColumn[]) => {
     const { signal } = (controller.current = new AbortController());
     setRunning(true);
     setMessage(null);
@@ -780,7 +788,7 @@ function useExport(adapter: DataAdapter, maxRows: number) {
         maxRows,
         signal
       );
-      download(`${request.table}.csv`, toCsv(request.columns, rows));
+      download(`${request.table}.csv`, toCsv(request.columns, readBooleans(columns, rows)));
       const count = `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`;
       setMessage(
         limited

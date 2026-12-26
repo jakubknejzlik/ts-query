@@ -14,7 +14,11 @@ cd packages/viewer
 npm ci
 npm run typecheck
 npm test
+npm run test:databases                        # MySQL and PostgreSQL, needs Docker
+(cd ../.. && npm run build-storybook) && npm run test:browser   # needs Chrome
 ```
+
+`test:databases` leaves its containers running, so the next run is quick. Stop them with `docker compose -f test/databases/compose.yaml down`. To use another Chromium for `test:browser`, set `CHROMIUM_PATH`.
 
 - `src/core` has no React: types, filters, the `SELECT` and `UPDATE` builders and CSV.
 - `src/react` is the component. Its styles are in `src/styles.css`.

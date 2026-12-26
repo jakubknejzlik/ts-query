@@ -31,7 +31,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:databases": "docker compose -f test/databases/compose.yaml up -d --wait && DATABASES=1 vitest run",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@radix-ui/react-popover": "^1.5.0"
@@ -43,17 +45,22 @@
   },
   "devDependencies": {
     "@jakub.knejzlik/ts-query": "file:../..",
+    "@playwright/test": "^1.66.1",
     "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "jsdom": "^31.3.0",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   }
 }

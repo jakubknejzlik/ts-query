@@ -3,9 +3,11 @@ export {
   columnKind,
   filterOperators,
   formatValue,
+  isSearchable,
   isSortable,
   needsValue,
   parseFilterValue,
+  readBooleans,
 } from "./columns.js";
 export {
   buildRowUpdate,

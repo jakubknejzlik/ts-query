@@ -49,6 +49,8 @@ const adapter: DataAdapter = {
 - **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise the viewer loads columns when a table is opened.
 - **Leave out `rowCount` when counting is slow.** Paging does not need it: the viewer asks for one row more than it shows.
 - **Send large integers and decimals as strings**, so they keep every digit.
+- **Send dates and times as the text the database prints.** Many drivers turn them into a JavaScript `Date`, which moves them to another time zone and cannot be saved back. Use `dateStrings: true` in mysql2 and `types.setTypeParser` in pg.
+- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. They can still be filtered by an exact value.
 - **Throw `AccessDeniedError`** to show that the user has no access.
 
 ## Editing

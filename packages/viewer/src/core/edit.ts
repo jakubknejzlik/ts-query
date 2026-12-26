@@ -4,7 +4,7 @@ import {
   type Condition,
   type UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
-import { columnKind, formatValue, isCalendarDate } from "./columns.js";
+import { columnKind, formatValue, isCalendarDate, isUuid } from "./columns.js";
 import type { RowUpdate, ViewerColumn, ViewerRow } from "./types.js";
 
 const isMissing = (value: unknown): value is null | undefined =>
@@ -77,6 +77,8 @@ export function parseCellValue(
         return { error: "This is not valid JSON" };
       }
     default:
+      if (/^uuid$/i.test(column.type))
+        return isUuid(text) ? { value: text } : { error: "Enter a UUID" };
       return { value: input };
   }
 }
