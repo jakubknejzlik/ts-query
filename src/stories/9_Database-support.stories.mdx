@@ -1,0 +1,188 @@
+import { Meta } from "@storybook/addon-docs";
+import { CodePreview } from "./CodePreview";
+
+<Meta title="9. Database support" />
+
+# Database support
+
+A flavor decides how a query is rendered for a database. The built-in ones are in
+`Q.flavors`: `mysql`, `postgres`, `sqlite`, `duckdb` and `awsTimestream`.
+
+<CodePreview
+  code={`const query = Q.select()
+  .field(Fn.year('created_at'), 'year')
+  .from('orders')
+  .where(Cond.equal('status', 'paid'))
+  .limit(10)
+  .offset(20);
+return Object.fromEntries(
+  Object.entries(Q.flavors).map(([name, flavor]) => [name, query.toSQL(flavor)]),
+);`}
+/>
+
+Queries, conditions and mutations render for every flavor, but ts-query does not check
+that the database supports each function or statement. Functions without a translation
+are passed through with the name you used. `Fn` functions are meant to return the same result
+everywhere; see the [known differences](?path=/docs/3-functions--docs#known-differences).
+
+## Schema support matrix
+
+Schema builders are checked. The matrix shows what ts-query supports, which can be less
+than the database itself. Indexes, `showIndexes`, `showPrimaryKey`, string lengths,
+unique constraints and primary keys over several columns are available since version 0.17.
+
+| Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
+| ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
+| `CREATE TABLE`, `DROP TABLE`              | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| Add, drop, rename column                  | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| `IF [NOT] EXISTS` on create or drop table | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| `ALTER TABLE IF EXISTS`                   | Yes                 | Yes             | No                                        | No                                        | No         |
+| Nullable                                  | Yes                 | Yes             | Yes; adding `NOT NULL` needs a non-null default | Yes                                       | No         |
+| Default                                   | Yes                 | Yes             | Yes                                       | All except `string` without length, `json` | No         |
+| Primary key or unique constraint          | All types           | All except json | All supported types                       | All except `string` without length, `json` | No         |
+| Add a primary key column                  | No                  | All except json | No                                        | All except `string` without length, `json` | No         |
+| `CREATE [UNIQUE] INDEX`, `DROP INDEX`     | Yes                 | Yes             | Yes                                       | Yes; drop requires the table              | No         |
+| `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
+| `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
+| Partial index (`where`)                   | No                  | Yes             | Yes                                       | No                                        | No         |
+| `showPrimaryKey`                          | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| `showIndexes`                             | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| Other introspection                       | Yes                 | Yes             | No                                        | No                                        | No         |
+
+### Check support in code
+
+The same information is exported as `flavorCapabilities`, and on each built-in flavor as
+`capabilities`. Unsupported requests throw an `UnsupportedOperationError` with the code
+`unsupported_operation` and the name of the `operation`.
+
+<CodePreview
+  code={`const index = Q.createIndex('orders_created')
+  .on('orders')
+  .column('created_at', 'DESC');
+const supported = flavorCapabilities.duckdb.indexDescending;
+try {
+  return { supported, sql: index.toSQL(Q.flavors.duckdb) };
+} catch (error) {
+  if (!(error instanceof UnsupportedOperationError)) throw error;
+  return { supported, code: error.code, operation: error.operation };
+}`}
+/>
+
+A custom flavor without `capabilities` works as before, but refuses all schema builders.
+
+## Column types
+
+| Type                   | DuckDB         | PostgreSQL         | SQLite       | MySQL          |
+| ---------------------- | -------------- | ------------------ | ------------ | -------------- |
+| `T.boolean()`          | `BOOLEAN`      | `BOOLEAN`          | `BOOLEAN`    | `BOOLEAN`      |
+| `T.int32()`            | `INTEGER`      | `INTEGER`          | `INTEGER`    | `INT`          |
+| `T.int64()`            | `BIGINT`       | `BIGINT`           | `INTEGER`    | `BIGINT`       |
+| `T.float64()`          | `DOUBLE`       | `DOUBLE PRECISION` | `REAL`       | `DOUBLE`       |
+| `T.decimal(p, s)`      | `DECIMAL(p,s)` | `DECIMAL(p,s)`     | No           | `DECIMAL(p,s)` |
+| `T.string()`           | `VARCHAR`      | `TEXT`             | `TEXT`       | `TEXT`         |
+| `T.string({ length })` | `VARCHAR(n)`   | `VARCHAR(n)`       | `VARCHAR(n)` | `VARCHAR(n)`   |
+| `T.date()`             | `DATE`         | `DATE`             | No           | `DATE`         |
+| `T.timestamp()`        | `TIMESTAMP`    | `TIMESTAMP`        | No           | `DATETIME`     |
+| `T.timestamptz()`      | `TIMESTAMPTZ`  | `TIMESTAMPTZ`      | No           | No             |
+| `T.json()`             | `JSON`         | `JSON`             | No           | `JSON`         |
+| `T.uuid()`             | `UUID`         | `UUID`             | No           | No             |
+
+SQLite does not enforce integer widths, booleans or string lengths. DuckDB does not
+enforce string lengths either. An `INTEGER PRIMARY KEY` in SQLite is an alias for its
+rowid.
+
+## DuckDB
+
+- Placeholders are `$1`, `$2` and so on. JavaScript dates render as `TIMESTAMP` literals
+  in the flavor's [timezone](?path=/docs/4-dates-and-timezones--docs).
+- `Fn.year`, `Fn.month`, `Fn.if`, `Fn.ifnull`, `Fn.dateDiff` and `Fn.dateAdd` are
+  translated. `Fn.dateAdd` requires a whole number.
+- Use `Q.column(name)` when a name must always be quoted as a column. Plain strings are
+  parsed as expressions first.
+
+**Security:** DuckDB functions such as `read_text` and `read_csv` can read files and
+network resources. Always deserialize untrusted queries for DuckDB with
+`allowRaw: false` and a `functions` allowlist.
+
+## Not supported yet
+
+- Index prefix lengths for MySQL `TEXT` columns, expression indexes, index methods,
+  `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
+- Foreign keys, check constraints, named constraints, and adding or dropping constraints
+  on an existing table
+- Changing a column's type, several changes in one `ALTER TABLE`, and
+  `IF [NOT] EXISTS` on columns
+- Introspection for Timestream, and for SQLite and MySQL beyond `showPrimaryKey` and
+  `showIndexes`
+- Raw types, expression defaults, and exact defaults for very large numbers
+
+## How support is tested
+
+SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
+DuckDB and PostgreSQL, and index and key SQL against SQLite. The test suite does not run
+anything on a MySQL server.
+
+Database references:
+
+- DuckDB: [CREATE TABLE](https://duckdb.org/docs/2.0/sql/statements/create_table),
+  [ALTER TABLE](https://duckdb.org/docs/2.0/sql/statements/alter_table),
+  [indexes](https://duckdb.org/docs/2.0/sql/statements/create_index),
+  [information schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
+- PostgreSQL: [CREATE TABLE](https://www.postgresql.org/docs/current/sql-createtable.html),
+  [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html),
+  [indexes](https://www.postgresql.org/docs/current/sql-createindex.html),
+  [information schema](https://www.postgresql.org/docs/current/infoschema-columns.html)
+- SQLite: [CREATE TABLE](https://www.sqlite.org/lang_createtable.html),
+  [ALTER TABLE](https://www.sqlite.org/lang_altertable.html),
+  [indexes](https://www.sqlite.org/lang_createindex.html)
+- MySQL: [CREATE TABLE](https://dev.mysql.com/doc/refman/8.4/en/create-table.html),
+  [ALTER TABLE](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html),
+  [indexes](https://dev.mysql.com/doc/refman/8.4/en/create-index.html),
+  [defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html)
+
+## Upgrade notes
+
+### 0.17.0
+
+These changes affect results:
+
+- `Fn.dateDiff(unit, start, end)` now returns the time from the first date to the second for
+  every unit. Before, `day` and `year` had the opposite sign. If you use them, swap the two
+  dates to keep your results. `hour`, `minute` and `second` returned a difference in years
+  and now return the correct unit.
+- `Q.insert(...).values(rows)` matches values to columns by name. Before, a row with its keys
+  in a different order was stored in the wrong columns. A row with missing or extra columns
+  now throws an error.
+
+These changes affect TypeScript types only:
+
+- `MetadataOperationType` has the new members `create_index`, `drop_index`,
+  `show_primary_key` and `show_indexes`. Handle them in exhaustive `switch` statements.
+- `FlavorCapabilities` has new required members: `tableConstraints`, `uniqueTypes`,
+  `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
+  `createIndexIfNotExists`, `dropIndexIfExists` and `dropIndexRequiresTable`. Add them to
+  custom capability objects. At runtime, a missing member means the feature is refused.
+- The string variant of `ColumnType` has an optional `length`. Handle it if you render
+  column types yourself.
+
+### 0.16.1
+
+**Security fix. Upgrade from any earlier version.** Before 0.16.1, some string values could
+be rendered as SQL instead of data, also with `toSQLWithBindings`. See the
+[advisory](https://github.com/jakubknejzlik/ts-query/security/advisories/GHSA-3rf4-m5r7-f72c).
+
+The fix changes how some values render:
+
+- Backslashes in inline MySQL strings are escaped.
+- Arrays and plain objects throw a `TypeError` in `toSQL`, instead of rendering without
+  quotes.
+- `Q.column` throws if the name contains `#`.
+
+The serialized form is unchanged.
+
+### 0.16.0
+
+This change affects TypeScript types only.
+
+- `MetadataOperationType` and `GuardQuery` include schema changes and introspection.
+  Handle them in exhaustive `switch` statements.
