@@ -48,7 +48,7 @@ const VALUELESS: ReadonlySet<FilterOperator> = new Set([
 export const needsValue = (operator: FilterOperator) =>
   !VALUELESS.has(operator);
 
-const isCalendarDate = (value: string) => {
+export const isCalendarDate = (value: string) => {
   const parsed = new Date(`${value}T00:00:00Z`);
   return (
     !Number.isNaN(parsed.getTime()) &&

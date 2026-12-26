@@ -1,12 +1,16 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   buildRowsRequest,
+  buildRowUpdate,
   collectRows,
   columnKind,
   filterOperators,
   needsValue,
+  parseCellValue,
   parseFilterValue,
   toCsv,
+  toUpdateMutation,
+  valueText,
   type DataAdapter,
   type FilterOperator,
   type ViewerColumn,
@@ -215,5 +219,132 @@ describe("toCsv", () => {
     ).toBe(
       '\uFEFFa,\'=b\r\n"say ""hi"", ok",\r\n-5,-5.20\r\n\'=1+1,"{""x"":1}"\r\n'
     );
+  });
+});
+
+describe("parseCellValue", () => {
+  it.each([
+    ["integer", " 42 ", 42],
+    ["numeric", "-1.50", -1.5],
+    ["bigint", "9007199254740993", "9007199254740993"],
+    ["boolean", "TRUE", true],
+    ["text", " kept as typed ", " kept as typed "],
+    ["date", "2026-02-28", "2026-02-28"],
+    ["timestamptz", "2026-02-28 10:00:00.123456+01", "2026-02-28 10:00:00.123456+01"],
+    ["json", '{"a": 1}', '{"a": 1}'],
+  ])("reads %s %j", (type, input, value) => {
+    expect(parseCellValue(column(type), input)).toEqual({ value });
+  });
+
+  it.each([
+    ["integer", "1.5", "Enter a whole number"],
+    ["numeric", "", "Enter a number"],
+    ["boolean", "yes", "Enter true or false"],
+    ["date", "2026-02-30", "Use YYYY-MM-DD"],
+    ["datetime", "2026-02-28", "Use YYYY-MM-DD HH:MM"],
+    ["json", "{a}", "This is not valid JSON"],
+  ])("refuses %s %j", (type, input, error) => {
+    expect(parseCellValue(column(type), input)).toEqual({ error });
+  });
+});
+
+describe("valueText", () => {
+  it("indents JSON unless that would round a number", () => {
+    expect(valueText(column("json"), '{"a":1}')).toBe('{\n  "a": 1\n}');
+    const long = '{"a":9007199254740993}';
+    expect(valueText(column("json"), long)).toBe(long);
+  });
+});
+
+describe("row updates", () => {
+  const columns: ViewerColumn[] = [
+    { name: "id", type: "integer", primaryKey: true },
+    { name: "name", type: "text" },
+    { name: "note", type: "text", nullable: true },
+    { name: "ratio", type: "double precision" },
+    { name: "seen", type: "timestamptz" },
+    { name: "meta", type: "jsonb" },
+  ];
+  const row = {
+    id: 1,
+    name: "a",
+    note: null,
+    ratio: 0.1,
+    seen: "2026-01-01T10:00:00.123Z",
+    meta: { a: 1 },
+  };
+
+  it("expects old values only where the database can compare them", () => {
+    expect(
+      buildRowUpdate("t", columns, row, {
+        name: "b",
+        note: "x",
+        ratio: 0.2,
+        seen: "2026-01-02 10:00",
+        meta: { a: 2 },
+      })
+    ).toEqual({
+      table: "t",
+      key: { id: 1 },
+      set: {
+        name: "b",
+        note: "x",
+        ratio: 0.2,
+        seen: "2026-01-02 10:00",
+        meta: '{"a":2}',
+      },
+      expected: { name: "a", note: null },
+    });
+  });
+
+  it("never builds an update without a key or a value", () => {
+    const update = { table: "t", key: {}, set: { a: 1 }, expected: {} };
+    expect(() => toUpdateMutation(update)).toThrow("primary key");
+    expect(() =>
+      toUpdateMutation({ ...update, key: { id: 1 }, set: {} })
+    ).toThrow("at least one value");
+  });
+
+  it("changes one row, and none that somebody else has changed", async () => {
+    const db = await openDemoDatabase();
+    const adapter = sqliteAdapter(db);
+    const items = await adapter.describeTable("order_items", { signal });
+    const read = () =>
+      db.selectObjects("SELECT * FROM order_items ORDER BY order_id, product_id");
+    const [first, ...others] = read();
+    const update = buildRowUpdate("order_items", items, first!, {
+      quantity: 77,
+    });
+    expect(update.key).toEqual({
+      order_id: first!.order_id,
+      product_id: first!.product_id,
+    });
+    expect(await adapter.updateRow!(update)).toBe(true);
+    expect(read()).toEqual([{ ...first, quantity: 77 }, ...others]);
+    expect(await adapter.updateRow!({ ...update, set: { quantity: 5 } })).toBe(
+      false
+    );
+    expect(read()[0]).toEqual({ ...first, quantity: 77 });
+  });
+
+  it("writes NULL and finds a value that was NULL", async () => {
+    const db = await openDemoDatabase();
+    const adapter = sqliteAdapter(db);
+    const orders = await adapter.describeTable("orders", { signal });
+    const before = db.selectObject("SELECT * FROM orders WHERE note IS NULL")!;
+    const note = () =>
+      db.selectValue("SELECT note FROM orders WHERE id = ?", [before.id!]);
+    const text = `it's "quoted"\r\nand long`;
+    const set = buildRowUpdate("orders", orders, before, { note: text });
+    expect(await adapter.updateRow!(set)).toBe(true);
+    expect(note()).toBe(text);
+    const back = buildRowUpdate(
+      "orders",
+      orders,
+      { ...before, note: text },
+      { note: null }
+    );
+    expect(await adapter.updateRow!(back)).toBe(true);
+    expect(note()).toBeNull();
   });
 });

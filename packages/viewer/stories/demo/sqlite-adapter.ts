@@ -3,12 +3,13 @@ import type { Database } from "@sqlite.org/sqlite-wasm";
 import {
   columnKind,
   toSelectQuery,
+  toUpdateMutation,
   type DataAdapter,
   type ViewerColumn,
 } from "../../src/core/index.js";
 
 /**
- * Reads a SQLite database that runs in the page. An application talks to its
+ * Reads and changes a SQLite database that runs in the page. An application talks to its
  * server here instead: it sends the request, and the server checks it.
  */
 export function sqliteAdapter(db: Database): DataAdapter {
@@ -51,6 +52,13 @@ export function sqliteAdapter(db: Database): DataAdapter {
         for (const { name } of booleans)
           if (row[name] !== null) row[name] = Boolean(row[name]) as never;
       return rows;
+    },
+    async updateRow(update) {
+      const { sql, bindings } = toUpdateMutation(update).toSQLWithBindings(
+        Q.flavors.sqlite
+      );
+      db.exec(sql, { bind: bindings as never });
+      return db.changes() === 1;
     },
   };
 }

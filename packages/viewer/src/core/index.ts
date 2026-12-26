@@ -7,6 +7,14 @@ export {
   needsValue,
   parseFilterValue,
 } from "./columns.js";
+export {
+  buildRowUpdate,
+  isEditable,
+  parseCellValue,
+  toUpdateMutation,
+  valueText,
+  type ParsedValue,
+} from "./edit.js";
 export { buildRowsRequest, toSelectQuery, type ViewState } from "./request.js";
 export {
   collectRows,

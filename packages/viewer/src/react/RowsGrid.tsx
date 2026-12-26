@@ -1,28 +1,47 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   columnKind,
   formatValue,
+  isEditable,
   isSortable,
   type ViewerColumn,
   type ViewerFilter,
   type ViewerRow,
   type ViewerSort,
 } from "../core/index.js";
+import { CellEditor } from "./CellEditor.js";
 import { Icon } from "./icons.js";
+import type { SaveRow } from "./useRowWrites.js";
 
 export interface RowsGridProps {
+  /** Every column of the table. */
   columns: ViewerColumn[];
+  hidden: string[];
   rows: ViewerRow[];
   sort: ViewerSort | null;
   filters: ViewerFilter[];
   busy: boolean;
-  openRow: number | null;
+  openRow: ViewerRow | null;
   /** Column to bring into view, set by a click in the table list. */
   focusColumn: string | null;
   onSort: (sort: ViewerSort | null) => void;
   onFilter: (column: string) => void;
-  onOpenRow: (index: number) => void;
+  onOpenRow: (row: ViewerRow) => void;
+  /** Absent when the rows cannot be edited. */
+  onSave?: SaveRow;
 }
+
+/** The primary key as text, or `null` when the table has none. */
+export function rowKey(columns: ViewerColumn[], row: ViewerRow) {
+  const key = columns.filter((column) => column.primaryKey);
+  return key.length
+    ? JSON.stringify(key.map((column) => formatValue(row[column.name])))
+    : null;
+}
+
+/** Long and multi-line values need the room of the form. */
+const fitsCell = (column: ViewerColumn, value: unknown) =>
+  columnKind(column) !== "json" && !/[\r\n]|.{200}/.test(formatValue(value));
 
 const nextSort = (
   column: string,
@@ -39,7 +58,15 @@ const SORT_HINT = {
 };
 
 export function RowsGrid(props: RowsGridProps) {
-  const { columns, rows, sort, filters, openRow, focusColumn } = props;
+  const { rows, sort, filters, openRow, focusColumn, onSave } = props;
+  const columns = props.columns.filter(
+    ({ name }) => !props.hidden.includes(name)
+  );
+  const openKey = openRow && rowKey(props.columns, openRow);
+  const [editing, setEditing] = useState<{
+    row: string;
+    column: string;
+  } | null>(null);
   const focused = useRef<HTMLTableCellElement>(null);
   useEffect(() => {
     focused.current?.scrollIntoView?.({ block: "nearest", inline: "center" });
@@ -65,8 +92,8 @@ export function RowsGrid(props: RowsGridProps) {
                   direction === "none"
                     ? undefined
                     : direction === "asc"
-                      ? "ascending"
-                      : "descending"
+                    ? "ascending"
+                    : "descending"
                 }
               >
                 <div className="tsqv-head">
@@ -74,7 +101,9 @@ export function RowsGrid(props: RowsGridProps) {
                     type="button"
                     className="tsqv-head-sort"
                     disabled={!isSortable(column)}
-                    title={isSortable(column) ? SORT_HINT[direction] : undefined}
+                    title={
+                      isSortable(column) ? SORT_HINT[direction] : undefined
+                    }
                     onClick={() => props.onSort(nextSort(name, sort))}
                   >
                     <span>
@@ -103,37 +132,67 @@ export function RowsGrid(props: RowsGridProps) {
         </tr>
       </thead>
       <tbody>
-        {rows.map((row, index) => (
-          <tr key={index} data-open={index === openRow || undefined}>
-            <td>
-              <button
-                type="button"
-                className="tsqv-button tsqv-ghost tsqv-row-open"
-                aria-label={`Open row ${index + 1}`}
-                title="Open row"
-                onClick={() => props.onOpenRow(index)}
-              >
-                <Icon name="open" />
-              </button>
-            </td>
-            {columns.map((column) => {
-              const value = row[column.name];
-              const text = formatValue(value);
-              return (
-                <td
-                  key={column.name}
-                  data-kind={columnKind(column)}
-                  data-null={value === null || value === undefined || undefined}
-                  title={text}
-                  onDoubleClick={() => props.onOpenRow(index)}
+        {rows.map((row, index) => {
+          const key = rowKey(props.columns, row);
+          const open = row === openRow || (key !== null && key === openKey);
+          const action = onSave ? "Edit row" : "Open row";
+          return (
+            <tr key={key ?? index} data-open={open || undefined}>
+              <td>
+                <button
+                  type="button"
+                  className="tsqv-button tsqv-ghost tsqv-row-open"
+                  aria-label={`${action} ${index + 1}`}
+                  title={action}
+                  onClick={() => props.onOpenRow(row)}
                 >
-                  {/* A cell shows about 40 characters; the row panel has all. */}
-                  <span>{text.length > 300 ? text.slice(0, 300) : text}</span>
-                </td>
-              );
-            })}
-          </tr>
-        ))}
+                  <Icon name={onSave ? "edit" : "open"} />
+                </button>
+              </td>
+              {columns.map((column) => {
+                const value = row[column.name];
+                const text = formatValue(value);
+                if (
+                  onSave &&
+                  editing?.row === key &&
+                  editing.column === column.name
+                )
+                  return (
+                    <td key={column.name} data-kind={columnKind(column)}>
+                      <CellEditor
+                        column={column}
+                        row={row}
+                        above={index > 1 && index >= rows.length - 2}
+                        onSave={onSave}
+                        onClose={() => setEditing(null)}
+                      />
+                    </td>
+                  );
+                return (
+                  <td
+                    key={column.name}
+                    data-kind={columnKind(column)}
+                    data-null={
+                      value === null || value === undefined || undefined
+                    }
+                    title={text}
+                    onDoubleClick={() =>
+                      onSave &&
+                      key !== null &&
+                      isEditable(column) &&
+                      fitsCell(column, value)
+                        ? setEditing({ row: key, column: column.name })
+                        : props.onOpenRow(row)
+                    }
+                  >
+                    {/* A cell shows about 40 characters; the row panel has all. */}
+                    <span>{text.length > 300 ? text.slice(0, 300) : text}</span>
+                  </td>
+                );
+              })}
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );

@@ -16,6 +16,8 @@ export interface ViewerColumn {
   kind?: ColumnKind;
   nullable?: boolean;
   primaryKey?: boolean;
+  /** The column cannot be edited, for example because it is generated. */
+  readOnly?: boolean;
 }
 
 export interface ViewerTable {
@@ -28,6 +30,8 @@ export interface ViewerTable {
    * the table filter can match only the columns loaded so far.
    */
   columns?: ViewerColumn[];
+  /** Rows cannot be edited, for example in a view. */
+  readOnly?: boolean;
 }
 
 export type FilterOperator =
@@ -71,6 +75,21 @@ export interface RowsRequest {
 
 export type ViewerRow = Record<string, unknown>;
 
+/** Plain description of a change to one row. It holds no SQL. */
+export interface RowUpdate {
+  table: string;
+  /** Primary key of the row. */
+  key: ViewerRow;
+  /** New values. JSON comes as text. */
+  set: ViewerRow;
+  /**
+   * Values the changed columns had when the user saw them. Write only while
+   * they still match, or the change of somebody else is lost. Columns whose
+   * values cannot be compared reliably, such as JSON, are left out.
+   */
+  expected: ViewerRow;
+}
+
 export interface RequestOptions {
   signal: AbortSignal;
 }
@@ -94,6 +113,12 @@ export interface DataAdapter {
     request: RowsRequest,
     options: RequestOptions
   ): Promise<ViewerRow[]>;
+  /**
+   * Changes one row. Return `false` when no row matched, and throw when the
+   * change is refused: the message is shown to the user. Leave it out to make
+   * the viewer read-only.
+   */
+  updateRow?(update: RowUpdate): Promise<boolean>;
   /** Most rows one request may ask for. Defaults to 500. */
   maxLimit?: number;
 }

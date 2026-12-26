@@ -8,6 +8,8 @@ import {
   DataViewer,
   type DataAdapter,
   type RowsRequest,
+  type RowUpdate,
+  type ViewerRow,
 } from "../src/react/index.js";
 
 class FakeResizeObserver {
@@ -298,5 +300,197 @@ describe("DataViewer", () => {
     await user.click(screen.getByLabelText("Close row"));
     await user.click(screen.getByLabelText("Back to tables"));
     expect(screen.getByRole("navigation")).toBeTruthy();
+  });
+});
+
+describe("editing", () => {
+  /** Two rows in memory, which other people can change through `rows`. */
+  function editableAdapter() {
+    const rows: ViewerRow[] = [
+      { id: 1, name: "Ann", age: 30, note: null, meta: '{"a":1}' },
+      { id: 2, name: "Bob", age: 40, note: "x", meta: null },
+    ];
+    const updateRow = vi.fn(async ({ key, set, expected }: RowUpdate) => {
+      const row = rows.find((item) => item.id === key.id);
+      if (!row) return false;
+      for (const [name, value] of Object.entries(expected))
+        if (row[name] !== value) return false;
+      Object.assign(row, set);
+      return true;
+    });
+    const adapter = {
+      listTables: async () => [
+        { name: "users" },
+        { name: "log" },
+        { name: "locked", readOnly: true },
+      ],
+      describeTable: async (table: string) => [
+        { name: "id", type: "integer", primaryKey: table !== "log" },
+        { name: "name", type: "text" },
+        { name: "age", type: "integer" },
+        { name: "note", type: "text", nullable: true },
+        { name: "meta", type: "json", nullable: true },
+      ],
+      selectRows: vi.fn(async () => rows.map((row) => ({ ...row }))),
+      updateRow,
+    } satisfies DataAdapter;
+    return { adapter, rows, updateRow };
+  }
+
+  const setup = async (table = "users") => {
+    const user = userEvent.setup();
+    const source = editableAdapter();
+    render(
+      <StrictMode>
+        <DataViewer adapter={source.adapter} defaultTable={table} />
+      </StrictMode>
+    );
+    await screen.findByText("Ann");
+    return { user, ...source };
+  };
+
+  it("saves a cell with Enter and takes the change back", async () => {
+    const { user, rows, updateRow } = await setup();
+    await user.dblClick(screen.getByText("Ann"));
+    const input = screen.getByLabelText<HTMLInputElement>("Edit name");
+    expect(document.activeElement).toBe(input);
+    await user.keyboard("Eva{Enter}");
+    await screen.findByText("Saved name");
+    expect(updateRow).toHaveBeenCalledExactlyOnceWith({
+      table: "users",
+      key: { id: 1 },
+      set: { name: "Eva" },
+      expected: { name: "Ann" },
+    });
+    expect(screen.queryByLabelText("Edit name")).toBeNull();
+    expect(screen.getByText("Eva")).toBeTruthy();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText("Change undone");
+    expect(rows[0]!.name).toBe("Ann");
+    await screen.findByText("Ann");
+  });
+
+  it("saves a cell when it is left, and only when it changed", async () => {
+    const { user, rows, updateRow } = await setup();
+    await user.dblClick(screen.getByText("30"));
+    await user.click(screen.getByRole("heading", { name: "users" }));
+    expect(screen.queryByLabelText("Edit age")).toBeNull();
+    await user.dblClick(screen.getByText("30"));
+    await user.keyboard("31");
+    await user.click(screen.getByRole("heading", { name: "users" }));
+    await screen.findByText("Saved age");
+    expect(updateRow).toHaveBeenCalledOnce();
+    expect(rows[0]!.age).toBe(31);
+  });
+
+  it("cancels with Escape and keeps a wrong value open", async () => {
+    const { user, updateRow } = await setup();
+    await user.dblClick(screen.getByText("30"));
+    await user.keyboard("abc{Enter}");
+    expect(screen.getByText("Enter a number")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("30")).toBeTruthy();
+    expect(updateRow).not.toHaveBeenCalled();
+  });
+
+  it("sets NULL from a cell", async () => {
+    const { user, rows, updateRow } = await setup();
+    await user.dblClick(screen.getByText("x"));
+    await user.click(screen.getByRole("button", { name: "Set NULL" }));
+    await screen.findByText("Saved note");
+    expect(rows[1]!.note).toBeNull();
+    expect(updateRow).toHaveBeenCalledOnce();
+  });
+
+  it("does not overwrite a change of somebody else", async () => {
+    const { user, rows } = await setup();
+    await user.dblClick(screen.getByText("Ann"));
+    rows[0]!.name = "Zoe";
+    await user.keyboard("Eva{Enter}");
+    await screen.findByText(/^Not saved: the row has changed/);
+    expect(rows[0]!.name).toBe("Zoe");
+    await user.keyboard("{Escape}");
+    await screen.findByText("Zoe");
+  });
+
+  it("shows why the source refused a change", async () => {
+    const { user, updateRow } = await setup();
+    updateRow.mockRejectedValueOnce(new Error("name must be unique"));
+    await user.dblClick(screen.getByText("Ann"));
+    await user.keyboard("Bob{Enter}");
+    await screen.findByText("Not saved: name must be unique");
+    // The typed value stays, so it can be corrected and saved again.
+    await user.keyboard("by{Enter}");
+    await screen.findByText("Bobby");
+  });
+
+  it("edits a whole row in the form", async () => {
+    const { user, updateRow } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    const save = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Save row",
+    });
+    expect(save.disabled).toBe(true);
+    expect(screen.queryByRole("textbox", { name: "id" })).toBeNull();
+    await user.clear(screen.getByRole("textbox", { name: "age" }));
+    expect(screen.getByText("Enter a number")).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    await user.type(screen.getByRole("textbox", { name: "age" }), "33");
+    await user.type(screen.getByRole("textbox", { name: "note" }), "hi");
+    await user.click(screen.getByLabelText("meta is NULL"));
+    expect(screen.getByText("3 changes")).toBeTruthy();
+    await user.click(save);
+    await screen.findByText("Row saved");
+    expect(updateRow).toHaveBeenCalledExactlyOnceWith({
+      table: "users",
+      key: { id: 1 },
+      set: { age: 33, note: "hi", meta: null },
+      expected: { age: 30, note: null },
+    });
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("asks before it drops changes, then does what was asked", async () => {
+    const { user, updateRow } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+    await user.click(screen.getByLabelText("Edit row 2"));
+    expect(screen.getByText("Discard 1 change?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByDisplayValue("Anna")).toBeTruthy();
+    // Sorting does not touch the form.
+    await user.click(screen.getByRole("button", { name: /^age/ }));
+    expect(screen.getByDisplayValue("Anna")).toBeTruthy();
+    await user.click(screen.getByLabelText("Edit row 2"));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByRole("heading", { name: "users 2" })).toBeTruthy();
+    expect(screen.getByDisplayValue("Bob")).toBeTruthy();
+    expect(screen.getByText("No changes")).toBeTruthy();
+    expect(updateRow).not.toHaveBeenCalled();
+  });
+
+  it("shows a change of a cell in the open form", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    await user.dblClick(screen.getByText("Ann"));
+    await user.keyboard("Eva{Enter}");
+    await screen.findByDisplayValue("Eva");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByDisplayValue("Ann");
+  });
+
+  it("opens the form for JSON, and nothing is editable without a key", async () => {
+    const { user } = await setup();
+    await user.dblClick(screen.getByText('{"a":1}'));
+    expect(screen.getByRole("textbox", { name: "meta" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^log/ }));
+    await screen.findByText("Read only: no primary key");
+    await user.dblClick(await screen.findByText("Ann"));
+    expect(screen.queryByRole("button", { name: "Save row" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "name" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^locked/ }));
+    await screen.findByLabelText("Open row 1");
+    expect(screen.queryByText(/^Read only/)).toBeNull();
   });
 });

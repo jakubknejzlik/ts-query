@@ -64,10 +64,10 @@
 .tsqv *::after {
   box-sizing: border-box;
 }
-.tsqv :is(h1, h2, p, dl, dd, table) {
+.tsqv :is(h1, h2, p, table) {
   margin: 0;
 }
-.tsqv :is(button, input, select) {
+.tsqv :is(button, input, select, textarea) {
   margin: 0;
   font: inherit;
   color: inherit;
@@ -372,6 +372,8 @@
 }
 .tsqv .tsqv-table[aria-busy="true"] tbody {
   opacity: 0.55;
+  /* A quick answer should not make the rows blink. */
+  transition: opacity 0.1s 0.2s;
 }
 .tsqv .tsqv-table :is(th, td) {
   padding: 0;
@@ -495,7 +497,14 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.tsqv .tsqv-panel dl {
+.tsqv .tsqv-panel form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.tsqv .tsqv-fields {
   display: grid;
   flex: 1;
   align-content: start;
@@ -504,15 +513,46 @@
   padding: 14px 16px;
   overflow-y: auto;
 }
-.tsqv .tsqv-panel dt {
-  margin-bottom: 4px;
+.tsqv .tsqv-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.tsqv .tsqv-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
   font-size: 13px;
+}
+.tsqv .tsqv-field-head > :first-child {
+  min-width: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.tsqv .tsqv-panel dt code {
-  margin-left: 4px;
+.tsqv .tsqv-field-head label + code + label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--tsqv-muted);
 }
-.tsqv .tsqv-panel dd {
+.tsqv .tsqv-field-head input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--tsqv-focus);
+}
+.tsqv .tsqv-field small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tsqv .tsqv-field .tsqv-input[data-changed]:not([aria-invalid]) {
+  border-color: var(--tsqv-focus);
+}
+.tsqv .tsqv-field .tsqv-input:disabled {
+  background: var(--tsqv-side);
+}
+.tsqv .tsqv-value {
   min-height: 34px;
   padding: 7px 10px;
   border-radius: var(--tsqv-radius);
@@ -520,9 +560,124 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.tsqv .tsqv-panel dd[data-kind="json"] {
+.tsqv .tsqv-field [data-kind="json"] {
   font-family: var(--tsqv-mono);
   font-size: 13px;
+}
+.tsqv textarea.tsqv-input {
+  display: block;
+  height: auto;
+  padding-block: 7px;
+  resize: vertical;
+}
+.tsqv .tsqv-panel footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--tsqv-line);
+}
+.tsqv .tsqv-panel footer p {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+.tsqv .tsqv-panel footer span {
+  margin-right: auto;
+}
+
+/* Editing in a cell */
+.tsqv .tsqv-cell-editor {
+  position: relative;
+  min-width: 190px;
+}
+.tsqv .tsqv-cell-editor input {
+  display: block;
+  width: 100%;
+  height: var(--tsqv-row);
+  padding: 0 12px;
+  border: 0;
+  outline: 0;
+  background: var(--tsqv-bg);
+  box-shadow: inset 0 0 0 2px var(--tsqv-focus);
+  text-align: inherit;
+}
+.tsqv .tsqv-cell-editor input[aria-invalid] {
+  box-shadow: inset 0 0 0 2px var(--tsqv-danger);
+}
+.tsqv .tsqv-cell-hint {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 6px 10px;
+  border: 1px solid var(--tsqv-line);
+  border-radius: var(--tsqv-radius);
+  background: var(--tsqv-bg);
+  box-shadow: var(--tsqv-shadow);
+  font-size: 13px;
+  text-align: left;
+}
+.tsqv .tsqv-cell-hint[data-above] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.tsqv td[data-kind="number"] .tsqv-cell-hint {
+  right: 0;
+  left: auto;
+}
+.tsqv .tsqv-cell-hint span {
+  width: max-content;
+  max-width: 100%;
+}
+.tsqv .tsqv-cell-hint .tsqv-button {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+}
+.tsqv .tsqv-badge {
+  padding: 3px 8px;
+  border: 1px solid var(--tsqv-line);
+  border-radius: var(--tsqv-radius);
+  color: var(--tsqv-muted);
+  font-size: 12px;
+}
+.tsqv .tsqv-toast {
+  position: absolute;
+  /* Over the free middle of the footer, so it hides no row. */
+  bottom: 5px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--tsqv-radius);
+  background: var(--tsqv-ink);
+  color: var(--tsqv-bg);
+  box-shadow: var(--tsqv-shadow);
+  transform: translateX(-50%);
+}
+.tsqv[data-narrow] .tsqv-toast {
+  bottom: 68px;
+}
+.tsqv .tsqv-toast button {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tsqv .tsqv-toast button:focus-visible {
+  outline-color: currentColor;
 }
 
 /* Popovers */

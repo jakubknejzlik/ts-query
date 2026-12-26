@@ -5,6 +5,8 @@ export interface AsyncState<T> {
   error: unknown;
   loading: boolean;
   reload: () => void;
+  /** Changes the loaded data until the next answer arrives. */
+  patch: (change: (data: T) => T) => void;
 }
 
 /**
@@ -49,5 +51,14 @@ export function useAsync<T>(
     error: loading ? undefined : result?.error,
     loading,
     reload: useCallback(() => setAttempt((value) => value + 1), []),
+    patch: useCallback(
+      (change) =>
+        setResult((current) =>
+          current?.data === undefined
+            ? current
+            : { ...current, data: change(current.data) }
+        ),
+      []
+    ),
   };
 }

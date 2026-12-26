@@ -5,13 +5,15 @@ import { Demo } from "./DataViewer.stories";
 
 # Data viewer
 
-`@jakub.knejzlik/ts-query-viewer` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. It is read-only.
+`@jakub.knejzlik/ts-query-viewer` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form, when the adapter allows it.
 
 The package is not on npm yet.
 
 ## Try it
 
-The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query `SELECT`, and nothing leaves the page.
+The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query `SELECT` or `UPDATE`, and nothing leaves the page. Reload the page to start over.
+
+Double-click a cell to edit it, or open the pencil to edit the whole row.
 
 <Demo theme="light" density="compact" defaultTable="orders" height={620} />
 
@@ -48,6 +50,36 @@ const adapter: DataAdapter = {
 - **Leave out `rowCount` when counting is slow.** Paging does not need it: the viewer asks for one row more than it shows.
 - **Send large integers and decimals as strings**, so they keep every digit.
 - **Throw `AccessDeniedError`** to show that the user has no access.
+
+## Editing
+
+Add `updateRow` to the adapter to make rows editable. It receives a plain object with the primary key, the new values and the values the user saw. Send that object to your server and build the `UPDATE` there. The `core` entry has no React:
+
+```ts
+// In the browser
+const adapter: DataAdapter = {
+  // …
+  updateRow: async (update) =>
+    (await api.post("/rows/update", update)).updated === 1,
+};
+```
+
+```ts
+// On the server, after checking the user, the table and the columns
+import { toUpdateMutation } from "@jakub.knejzlik/ts-query-viewer/core";
+
+const { sql, bindings } = toUpdateMutation(update).toSQLWithBindings(
+  Q.flavors.postgres
+);
+const { rowCount } = await db.query(sql, bindings);
+return { updated: rowCount };
+```
+
+- **Changes of other people are kept.** The `UPDATE` matches the old values too. When it changes no row, return `false`: the viewer says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
+- **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds.
+- **A table needs a primary key.** Without one the viewer shows it as read-only. Key columns cannot be edited.
+- **Set `readOnly: true`** on a table or a column that must not be edited. This only hides the controls, so the server must refuse the change too.
+- **Throw an error** to refuse a change. The viewer shows its message and keeps what the user typed.
 
 ## Appearance
 

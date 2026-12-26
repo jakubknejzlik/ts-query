@@ -16,15 +16,17 @@ import {
   type DataAdapter,
   type ViewerColumn,
   type ViewerFilter,
+  type ViewerRow,
   type ViewerSort,
 } from "../core/index.js";
 import { FilterForm } from "./FilterForm.js";
 import { Icon } from "./icons.js";
 import { filterLabel } from "./labels.js";
 import { RowPanel } from "./RowPanel.js";
-import { RowsGrid } from "./RowsGrid.js";
+import { RowsGrid, rowKey } from "./RowsGrid.js";
 import { TableTree } from "./TableTree.js";
 import { useAsync } from "./useAsync.js";
+import { useRowWrites, type SaveRow } from "./useRowWrites.js";
 
 export interface DataViewerProps {
   /** Keep the same object between renders: a new one loads everything again. */
@@ -80,7 +82,11 @@ function Viewer(props: DataViewerProps) {
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]!);
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounced(searchInput, SEARCH_DELAY);
-  const [openRow, setOpenRow] = useState<number | null>(null);
+  // The row as it was opened. It stays when the rows behind it load again.
+  const [openRow, setOpenRow] = useState<ViewerRow | null>(null);
+  const [opened, setOpened] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [leaving, setLeaving] = useState<{ then: () => void } | null>(null);
   const [focusColumn, setFocusColumn] = useState<string | null>(null);
   const [editing, setEditing] = useState<{
     index: number | null;
@@ -89,7 +95,8 @@ function Viewer(props: DataViewerProps) {
 
   const tables = useAsync("tables", (signal) => adapter.listTables({ signal }));
   const schema = useColumns(adapter);
-  const listed = tables.data?.find((item) => item.name === table)?.columns;
+  const listing = tables.data?.find((item) => item.name === table);
+  const listed = listing?.columns;
   const columns = table === null ? undefined : (listed ?? schema.columns[table]);
   const loadColumns = schema.load;
   useEffect(() => {
@@ -131,16 +138,56 @@ function Viewer(props: DataViewerProps) {
   const rows = loaded?.slice(0, size);
   const hasNext = (loaded?.length ?? 0) > size;
 
+  const showRow = (row: ViewerRow | null) => {
+    setOpenRow(row);
+    setOpened((count) => count + 1);
+    setDirty(false);
+    setLeaving(null);
+  };
+  /** Asks first when the row panel holds changes that were not saved. */
+  const guard = (then: () => void) => (dirty ? setLeaving({ then }) : then());
+
+  const writes = useRowWrites(adapter, (update, written) => {
+    if (answer.data?.table !== update.table || !columns) return;
+    // Shows the new values at once; the answer then brings what was stored.
+    if (written)
+      answer.patch((data) => ({
+        ...data,
+        rows: data.rows.map((item) =>
+          rowKey(columns, item) === rowKey(columns, update.key)
+            ? { ...item, ...update.set }
+            : item
+        ),
+      }));
+    answer.reload();
+  });
+  const canWrite = Boolean(adapter.updateRow) && !listing?.readOnly;
+  const hasKey = columns?.some((column) => column.primaryKey);
+  const save: SaveRow | undefined =
+    canWrite && hasKey
+      ? (row, set) => writes.save(table!, columns!, row, set)
+      : undefined;
+
+  // Until something is typed, the panel follows the rows behind it.
+  const openKey = openRow && columns && rowKey(columns, openRow);
+  const panelRow =
+    (!dirty &&
+      openKey &&
+      rows?.find((item) => rowKey(columns!, item) === openKey)) ||
+    openRow;
+
   const change = (patch: Partial<TableView>) => {
     setView((current) => ({ ...current, page: 0, ...patch }));
-    setOpenRow(null);
+    if (!dirty) showRow(null);
   };
   const clear = () => {
     setSearchInput("");
     change({ filters: [] });
   };
 
-  const open = (name: string, column?: string) => {
+  const open = (name: string, column?: string) =>
+    name === table ? show(name, column) : guard(() => show(name, column));
+  const show = (name: string, column?: string) => {
     setShowTables(false);
     setFocusColumn(column ?? null);
     if (name === table) {
@@ -154,7 +201,7 @@ function Viewer(props: DataViewerProps) {
     setTable(name);
     setView(EMPTY_VIEW);
     setSearchInput("");
-    setOpenRow(null);
+    showRow(null);
     setEditing(null);
     exporter.dismiss();
     onTableChange?.(name);
@@ -179,12 +226,11 @@ function Viewer(props: DataViewerProps) {
   const exporter = useExport(adapter, exportMaxRows);
   const narrowed = view.filters.length > 0 || search.trim() !== "";
   const shown = columns?.filter((column) => !view.hidden.includes(column.name));
-  const row = openRow === null ? undefined : rows?.[openRow];
   const schemaFailed = table !== null && !columns && schema.errors[table];
   const error = schemaFailed || answer.error;
 
   const treePane = !narrow || showTables || table === null;
-  const rowsPane = !narrow || (!treePane && !row);
+  const rowsPane = !narrow || (!treePane && !openRow);
 
   let body: ReactNode;
   if (error) {
@@ -236,7 +282,9 @@ function Viewer(props: DataViewerProps) {
   } else {
     body = (
       <RowsGrid
-        columns={shown}
+        key={table}
+        columns={columns!}
+        hidden={view.hidden}
         rows={rows}
         sort={view.sort}
         filters={view.filters}
@@ -248,7 +296,8 @@ function Viewer(props: DataViewerProps) {
           const index = view.filters.findIndex((item) => item.column === column);
           editFilter(index < 0 ? null : index, column);
         }}
-        onOpenRow={setOpenRow}
+        onOpenRow={(row) => row !== openRow && guard(() => showRow(row))}
+        onSave={save}
       />
     );
   }
@@ -311,6 +360,9 @@ function Viewer(props: DataViewerProps) {
               </button>
             )}
             <h1>{table}</h1>
+            {canWrite && columns && !hasKey && (
+              <span className="tsqv-badge">Read only: no primary key</span>
+            )}
             <div className="tsqv-actions">
               <button
                 type="button"
@@ -498,13 +550,40 @@ function Viewer(props: DataViewerProps) {
         </section>
       )}
 
-      {row && columns && !(narrow && treePane) && (
+      {panelRow && columns && !(narrow && treePane) && (
         <RowPanel
+          key={opened}
           table={table!}
           columns={columns}
-          row={row}
-          onClose={() => setOpenRow(null)}
+          row={panelRow}
+          leaving={leaving !== null}
+          onLeave={() => {
+            showRow(null);
+            leaving?.then();
+          }}
+          onStay={() => setLeaving(null)}
+          onDirtyChange={(next) => {
+            if (next) setOpenRow(panelRow);
+            setDirty(next);
+          }}
+          onClose={() => guard(() => showRow(null))}
+          onSaved={() => showRow(null)}
+          onSave={save}
         />
+      )}
+
+      {writes.toast && (
+        <div className="tsqv-toast" role="status">
+          <span>{writes.toast.text}</span>
+          {writes.toast.undo && (
+            <button type="button" onClick={writes.toast.undo}>
+              Undo
+            </button>
+          )}
+          <button type="button" aria-label="Dismiss" onClick={writes.dismiss}>
+            <Icon name="close" />
+          </button>
+        </div>
       )}
     </div>
   );
