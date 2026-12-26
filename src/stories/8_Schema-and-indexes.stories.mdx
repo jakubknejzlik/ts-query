@@ -36,6 +36,8 @@ return {
   database default.
 - `primaryKey`: makes a single column the primary key. For several columns, use
   [`.primaryKey([...])`](#primary-keys-and-unique-constraints).
+- `autoIncrement`: the database assigns the ID. Since version 0.17; see
+  [Automatic IDs](#automatic-ids).
 - `default`: a typed literal made with `L`.
 
 ### Column types
@@ -102,6 +104,32 @@ return {
 - Primary key columns are rendered `NOT NULL`. A column marked `nullable: true` or a
   second primary key is rejected.
 - Call `unique` again to add another constraint.
+
+## Automatic IDs
+
+_Since version 0.17._
+
+With `autoIncrement`, the database assigns the ID when an insert leaves it out.
+
+<CodePreview
+  code={`const table = Q.createTable('orders')
+  .column('id', T.int64(), { primaryKey: true, autoIncrement: true })
+  .column('note', T.string());
+return {
+  mysql: table.toSQL(Q.flavors.mysql),
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- The column must be `T.int32()` or `T.int64()`, have `primaryKey: true` itself, and have
+  no default.
+- You can still insert an explicit ID. MySQL and SQLite continue after the highest one.
+  **PostgreSQL does not**, so after importing rows with IDs, advance the sequence with
+  `setval`. Otherwise later inserts can fail on a duplicate key.
+- SQLite also assigns IDs to a plain integer primary key, but may reuse the ID of a deleted
+  last row. `autoIncrement` prevents that.
+- DuckDB has no automatic IDs and refuses the option.
 
 ## Foreign keys
 
@@ -286,7 +314,7 @@ on every database.
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `Q.showSchemas()`                  | `schema_name`                                                                                             |
 | `Q.showTables({ schema })`         | `table_schema`, `table_name`, `table_type`; includes views                                                |
-| `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`; ordered by position      |
+| `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`, `is_auto_increment`; ordered by position |
 | `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
 | `Q.showPrimaryKey(table)`          | `column_name`, `ordinal_position` (the position in the key, from 1); one row per key column, in key order |
 | `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
@@ -303,6 +331,9 @@ on every database.
 - `is_nullable` on SQLite is `YES` for most primary keys, because SQLite accepts `NULL` in
   them. It is `NO` for `NOT NULL` columns, for a single `INTEGER` key and in
   `WITHOUT ROWID` tables.
+- `is_auto_increment` is `YES` when the database assigns the ID of a row inserted without
+  one, otherwise `NO`. Since version 0.17. It also recognizes tables not made by ts-query:
+  PostgreSQL `serial`, a default from a sequence, and a plain SQLite `INTEGER PRIMARY KEY`.
 - `showPrimaryKey` returns no rows for a table without a primary key. Without a schema,
   SQLite searches all attached databases in its usual order.
 - `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique

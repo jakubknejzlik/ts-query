@@ -32,6 +32,8 @@ export type DdlLiteral =
 export interface ColumnOptions {
   nullable?: boolean;
   primaryKey?: boolean;
+  /** The database assigns the ID when an insert leaves the column out. */
+  autoIncrement?: boolean;
   default?: DdlLiteral;
 }
 export interface ColumnDefinition {
@@ -174,8 +176,12 @@ export function columnDefinition(
 ): ColumnDefinition {
   ddlIdentifier(name);
   validateColumnType(dataType);
-  ddlObject(options, ["nullable", "primaryKey", "default"]);
-  for (const flag of [options.nullable, options.primaryKey])
+  ddlObject(options, ["nullable", "primaryKey", "autoIncrement", "default"]);
+  for (const flag of [
+    options.nullable,
+    options.primaryKey,
+    options.autoIncrement,
+  ])
     if (flag !== undefined && typeof flag !== "boolean")
       invalidDdl("Column flags must be booleans");
   if (options.default !== undefined) validateLiteral(options.default);
@@ -194,6 +200,14 @@ export function columnDefinition(
     options.default?.kind === "null"
   )
     invalidDdl("A non-null column cannot default to NULL");
+  if (options.autoIncrement) {
+    if (!options.primaryKey)
+      invalidDdl("autoIncrement requires primaryKey: true on the same column");
+    if (dataType.kind !== "int32" && dataType.kind !== "int64")
+      invalidDdl("autoIncrement requires an int32 or int64 column");
+    if (options.default !== undefined)
+      invalidDdl("An autoIncrement column cannot have a default");
+  }
   return Object.freeze({
     name,
     dataType: Object.freeze({ ...dataType }),

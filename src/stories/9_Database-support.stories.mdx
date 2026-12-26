@@ -29,8 +29,8 @@ everywhere; see the [known differences](?path=/docs/3-functions--docs#known-diff
 
 Schema builders are checked. The matrix shows what ts-query supports, which can be less
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
-`showForeignKeys`, string lengths, unique constraints, primary keys over several columns,
-and all introspection on SQLite and MySQL are available since version 0.17.
+`showForeignKeys`, string lengths, automatic IDs, unique constraints, primary keys over
+several columns, and all introspection on SQLite and MySQL are available since version 0.17.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -42,6 +42,7 @@ and all introspection on SQLite and MySQL are available since version 0.17.
 | Default                                   | Yes                 | Yes             | Yes                                       | All except `string` without length, `json` | No         |
 | Primary key or unique constraint          | All types           | All except json | All supported types                       | All except `string` without length, `json` | No         |
 | Add a primary key column                  | No                  | All except json | No                                        | All except `string` without length, `json` | No         |
+| Automatic IDs (`autoIncrement`)           | No                  | `int32`, `int64` | `int32`, `int64`; not on an added column | `int32`, `int64`                          | No         |
 | `CREATE [UNIQUE] INDEX`, `DROP INDEX`     | Yes                 | Yes             | Yes                                       | Yes; drop requires the table              | No         |
 | `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
@@ -163,6 +164,7 @@ These changes affect results:
 - `Q.deserialize` with `allowRaw: false` accepts `NULL` as a value, including an empty
   `Cond.in` or `Cond.notIn`. Before, it threw `raw_not_allowed`. Other raw SQL is still
   rejected.
+- `Q.showColumns` and `Q.describeTable` return one more column, `is_auto_increment`.
 
 These changes affect TypeScript types only:
 
@@ -173,6 +175,7 @@ These changes affect TypeScript types only:
   `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`,
   `referentialActions`, `foreignKeyNames` and `addColumnReferences`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
+- `ColumnOptionName` has the new member `autoIncrement`.
 - `AlterTableAction` has the new kinds `addForeignKey` and `dropForeignKey`. Handle them in
   exhaustive `switch` statements.
 - The string variant of `ColumnType` has an optional `length`. Handle it if you render

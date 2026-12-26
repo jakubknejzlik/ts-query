@@ -20,7 +20,11 @@ export type IntrospectionOperation =
   | "show_indexes"
   | "show_foreign_keys";
 export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
-export type ColumnOptionName = "nullable" | "primaryKey" | "default";
+export type ColumnOptionName =
+  | "nullable"
+  | "primaryKey"
+  | "autoIncrement"
+  | "default";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
@@ -99,7 +103,12 @@ const introspection: IntrospectionOperation[] = [
 const tableIntrospection = introspection.filter(
   (operation) => operation !== "show_schemas"
 );
-const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
+const options: ColumnOptionName[] = [
+  "nullable",
+  "primaryKey",
+  "autoIncrement",
+  "default",
+];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
     if (Array.isArray(v)) Object.freeze(v);
@@ -145,6 +154,8 @@ export const flavorCapabilities = Object.freeze({
     ...common,
     dialect: "duckdb",
     operations: [...ddlWithoutForeignKeyAlter, ...introspection],
+    // Only a sequence as a default generates IDs, and defaults are literals.
+    createColumnOptions: options.filter((o) => o !== "autoIncrement"),
     addColumnOptions: ["nullable", "default"],
     // DuckDB parses DESC but stores the index without it.
     indexDescending: false,
