@@ -69,6 +69,7 @@ export enum MetadataOperationType {
   SHOW_TABLES = "show_tables",
   DESCRIBE_TABLE = "describe_table",
   SHOW_COLUMNS = "show_columns",
+  SHOW_PRIMARY_KEY = "show_primary_key",
 }
 export enum OperationType {
   SELECT = "SelectQuery",
@@ -84,6 +85,7 @@ export enum OperationType {
   SHOW_TABLES = "show_tables",
   DESCRIBE_TABLE = "describe_table",
   SHOW_COLUMNS = "show_columns",
+  SHOW_PRIMARY_KEY = "show_primary_key",
 }
 
 export interface IMetadata {

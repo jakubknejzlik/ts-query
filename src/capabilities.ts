@@ -11,7 +11,8 @@ export type IntrospectionOperation =
   | "show_schemas"
   | "show_tables"
   | "describe_table"
-  | "show_columns";
+  | "show_columns"
+  | "show_primary_key";
 export type ColumnOptionName = "nullable" | "primaryKey" | "default";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
@@ -51,6 +52,7 @@ const introspection: IntrospectionOperation[] = [
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_primary_key",
 ];
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
@@ -86,7 +88,7 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: ddl,
+    operations: [...ddl, "show_primary_key"],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
@@ -97,7 +99,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: ddl,
+    operations: [...ddl, "show_primary_key"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",

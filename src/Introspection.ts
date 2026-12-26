@@ -3,7 +3,7 @@ import { SchemaNode } from "./SchemaNode";
 import { toSQLWithBindings, SQLWithBindings } from "./bindings";
 import { ISQLFlavor } from "./Flavor";
 import { MySQLFlavor } from "./flavors/mysql";
-import { requireCapability } from "./capabilities";
+import { UnsupportedOperationError, requireCapability } from "./capabilities";
 import { ddlIdentifier, ddlObject, invalidDdl } from "./ddl-types";
 import { MetadataOperationType, OperationType } from "./interfaces";
 import { validateSchemaNode } from "./schema-validation";
@@ -137,5 +137,65 @@ export class ShowColumns extends TableIntrospection {
     if (node.type !== OperationType.SHOW_COLUMNS)
       invalidDdl("Expected ShowColumns");
     return new ShowColumns(node.tableName);
+  }
+}
+/** Lists the key columns in key order; a table without a primary key has no rows. */
+export class ShowPrimaryKey extends TableIntrospection {
+  clone(): ShowPrimaryKey {
+    return new ShowPrimaryKey(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_PRIMARY_KEY;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_PRIMARY_KEY,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_primary_key");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT unnest(constraint_column_names) AS column_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' AND database_name = current_database() AND schema_name = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+        );
+      case "postgres":
+        // information_schema.table_constraints hides keys from read-only roles.
+        return (
+          "SELECT a.attname AS column_name, CAST(k.ord AS integer) AS ordinal_position FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum WHERE c.contype = 'p' AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY k.ord`
+        );
+      case "mysql":
+        // Without aliases MySQL 8 returns upper-case result column names.
+        return (
+          "SELECT column_name AS column_name, ordinal_position AS ordinal_position FROM information_schema.key_column_usage WHERE constraint_name = 'PRIMARY' AND table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+        );
+      case "sqlite":
+        return (
+          `SELECT name AS column_name, pk AS ordinal_position FROM pragma_table_info(${flavor.escapeValue(name)}` +
+          (schema === undefined ? "" : `, ${flavor.escapeValue(schema)}`) +
+          ") WHERE pk > 0 ORDER BY pk"
+        );
+      default:
+        throw new UnsupportedOperationError("show_primary_key");
+    }
+  }
+  static fromJSON(node: any): ShowPrimaryKey {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_PRIMARY_KEY)
+      invalidDdl("Expected ShowPrimaryKey");
+    return new ShowPrimaryKey(node.tableName);
   }
 }

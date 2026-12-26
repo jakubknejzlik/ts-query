@@ -72,6 +72,7 @@ export {
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowPrimaryKey,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
