@@ -41,6 +41,17 @@ return {
 };`}
 />
 
+### Prefer bindings for values
+
+`toSQL` escapes values inline, which is useful for reading and logging a query. Use
+`toSQLWithBindings` to run one, because then the values never become part of the SQL text.
+Inline rendering also has two limits:
+
+- MySQL strings are escaped for the default `sql_mode`. With `NO_BACKSLASH_ESCAPES`, a
+  backslash is stored twice.
+- Arrays and plain objects throw a `TypeError`. Serialize them first, or use bindings if
+  your driver accepts them.
+
 ### Reference
 
 `toSQLWithBindings(flavor?, options?)` is a method of queries, mutations, conditions,
@@ -100,7 +111,8 @@ The version applies to the whole tree, so nested queries have none. Without the 
 `serialize()` and `toJSON()` keep the older format without a version. `Q.deserialize`
 accepts both, and rejects any other version with the code `unsupported_version`.
 
-Expressions are stored as strings:
+Expressions are stored as strings. These encodings are read only from serialized queries.
+A string that you pass as a value in code is always data, even if it looks like one of them:
 
 | Expression   | Encoding               |
 | ------------ | ---------------------- |

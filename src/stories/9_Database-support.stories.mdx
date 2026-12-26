@@ -138,10 +138,9 @@ Database references:
 
 ## Upgrade notes
 
-These changes affect TypeScript types. The SQL and serialized form of existing queries
-stay the same.
-
 ### 0.17.0
+
+These changes affect TypeScript types only.
 
 - `MetadataOperationType` has the new members `create_index`, `drop_index` and
   `show_indexes`. Handle them in exhaustive `switch` statements.
@@ -152,7 +151,24 @@ stay the same.
 - The string variant of `ColumnType` has an optional `length`. Handle it if you render
   column types yourself.
 
+### 0.16.1
+
+**Security fix. Upgrade from any earlier version.** Before 0.16.1, some string values could
+be rendered as SQL instead of data, also with `toSQLWithBindings`. See the
+[advisory](https://github.com/jakubknejzlik/ts-query/security/advisories/GHSA-3rf4-m5r7-f72c).
+
+The fix changes how some values render:
+
+- Backslashes in inline MySQL strings are escaped.
+- Arrays and plain objects throw a `TypeError` in `toSQL`, instead of rendering without
+  quotes.
+- `Q.column` throws if the name contains `#`.
+
+The serialized form is unchanged.
+
 ### 0.16.0
+
+This change affects TypeScript types only.
 
 - `MetadataOperationType` and `GuardQuery` include schema changes and introspection.
   Handle them in exhaustive `switch` statements.
