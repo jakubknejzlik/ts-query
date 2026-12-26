@@ -316,7 +316,8 @@ feature of the underlying database.
 | CREATE single-column PK               | All types           | All except json | All supported types                     | All except string/json           | No         |
 | ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except string/json | No         |
 | ADD single-column PK                  | No                  | All except json | No                                      | All except string/json           | No         |
-| All four introspection requests       | Yes                 | Yes             | No                                      | No                               | No         |
+| List schemas                          | Yes                 | Yes             | No                                      | No                               | No         |
+| List tables / columns                 | Yes                 | Yes             | Yes                                     | Yes                              | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -339,7 +340,8 @@ Support is checked against the documented syntax for
 [MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html), and
 [MySQL defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html).
 Generated SQL is unit-tested for every supported flavor. DuckDB and PostgreSQL
-also have in-memory execution tests; MySQL has no execution adapter in this repo.
+also have in-memory execution tests, and table and column listings are executed on
+SQLite too; MySQL has no execution adapter in this repo.
 The DuckDB devDependency uses platform-specific prebuilt Node-API binaries;
 loading/querying was verified on Node 20, 22, 24, 25 and 26 on macOS arm64.
 
@@ -369,6 +371,19 @@ ordered by column position. Schema, table, and column listings are restricted to
 Catalog contents and permissions determine the results.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
+
+MySQL and SQLite return the same fields for tables and columns, but do not support
+`showSchemas`:
+
+- Without a schema, MySQL uses the current database and SQLite uses `main`. In SQLite
+  a schema is an attached database; listing the tables of one that is not attached
+  is an error.
+- MySQL returns the full type in `data_type`, such as `tinyint(1)` or
+  `bigint unsigned`. SQLite returns the type as it was declared.
+- `column_default` is SQL text in SQLite (`'abc'`), while MySQL returns the bare
+  value (`abc`).
+- SQLite accepts NULL in most primary keys, so `is_nullable` is `YES` for them unless
+  the column is `NOT NULL`, the only `INTEGER` key column, or in a `WITHOUT ROWID` table.
 
 **ts-query does not execute SQL or contact a registry.** A consumer can inspect
 `instanceof ShowColumns` or the JSON `type` and answer from its own logical
@@ -424,14 +439,14 @@ Completed:
 - DuckDB flavor: quoting, `$n` bindings, LIMIT/OFFSET, ILIKE, literals, legacy expression parsing, and the function translations described above.
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
-- Four declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
+- Four declarative introspection nodes with DuckDB/PostgreSQL rendering, table and column listings also for MySQL/SQLite, and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
 - Indexes; composite PKs and constraints beyond single-column PK; ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
+- Iceberg-specific DDL; showRelations; schema listing for SQLite/MySQL; introspection rendering for Timestream; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
