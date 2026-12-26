@@ -10,61 +10,76 @@ const flavors = { ...Q.flavors, duckdb: new DuckDBFlavor() };
 describe("Fn.dateDiff SQL", () => {
   const expected: Record<string, Record<DateDiffUnit, string>> = {
     mysql: {
-      year: "(CAST(YEAR(`a`) AS SIGNED) - CAST(YEAR(`b`) AS SIGNED))",
-      month: "TIMESTAMPDIFF(MONTH, `b`, `a`)",
-      day: "DATEDIFF(`a`,`b`)",
-      hour: "TIMESTAMPDIFF(HOUR, `b`, `a`)",
-      minute: "TIMESTAMPDIFF(MINUTE, `b`, `a`)",
-      second: "TIMESTAMPDIFF(SECOND, `b`, `a`)",
+      year: "(CAST(YEAR(`end`) AS SIGNED) - CAST(YEAR(`start`) AS SIGNED))",
+      month: "TIMESTAMPDIFF(MONTH, `start`, `end`)",
+      day: "DATEDIFF(`end`,`start`)",
+      hour: "TIMESTAMPDIFF(HOUR, `start`, `end`)",
+      minute: "TIMESTAMPDIFF(MINUTE, `start`, `end`)",
+      second: "TIMESTAMPDIFF(SECOND, `start`, `end`)",
     },
     postgres: {
-      year: '(EXTRACT(YEAR FROM "a") - EXTRACT(YEAR FROM "b"))',
+      year: '(EXTRACT(YEAR FROM "end") - EXTRACT(YEAR FROM "start"))',
       month:
-        'CAST(EXTRACT(YEAR FROM AGE(CAST("a" AS TIMESTAMP), CAST("b" AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM AGE(CAST("a" AS TIMESTAMP), CAST("b" AS TIMESTAMP))) AS INTEGER)',
-      day: '(CAST("a" AS DATE) - CAST("b" AS DATE))',
-      hour: `CAST(TRUNC(EXTRACT(EPOCH FROM ("a" + INTERVAL '0 seconds' - "b")) / 3600) AS BIGINT)`,
-      minute: `CAST(TRUNC(EXTRACT(EPOCH FROM ("a" + INTERVAL '0 seconds' - "b")) / 60) AS BIGINT)`,
-      second: `CAST(TRUNC(EXTRACT(EPOCH FROM ("a" + INTERVAL '0 seconds' - "b")) / 1) AS BIGINT)`,
+        'CAST(EXTRACT(YEAR FROM AGE(CAST("end" AS TIMESTAMP), CAST("start" AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM AGE(CAST("end" AS TIMESTAMP), CAST("start" AS TIMESTAMP))) AS INTEGER)',
+      day: '(CAST("end" AS DATE) - CAST("start" AS DATE))',
+      hour: `CAST(TRUNC(EXTRACT(EPOCH FROM ("end" + INTERVAL '0 seconds' - "start")) / 3600) AS BIGINT)`,
+      minute: `CAST(TRUNC(EXTRACT(EPOCH FROM ("end" + INTERVAL '0 seconds' - "start")) / 60) AS BIGINT)`,
+      second: `CAST(TRUNC(EXTRACT(EPOCH FROM ("end" + INTERVAL '0 seconds' - "start")) / 1) AS BIGINT)`,
     },
     duckdb: {
-      year: '(EXTRACT(YEAR FROM "a") - EXTRACT(YEAR FROM "b"))',
+      year: '(EXTRACT(YEAR FROM "end") - EXTRACT(YEAR FROM "start"))',
       month:
-        'CAST(EXTRACT(YEAR FROM AGE(CAST("a" AS TIMESTAMP), CAST("b" AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM AGE(CAST("a" AS TIMESTAMP), CAST("b" AS TIMESTAMP))) AS INTEGER)',
-      day: `DATE_DIFF('day', "b", "a")`,
-      hour: `DATE_SUB('hour', "b", "a")`,
-      minute: `DATE_SUB('minute', "b", "a")`,
-      second: `DATE_SUB('second', "b", "a")`,
+        'CAST(EXTRACT(YEAR FROM AGE(CAST("end" AS TIMESTAMP), CAST("start" AS TIMESTAMP))) * 12 + EXTRACT(MONTH FROM AGE(CAST("end" AS TIMESTAMP), CAST("start" AS TIMESTAMP))) AS INTEGER)',
+      day: `DATE_DIFF('day', "start", "end")`,
+      hour: `DATE_SUB('hour', "start", "end")`,
+      minute: `DATE_SUB('minute', "start", "end")`,
+      second: `DATE_SUB('second', "start", "end")`,
     },
     sqlite: {
-      year: "(strftime('%Y', `a`, 'localtime') - strftime('%Y', `b`, 'localtime'))",
+      year: "(strftime('%Y', `end`, 'localtime') - strftime('%Y', `start`, 'localtime'))",
       month:
-        "(strftime('%Y', `a`) * 12 + strftime('%m', `a`) - (strftime('%Y', `b`) * 12 + strftime('%m', `b`)) - CASE WHEN julianday(`a`) >= julianday(`b`) THEN strftime('%d %H:%M:%f', `a`) < strftime('%d %H:%M:%f', `b`) ELSE -(strftime('%d %H:%M:%f', `a`) > strftime('%d %H:%M:%f', `b`)) END)",
-      day: "CAST(julianday(date(`a`, 'localtime')) - julianday(date(`b`, 'localtime')) AS INTEGER)",
-      hour: "(CAST(ROUND((julianday(`a`) - julianday(`b`)) * 86400000) AS INTEGER) / 3600000)",
+        "(strftime('%Y', `end`) * 12 + strftime('%m', `end`) - (strftime('%Y', `start`) * 12 + strftime('%m', `start`)) - CASE WHEN julianday(`end`) >= julianday(`start`) THEN strftime('%d %H:%M:%f', `end`) < strftime('%d %H:%M:%f', `start`) ELSE -(strftime('%d %H:%M:%f', `end`) > strftime('%d %H:%M:%f', `start`)) END)",
+      day: "CAST(julianday(date(`end`, 'localtime')) - julianday(date(`start`, 'localtime')) AS INTEGER)",
+      hour: "(CAST(ROUND((julianday(`end`) - julianday(`start`)) * 86400000) AS INTEGER) / 3600000)",
       minute:
-        "(CAST(ROUND((julianday(`a`) - julianday(`b`)) * 86400000) AS INTEGER) / 60000)",
+        "(CAST(ROUND((julianday(`end`) - julianday(`start`)) * 86400000) AS INTEGER) / 60000)",
       second:
-        "(CAST(ROUND((julianday(`a`) - julianday(`b`)) * 86400000) AS INTEGER) / 1000)",
+        "(CAST(ROUND((julianday(`end`) - julianday(`start`)) * 86400000) AS INTEGER) / 1000)",
     },
     awsTimestream: {
-      year: '(YEAR("a") - YEAR("b"))',
-      month: `date_diff('month', "b", "a")`,
-      day: `date_diff('day', date_trunc('day', "b"), date_trunc('day', "a"))`,
-      hour: `date_diff('hour', "b", "a")`,
-      minute: `date_diff('minute', "b", "a")`,
-      second: `date_diff('second', "b", "a")`,
+      year: '(YEAR("end") - YEAR("start"))',
+      month: `date_diff('month', "start", "end")`,
+      day: `date_diff('day', date_trunc('day', "start"), date_trunc('day', "end"))`,
+      hour: `date_diff('hour', "start", "end")`,
+      minute: `date_diff('minute', "start", "end")`,
+      second: `date_diff('second', "start", "end")`,
     },
   };
 
   for (const [name, units] of Object.entries(expected)) {
     it.each(DATE_DIFF_UNITS)(`renders %s on ${name}`, (unit) => {
       const flavor = flavors[name as keyof typeof flavors];
-      const query = Q.select().addField(Fn.dateDiff(unit, "a", "b"), "diff");
-      const sql = Fn.dateDiff(unit, "a", "b").toSQL(flavor);
+      const query = Q.select().addField(Fn.dateDiff(unit, "start", "end"), "diff");
+      const sql = Fn.dateDiff(unit, "start", "end").toSQL(flavor);
       expect(sql).toEqual(units[unit]);
       expect(Q.deserialize(query.serialize()).toSQL(flavor)).toContain(sql);
     });
   }
+
+  // MySQL and Timestream do not run in Jest, so compare the operand order.
+  describe.each(Object.entries(flavors))("%s", (_, flavor) => {
+    it.each(DATE_DIFF_UNITS)("only swaps the operands of %s", (unit) => {
+      const forward = Fn.dateDiff(unit, "start", "end").toSQL(flavor);
+      const backward = Fn.dateDiff(unit, "end", "start").toSQL(flavor);
+      const swap: Record<string, string> = { start: "end", end: "start" };
+      expect(backward).not.toEqual(forward);
+      expect(
+        backward.replace(/([`"])(start|end)\1/g, (_, quote, name) =>
+          `${quote}${swap[name]}${quote}`
+        )
+      ).toEqual(forward);
+    });
+  });
 
   it("rejects an unknown unit", () => {
     expect(() => Fn.dateDiff("week" as any, "a", "b")).toThrow(
@@ -75,10 +90,16 @@ describe("Fn.dateDiff SQL", () => {
   it("keeps quoting month arguments as column names", () => {
     expect(
       Fn.dateDiff("month", "a) OR (1=1", "b").toSQL(flavors.mysql)
-    ).toEqual("TIMESTAMPDIFF(MONTH, `b`, `a) OR (1=1`)");
+    ).toEqual("TIMESTAMPDIFF(MONTH, `a) OR (1=1`, `b`)");
     expect(() => Fn.dateDiff("month", "a#b", "b")).toThrow(
       'Column name cannot contain "#"'
     );
+  });
+
+  it("keeps the result of a day difference serialized by an older version", () => {
+    const old = new FunctionExpression("DATEDIFF", "a", "b");
+    expect(old.toSQL(flavors.mysql)).toEqual("DATEDIFF(`a`,`b`)");
+    expect(old.toSQL(flavors.duckdb)).toEqual(`DATE_DIFF('day', "b", "a")`);
   });
 
   it("leaves a database's own DATEDIFF signature unchanged", () => {
@@ -87,7 +108,7 @@ describe("Fn.dateDiff SQL", () => {
   });
 });
 
-// Every row is [a, b, year, month, day, hour, minute, second] for a - b.
+// Every row is [end, start, year, month, day, hour, minute, second].
 // The same results were checked on MySQL 8.4, which cannot run inside Jest.
 const cases: [string, string, ...number[]][] = [
   ["2026-01-01 10:00:00", "2026-01-01 08:00:00", 0, 0, 0, 2, 120, 7200],
@@ -100,10 +121,10 @@ const cases: [string, string, ...number[]][] = [
   ["2024-05-05 05:05:05", "2024-05-05 05:05:05", 0, 0, 0, 0, 0, 0],
 ];
 
-const allCases = cases.flatMap(([a, b, ...diffs]) => [
-  { a, b, diffs },
+const allCases = cases.flatMap(([end, start, ...diffs]) => [
+  { start, end, diffs },
   // Swapping the dates only changes the sign.
-  { a: b, b: a, diffs: diffs.map((x) => (x === 0 ? 0 : -x)) },
+  { start: end, end: start, diffs: diffs.map((x) => (x === 0 ? 0 : -x)) },
 ]);
 
 function describeExecution(
@@ -111,18 +132,18 @@ function describeExecution(
   dateType: string,
   run: (sql: string, bindings?: unknown[]) => Promise<unknown[][]>
 ) {
-  const select = (a: ExpressionValue, b: ExpressionValue) =>
+  const select = (start: ExpressionValue, end: ExpressionValue) =>
     DATE_DIFF_UNITS.reduce(
-      (query, unit) => query.addField(Fn.dateDiff(unit, a, b), unit),
+      (query, unit) => query.addField(Fn.dateDiff(unit, start, end), unit),
       Q.select()
     );
   const numbers = (rows: unknown[][]) =>
     rows.map((row) => row.map((value) => Number(value)));
 
-  it.each(allCases)("subtracts literals $a - $b", async ({ a, b, diffs }) => {
+  it.each(allCases)("measures literals from $start to $end", async ({ start, end, diffs }) => {
     for (const [x, y] of [
-      [Q.value(a), Q.value(b)],
-      [Q.S(a), Q.S(b)],
+      [Q.value(start), Q.value(end)],
+      [Q.S(start), Q.S(end)],
     ]) {
       const query = select(x, y);
       expect(numbers(await run(query.toSQL(flavor)))).toEqual([diffs]);
@@ -131,19 +152,33 @@ function describeExecution(
     }
   });
 
-  it("subtracts columns, and a literal from a column", async () => {
-    await run(`CREATE TABLE d (id INTEGER, a ${dateType}, b ${dateType})`);
+  it.each(DATE_DIFF_UNITS)(
+    "is positive for %s when the first date is earlier, negative when swapped",
+    async (unit) => {
+      const earlier = Q.value("2022-01-10 08:00:00");
+      const later = Q.value("2024-03-15 09:30:30");
+      const sign = async (start: ExpressionValue, end: ExpressionValue) => {
+        const query = Q.select().addField(Fn.dateDiff(unit, start, end), "diff");
+        return Math.sign(numbers(await run(query.toSQL(flavor)))[0][0]);
+      };
+      expect(await sign(earlier, later)).toEqual(1);
+      expect(await sign(later, earlier)).toEqual(-1);
+    }
+  );
+
+  it("measures columns, and from a column to a literal", async () => {
+    await run(`CREATE TABLE d (id INTEGER, started ${dateType}, ended ${dateType})`);
     await run(
       Q.insert("d")
-        .values(allCases.map(({ a, b }, id) => ({ id, a, b })))
+        .values(allCases.map((x, id) => ({ id, started: x.start, ended: x.end })))
         .toSQL(flavor)
     );
-    const columns = select("a", "b").from("d").orderBy("id");
+    const columns = select("started", "ended").from("d").orderBy("id");
     expect(numbers(await run(columns.toSQL(flavor)))).toEqual(
       allCases.map(({ diffs }) => diffs)
     );
-    for (const [id, { b, diffs }] of allCases.entries()) {
-      const mixed = select("a", Q.value(b))
+    for (const [id, { end, diffs }] of allCases.entries()) {
+      const mixed = select("started", Q.value(end))
         .from("d")
         .where(Cond.equal("id", id));
       expect(numbers(await run(mixed.toSQL(flavor)))).toEqual([diffs]);
@@ -167,7 +202,7 @@ describe("Fn.dateDiff on PostgreSQL", () => {
 
   it("counts whole elapsed hours between DATE columns", async () => {
     await run("CREATE TABLE days (a DATE, b DATE)");
-    await run("INSERT INTO days VALUES ('2024-01-03', '2024-01-01')");
+    await run("INSERT INTO days VALUES ('2024-01-01', '2024-01-03')");
     const query = Q.select().addField(Fn.dateDiff("hour", "a", "b")).from("days");
     expect((await run(query.toSQL(flavors.postgres))).map(([x]) => Number(x))).toEqual([48]);
   });
@@ -176,7 +211,7 @@ describe("Fn.dateDiff on PostgreSQL", () => {
     await run("SET TIME ZONE 'Europe/Prague'");
     await run("CREATE TABLE zoned (a TIMESTAMPTZ, b TIMESTAMPTZ)");
     await run(
-      "INSERT INTO zoned VALUES ('2024-03-31 12:00:00', '2024-03-30 12:00:00')"
+      "INSERT INTO zoned VALUES ('2024-03-30 12:00:00', '2024-03-31 12:00:00')"
     );
     const query = Q.select()
       .addField(Fn.dateDiff("hour", "a", "b"))

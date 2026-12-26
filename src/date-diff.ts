@@ -18,7 +18,7 @@ export const DATE_DIFF_UNITS = [
 export type DateDiffUnit = (typeof DATE_DIFF_UNITS)[number];
 
 export interface DateDiffArguments {
-  /** The first date, as passed to Fn.dateDiff. The result is date1 - date2. */
+  /** Operands of the serialized call; the result is date1 - date2. */
   date1: ExpressionBase;
   date2: ExpressionBase;
   unit: DateDiffUnit;

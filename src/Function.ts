@@ -71,28 +71,30 @@ export const Function = {
     return new FunctionExpression("ABS", column);
   },
   /**
-   * Difference date1 - date2 in the given unit, positive when date1 is later.
+   * Difference from start to end in the given unit, positive when end is later.
    * `year` and `day` compare calendar years and days. The other units count
    * whole elapsed units, so 90 minutes is 1 hour.
    */
   dateDiff: (
     interval: DateDiffUnit,
-    date1: ExpressionValue,
-    date2: ExpressionValue
+    start: ExpressionValue,
+    end: ExpressionValue
   ) => {
     if (!DATE_DIFF_UNITS.includes(interval)) {
       throw new Error(`Invalid DATEDIFF unit: ${interval}`);
     }
+    // Like MySQL's DATEDIFF, the serialized call subtracts its second date from
+    // the first, so queries serialized by older versions keep their result.
     if (interval === "day") {
-      return new FunctionExpression("DATEDIFF", date1, date2);
+      return new FunctionExpression("DATEDIFF", end, start);
     }
     // Months have always quoted strings as column names, never as expressions.
-    const [a, b] = [date1, date2].map((date) =>
+    const [from, to] = [start, end].map((date) =>
       interval === "month" && typeof date === "string"
         ? Q.expr(Expression.escapeColumn(date))
         : date
     );
-    return new FunctionExpression("DATEDIFF", a, b, Q.value(interval));
+    return new FunctionExpression("DATEDIFF", to, from, Q.value(interval));
   },
   formatDate: (date: Dayjs) => {
     return Q.expr(`'${formatDayjs(date)}'`);

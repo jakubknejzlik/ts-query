@@ -30,7 +30,7 @@ describe("Expression", () => {
         flavor
       )
     ).toEqual(
-      '(CAST(YEAR("2024-01-01") AS SIGNED) - CAST(YEAR("2025-01-01") AS SIGNED))'
+      '(CAST(YEAR("2025-01-01") AS SIGNED) - CAST(YEAR("2024-01-01") AS SIGNED))'
     );
     expect(Fn.substring("year", 1, 10).toSQL(flavor)).toEqual(
       "SUBSTRING(`year`,1,10)"
