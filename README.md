@@ -341,6 +341,45 @@ Q.alterTable("orders").addColumn("coupon_id", T.int64(), {
   any constraint with that name. Authorize the name for untrusted requests.
 - `getTableNames()` and `summarize().tables` include the referenced tables.
 
+### Case-insensitive text
+
+```ts
+Q.createTable("users")
+  .column("email", T.string({ length: 191 }), { collation: "caseInsensitive" })
+  .column("token", T.string({ length: 64 }), { collation: "caseSensitive" })
+  .unique(["email"]); // refuses Jakub@x.cz next to jakub@x.cz
+```
+
+The option applies to comparisons, sorting, unique keys and indexes of the column.
+Without it the database decides: MySQL ignores case and accents, the others do not
+ignore either.
+
+`caseInsensitive` keeps accents distinct (`a` is not `á`) everywhere, but the databases
+differ in the details:
+
+- **SQLite and D1** ignore case only in A–Z. `É` and `é` stay different, also in a unique key. If that matters,
+  normalize the value in the application before saving it.
+- **PostgreSQL** has no such collation built in. Create it once per database, before the
+  table; without it `CREATE TABLE` fails:
+
+  ```sql
+  CREATE COLLATION case_insensitive (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+  ```
+
+  `ILIKE` on such a column is an error, and so is `LIKE` before PostgreSQL 18. PGlite accepts
+  this locale but ignores it; use `locale = '@colStrength=secondary'` there.
+
+- **MySQL** stores a column with this option as `utf8mb4`. Joining it with a column that has
+  another collation can fail with "Illegal mix of collations".
+- **Foreign keys** need the same collation on both sides in MySQL and PostgreSQL 18.
+- **DuckDB** does not apply the collation in keys, so a case-insensitive column in a primary,
+  unique or foreign key throws. A unique index cannot be checked this way, because
+  `createIndex` does not know the column, and would accept both `a` and `A`.
+
+`Q.showCollations(table)` returns `column_name`, `collation_name` and `is_case_insensitive`
+for every text column on PostgreSQL, MySQL and SQLite. SQLite keeps the collation only in
+the `CREATE TABLE` text, so it is read from there; for views it is NULL.
+
 ### Capability matrix
 
 The frozen, exported `flavorCapabilities` matrix is also available through each
@@ -362,6 +401,7 @@ feature of the underlying database.
 | CREATE single-column PK               | All types           | All except json | All supported types                     | All except unbounded string/json           | No         |
 | ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except unbounded string/json | No         |
 | ADD single-column PK                  | No                  | All except json | No                                      | All except unbounded string/json           | No         |
+| Column collation                      | Yes, not in keys    | Yes, with setup | Yes, A–Z only                           | Yes                                        | No         |
 | Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 | Table-level PK / unique types         | All types           | All except json | All supported types                     | All except unbounded string/json           | None       |
 | CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table               | No         |
@@ -375,6 +415,7 @@ feature of the underlying database.
 | Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
 | List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | List foreign keys                     | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| List collations                       | No                  | Yes             | Yes                                     | Yes                                        | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -411,6 +452,7 @@ const description = Q.describeTable("main.events");
 const columns = Q.showColumns("main.events");
 const indexes = Q.showIndexes("main.events");
 const foreignKeys = Q.showForeignKeys("main.events");
+const collations = Q.showCollations("main.events"); // not on DuckDB
 
 columns.toJSON(); // { type: "show_columns", tableName: "main.events" }
 columns.getTableName(); // "main.events"
@@ -418,7 +460,7 @@ tables.getSchema(); // "main"
 columns.toSQL(Q.flavors.duckdb); // an information_schema.columns SELECT
 ```
 
-`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, `ShowIndexes`, and `ShowForeignKeys` are distinct
+`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, `ShowIndexes`, `ShowForeignKeys`, and `ShowCollations` are distinct
 serializable node classes with `clone`, typed accessors, and a plain `toJSON()`
 request shape. DuckDB and PostgreSQL render information_schema queries:
 ShowSchemas returns `schema_name`; ShowTables returns `table_schema`, `table_name`,
@@ -466,7 +508,7 @@ Q.deserialize(ddl, { allowedNodes: ["create_table"], allowRaw: false });
 kinds** at every query edge: `SelectQuery`, `InsertMutation`, `UpdateMutation`,
 `DeleteMutation`, existing `ctas`/`cvas`, and the exported `schemaNodeKinds`
 (`create_table`, `drop_table`, `alter_table`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`, `show_foreign_keys`). These snake_case values also identify the new
+`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`, `show_foreign_keys`, `show_collations`). These snake_case values also identify the new
 `MetadataOperationType` members returned by `getOperationType()` and `summarize().kind`.
 Conditions, expressions and tables continue to use
 the existing `allowRaw`, `functions`, identifier, and depth guards. An empty
@@ -495,6 +537,7 @@ Completed:
 - Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
 - CREATE/DROP INDEX with per-column direction and partial index conditions, table-level composite primary keys and unique constraints.
 - Foreign keys in CREATE TABLE and ALTER TABLE, including composite keys and referential actions.
+- Case-insensitive and case-sensitive string columns, and listing of column collations on PostgreSQL, MySQL and SQLite.
 - Six declarative introspection nodes with DuckDB/PostgreSQL rendering, indexes also for SQLite, foreign keys also for MySQL/SQLite, and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
@@ -503,6 +546,7 @@ Deferred:
 
 - Index prefix lengths for existing MySQL TEXT columns; expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
 - Check constraints, named primary keys and unique constraints, adding or dropping them through ALTER TABLE, and rebuilding a SQLite table.
+- Arbitrary collation names, creating the PostgreSQL collation, and changing the collation of an existing column.
 - DEFERRABLE, MATCH, NOT VALID, and column lists in ON DELETE SET NULL for foreign keys.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
 - Iceberg-specific DDL; showRelations; introspection rendering for Timestream, and for SQLite/MySQL beyond the capability matrix; registry/database execution in the library.
@@ -516,7 +560,7 @@ union can break exhaustive `switch` statements (including `never` checks).
 Consumers must handle the new DDL and introspection cases, including `create_index`,
 `drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
 (`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
-`createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
+`createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`, `caseInsensitiveKeys`), so custom
 capability objects must add them to compile; at runtime, missing ones fail closed.
 The string member of the `ColumnType` union gained an optional `length`; code that
 renders types itself must handle it.

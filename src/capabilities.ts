@@ -17,9 +17,14 @@ export type IntrospectionOperation =
   | "describe_table"
   | "show_columns"
   | "show_indexes"
-  | "show_foreign_keys";
+  | "show_foreign_keys"
+  | "show_collations";
 export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
-export type ColumnOptionName = "nullable" | "primaryKey" | "default";
+export type ColumnOptionName =
+  | "nullable"
+  | "primaryKey"
+  | "default"
+  | "collation";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
@@ -58,6 +63,8 @@ export interface FlavorCapabilities {
   readonly foreignKeyNames: boolean;
   /** ADD COLUMN can declare a foreign key on the new column. */
   readonly addColumnReferences: boolean;
+  /** False where a key accepts values that its collation considers equal. */
+  readonly caseInsensitiveKeys: boolean;
 }
 const types: ColumnTypeName[] = [
   "boolean",
@@ -94,7 +101,12 @@ const introspection: IntrospectionOperation[] = [
   "show_indexes",
   "show_foreign_keys",
 ];
-const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
+const options: ColumnOptionName[] = [
+  "nullable",
+  "primaryKey",
+  "default",
+  "collation",
+];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
     if (Array.isArray(v)) Object.freeze(v);
@@ -134,24 +146,26 @@ const common = {
   ] as ReferentialAction[],
   foreignKeyNames: true,
   addColumnReferences: true,
+  caseInsensitiveKeys: true,
 };
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
     ...common,
     dialect: "duckdb",
     operations: [...ddlWithoutForeignKeyAlter, ...introspection],
-    addColumnOptions: ["nullable", "default"],
+    addColumnOptions: ["nullable", "default", "collation"],
     // DuckDB parses DESC but stores the index without it.
     indexDescending: false,
     referentialActions: ["NO ACTION", "RESTRICT"],
     foreignKeyNames: false,
     addColumnReferences: false,
+    caseInsensitiveKeys: false,
     partialIndex: false,
   }),
   postgres: capabilities({
     ...common,
     dialect: "postgres",
-    operations: [...ddl, ...introspection],
+    operations: [...ddl, ...introspection, "show_collations"],
     primaryKeyTypes: types.filter((t) => t !== "json"),
     uniqueTypes: types.filter((t) => t !== "json"),
     addColumnOptions: options,
@@ -163,19 +177,20 @@ export const flavorCapabilities = Object.freeze({
       ...ddlWithoutForeignKeyAlter,
       "show_indexes",
       "show_foreign_keys",
+      "show_collations",
     ],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
     uniqueTypes: ["boolean", "int32", "int64", "float64", "string"],
-    addColumnOptions: ["nullable", "default"],
+    addColumnOptions: ["nullable", "default", "collation"],
     alterIfExists: false,
     notNullAddRequiresDefault: true,
   }),
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_foreign_keys"],
+    operations: [...ddl, "show_foreign_keys", "show_collations"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",
@@ -241,6 +256,7 @@ export const flavorCapabilities = Object.freeze({
     referentialActions: [],
     foreignKeyNames: false,
     addColumnReferences: false,
+    caseInsensitiveKeys: false,
   }),
 });
 export class UnsupportedOperationError extends Error {

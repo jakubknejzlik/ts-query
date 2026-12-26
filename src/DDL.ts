@@ -98,9 +98,15 @@ function literalSQL(value: DdlLiteral, caps: FlavorCapabilities): string {
 }
 function requireKeyType(
   kind: "primaryKey" | "unique" | "foreignKey",
-  dataType: ColumnType,
+  { dataType, options }: ColumnDefinition,
   caps: FlavorCapabilities
 ): void {
+  if (options.collation === "caseInsensitive")
+    requireOption(
+      caps.caseInsensitiveKeys,
+      `${kind}.caseInsensitive`,
+      "This database compares keys case-sensitively, whatever the collation"
+    );
   if (dataType.kind === "string" && dataType.length !== undefined) {
     requireOption(
       dataType.length <= caps.maxStringKeyLength,
@@ -155,6 +161,22 @@ const typeSQL = {
     json: "JSON",
   },
 };
+const collationSQL = {
+  duckdb: { caseInsensitive: "NOCASE", caseSensitive: "C" },
+  // PostgreSQL has no built-in case-insensitive collation. This name comes from
+  // its documentation; the database must create it once.
+  postgres: {
+    caseInsensitive: '"case_insensitive"',
+    caseSensitive: '"default"',
+  },
+  // NOCASE folds only A-Z.
+  sqlite: { caseInsensitive: "NOCASE", caseSensitive: "BINARY" },
+  // Unlike the server default, as_ci does not ignore accents.
+  mysql: {
+    caseInsensitive: "utf8mb4_0900_as_ci",
+    caseSensitive: "utf8mb4_0900_bin",
+  },
+};
 function columnSQL(
   column: ColumnDefinition,
   flavor: ISQLFlavor,
@@ -176,7 +198,7 @@ function columnSQL(
     );
   }
   const bounded = dataType.kind === "string" && dataType.length !== undefined;
-  if (options.primaryKey) requireKeyType("primaryKey", dataType, caps);
+  if (options.primaryKey) requireKeyType("primaryKey", column, caps);
   if (options.default !== undefined && !bounded)
     requireOption(
       caps.defaultTypes.includes(dataType.kind),
@@ -200,6 +222,11 @@ function columnSQL(
     sqlType = `VARCHAR(${dataType.length})`;
   } else sqlType = typeSQL[caps.dialect]?.[dataType.kind];
   requireOption(!!sqlType, `type.${dataType.kind}`);
+  if (options.collation !== undefined) {
+    const collation = collationSQL[caps.dialect]?.[options.collation];
+    requireOption(!!collation, `collation.${options.collation}`);
+    sqlType += ` COLLATE ${collation}`;
+  }
   return (
     `${identifierSQL(name, caps)} ${sqlType}` +
     (options.nullable === false || options.primaryKey || inPrimaryKey
@@ -422,8 +449,8 @@ export class CreateTable extends DdlNode {
       !!caps.tableConstraints?.includes(kind),
       `create_table.${kind}`
     );
-    for (const { name, dataType } of this.columns)
-      if (names.includes(name)) requireKeyType(kind, dataType, caps);
+    for (const column of this.columns)
+      if (names.includes(column.name)) requireKeyType(kind, column, caps);
   }
   private constraintSQL(
     kind: "primaryKey" | "unique",
@@ -579,7 +606,13 @@ export class AlterTable extends DdlNode {
     dataType: ColumnType,
     options: AddColumnOptions = {}
   ): AlterTable {
-    ddlObject(options, ["nullable", "primaryKey", "default", "references"]);
+    ddlObject(options, [
+      "nullable",
+      "primaryKey",
+      "default",
+      "collation",
+      "references",
+    ]);
     const { references, ...columnOptions } = options;
     return this.withAction({
       kind: "addColumn",
@@ -702,7 +735,7 @@ export class AlterTable extends DdlNode {
     caps: FlavorCapabilities
   ): string {
     requireOption(caps.addColumnReferences, "addColumn.references");
-    requireKeyType("foreignKey", column.dataType, caps);
+    requireKeyType("foreignKey", column, caps);
     const value = column.options.default;
     // SQLite refuses this only once the table has rows.
     requireOption(

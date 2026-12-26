@@ -280,3 +280,109 @@ export class ShowForeignKeys extends TableIntrospection {
     return new ShowForeignKeys(node.tableName);
   }
 }
+/**
+ * SQLite keeps a column's collation only in the CREATE TABLE text, so this reads
+ * it there: one row per top-level item of the definition, with its words separated
+ * by single or repeated spaces. Comments and nested parentheses are left out, and
+ * quoted text becomes one "word", so none of them can be mistaken for a COLLATE.
+ */
+function sqliteDefinitions(master: string, name: string): string {
+  const c = "SUBSTR(rest, 1, 1)";
+  const pair = "SUBSTR(rest, 1, 2)";
+  const comment = `${pair} IN ('--', '/*')`;
+  // `quote` is the character that ends the current quoted text or comment.
+  return (
+    "WITH RECURSIVE scan(rest, quote, depth, position, item) AS (" +
+    `SELECT sql, '', 0, 0, '' FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
+    "UNION ALL SELECT " +
+    `SUBSTR(rest, CASE WHEN (quote = '' AND ${comment}) OR (quote = '*' AND ${pair} = '*/') THEN 3 ELSE 2 END), ` +
+    `CASE WHEN quote = '' THEN CASE WHEN ${pair} = '--' THEN CHAR(10) WHEN ${pair} = '/*' THEN '*' WHEN ${c} IN ('''', '"', '\`') THEN ${c} WHEN ${c} = '[' THEN ']' ELSE '' END ` +
+    `WHEN quote = '*' THEN CASE WHEN ${pair} = '*/' THEN '' ELSE quote END WHEN ${c} = quote THEN '' ELSE quote END, ` +
+    `CASE WHEN quote <> '' THEN depth WHEN ${c} = '(' THEN depth + 1 WHEN ${c} = ')' THEN depth - 1 ELSE depth END, ` +
+    `position + (quote = '' AND depth = 1 AND ${c} = ','), ` +
+    `CASE WHEN quote = '' AND (depth = 0 OR (depth = 1 AND ${c} = ',')) THEN '' ` +
+    "WHEN depth > 1 OR quote IN ('*', CHAR(10)) THEN item " +
+    `WHEN quote = '' AND ${comment} THEN item || ' ' ` +
+    `WHEN quote = '' AND ${c} IN ('''', '"', '\`', '[') THEN item || ' "' ` +
+    `WHEN quote = ${c} THEN item || '" ' ` +
+    `WHEN quote <> '' THEN item || CASE WHEN ${c} <= ' ' THEN '_' ELSE ${c} END ` +
+    `WHEN ${c} <= ' ' OR ${c} = '(' THEN item || ' ' ELSE item || ${c} END ` +
+    `FROM scan WHERE rest <> '' AND NOT (quote = '' AND depth = 1 AND ${c} = ')')), ` +
+    `definitions(position, item) AS (SELECT position, ' ' || item || ' ' FROM scan WHERE quote = '' AND depth = 1 AND ${c} IN (',', ')')), ` +
+    // The text after COLLATE; NULL when the item has none.
+    "collations(position, rest) AS (SELECT position, LTRIM(SUBSTR(item, NULLIF(INSTR(UPPER(item), ' COLLATE '), 0) + 9)) FROM definitions) "
+  );
+}
+/** One row per text column, with the collation it compares by. */
+export class ShowCollations extends TableIntrospection {
+  clone(): ShowCollations {
+    return new ShowCollations(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_COLLATIONS;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_COLLATIONS,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_collations");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    switch (dialect) {
+      case "postgres":
+        // The locale column was renamed in PostgreSQL 15 and 17, and before 16 it
+        // keeps the older colStrength spelling. citext reports the
+        // default collation, but the type itself ignores case.
+        return (
+          "SELECT a.attname AS column_name, l.collname AS collation_name, " +
+          "(y.typname = 'citext' OR (NOT l.collisdeterministic AND COALESCE(to_jsonb(l)->>'colllocale', to_jsonb(l)->>'colliculocale', to_jsonb(l)->>'collcollate') ~* 'ks-level[12]|colStrength=(primary|secondary)')) AS is_case_insensitive " +
+          "FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace JOIN pg_catalog.pg_type y ON y.oid = a.atttypid JOIN pg_catalog.pg_collation l ON l.oid = a.attcollation " +
+          "WHERE a.attnum > 0 AND NOT a.attisdropped AND t.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname = " +
+          (schema === undefined
+            ? "current_schema()"
+            : flavor.escapeValue(schema)) +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
+        );
+      case "mysql":
+        // Without aliases MySQL 8 returns upper-case result column names.
+        return (
+          "SELECT column_name AS column_name, collation_name AS collation_name, RIGHT(collation_name, 3) = '_ci' AS is_case_insensitive FROM information_schema.columns WHERE collation_name IS NOT NULL AND table_schema = " +
+          (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
+        );
+      case "sqlite": {
+        // Definitions and table_xinfo list columns in the same order. Views and
+        // virtual tables have no definitions, so their collation stays NULL.
+        const table = flavor.escapeValue(name);
+        return (
+          sqliteDefinitions(
+            flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
+            table
+          ) +
+          "SELECT column_name, collation_name, collation_name = 'NOCASE' AS is_case_insensitive FROM (" +
+          "SELECT x.cid AS cid, x.name AS column_name, UPPER(x.type) AS type, c.rest IS NOT NULL AS declared, " +
+          `CASE WHEN c.position IS NOT NULL THEN COALESCE(UPPER(TRIM(SUBSTR(c.rest, 1, INSTR(c.rest, ' ') - 1), '"')), 'BINARY') END AS collation_name ` +
+          `FROM pragma_table_xinfo(${table}, ${flavor.escapeValue(
+            schema ?? "main"
+          )}) x LEFT JOIN collations c ON c.position = x.cid) ` +
+          "WHERE declared OR type LIKE '%CHAR%' OR type LIKE '%CLOB%' OR type LIKE '%TEXT%' ORDER BY cid"
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_collations");
+    }
+  }
+  static fromJSON(node: any): ShowCollations {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_COLLATIONS)
+      invalidDdl("Expected ShowCollations");
+    return new ShowCollations(node.tableName);
+  }
+}
