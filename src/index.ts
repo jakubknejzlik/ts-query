@@ -65,13 +65,24 @@ export type {
 } from "./visitor";
 
 export { DuckDBFlavor } from "./flavors/duckdb";
-export { CreateTable, DropTable, AlterTable } from "./DDL";
-export type { AlterTableAction } from "./DDL";
+export {
+  CreateTable,
+  DropTable,
+  AlterTable,
+  CreateIndex,
+  DropIndex,
+} from "./DDL";
+export type {
+  AlterTableAction,
+  CreateIndexOptions,
+  DropIndexOptions,
+} from "./DDL";
 export {
   ShowSchemas,
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowIndexes,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
@@ -80,6 +91,9 @@ export type {
   ColumnOptions,
   ColumnDefinition,
   DdlLiteral,
+  IndexColumn,
+  IndexDirection,
+  TableConstraints,
 } from "./ddl-types";
 export { flavorCapabilities, UnsupportedOperationError } from "./capabilities";
 export type {
@@ -87,6 +101,7 @@ export type {
   DdlOperation,
   IntrospectionOperation,
   ColumnOptionName,
+  TableConstraintName,
 } from "./capabilities";
 export { schemaNodeKinds } from "./schema-validation";
 export type { SchemaNodeKind } from "./schema-validation";
