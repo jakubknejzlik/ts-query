@@ -1,12 +1,13 @@
 import { readdirSync } from "node:fs";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Cond, L, Q, T } from "../../src/index";
-import { d1, mysqlServer, postgres, sqlite, type Connection, type Database, type Server } from "./databases";
-import { migrations as example } from "./example";
-import { checksum, migrate, migration, render, type Migration } from "./migrate";
+import { Cond, L, Q, T } from "@jakub.knejzlik/ts-query";
+import { d1Server, mysqlServer, postgresServer, sqliteServer, type Connection, type Database, type Server } from "./databases.js";
+import { migrations as example } from "./example/index.js";
+import { baseline, migrate, migration, render, verify, type Migration } from "../src/index.js";
+import { checksum } from "../src/migration.js";
 
 // `npm test` needs nothing installed, `npm run test:databases` adds the servers from compose.yaml.
-const servers = [sqlite, d1(), ...(process.env.DATABASES ? [postgres(), mysqlServer()] : [])];
+const servers = [sqliteServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer()] : [])];
 
 describe.each(servers)("$name", (server: Server) => {
   const { flavor } = server;
@@ -19,7 +20,7 @@ describe.each(servers)("$name", (server: Server) => {
     databases.push(created);
     return created;
   };
-  const schema = (connection: Connection) => connection.query(server.schemaSQL);
+  const schema = (connection: Connection) => connection.readSchema();
   const tables = async (connection: Connection) => [...new Set((await schema(connection)).map((row) => row.table))];
   const ledger = async (connection: Connection) => (await connection.readLedger()).map((row) => row.name);
 
@@ -53,11 +54,13 @@ describe.each(servers)("$name", (server: Server) => {
     );
     expect(await tables(db)).toEqual(["customers", "orders"]);
     expect(await db.readLedger()).toEqual(
-      [customers, orders, branchA, branchB].map((m) => ({
-        name: m.key,
-        checksum: checksum(m),
-        applied_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
-      }))
+      await Promise.all(
+        [customers, orders, branchA, branchB].map(async (m) => ({
+          name: m.key,
+          checksum: await checksum(m),
+          applied_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        }))
+      )
     );
   });
 
@@ -73,17 +76,16 @@ describe.each(servers)("$name", (server: Server) => {
     expect(await db.readLedger()).toEqual(before);
   });
 
+  const create = async () => (await newDatabase()).connect();
+
   it("applies a migration that was merged late, although a newer one already ran", async () => {
     await migrate(db, main);
     await migrate(db, [...main, branchB]);
     expect(await migrate(db, [...main, branchA, branchB])).toEqual([branchA.key]);
-
-    const fromZero = await (await newDatabase()).connect();
-    await migrate(fromZero, [...main, branchA, branchB]);
-    expect(await schema(db)).toEqual(await schema(fromZero));
+    await verify({ create, base: [...main, branchB], migrations: [...main, branchA, branchB] });
   });
 
-  it("reveals branches whose result depends on the order", async () => {
+  it("verify reports branches whose result depends on the order", async () => {
     // Both branches add the same table. IF NOT EXISTS hides the conflict instead of failing.
     const tags = (key: string, extra: string) =>
       migration(key, [
@@ -91,12 +93,57 @@ describe.each(servers)("$name", (server: Server) => {
       ]);
     const a = tags("20260103090000_create_tags", "label");
     const b = tags("20260104090000_create_tags", "color");
-    await migrate(db, [...main, b]);
-    await migrate(db, [...main, a, b]);
+    await expect(verify({ create, base: [...main, b], migrations: [...main, a, b] })).rejects.toThrow(
+      /only after main: {2}tags: column color.*\n.*only from zero: {3}tags: column label/
+    );
+  });
 
-    const fromZero = await (await newDatabase()).connect();
-    await migrate(fromZero, [...main, a, b]);
-    expect(await schema(db)).not.toEqual(await schema(fromZero));
+  it("verify compares defaults, keys and indexes", async () => {
+    const pair = (statement: (n: number) => Migration["statements"][number]) => {
+      const [a, b] = [1, 2].map((n) => migration(`2026010${n + 2}090000_change`, [statement(n)]));
+      return verify({ create, base: [...main, b!], migrations: [...main, a!, b!] });
+    };
+    const options = { primaryKey: true };
+    await expect(
+      pair((n) =>
+        Q.createTable("t").ifNotExists().column("id", T.int32(), options).column("n", T.int32(), { default: L.number(n) })
+      )
+    ).rejects.toThrow("depends on the order");
+    await expect(
+      pair((n) => {
+        const table = Q.createTable("t").ifNotExists().column("id", T.int32(), options).column("n", T.int32());
+        return n === 1 ? table.unique(["n"]) : table;
+      })
+    ).rejects.toThrow("depends on the order");
+    await expect(
+      pair(
+        (n) =>
+          `CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY, o INT, CONSTRAINT o_fk FOREIGN KEY (o) REFERENCES orders (id)${n === 1 ? " ON DELETE CASCADE" : ""})`
+      )
+    ).rejects.toThrow("depends on the order");
+  });
+
+  it("verify runs new migrations on the rows that main already has", async () => {
+    const unique = migration("20260105090000_unique_order", [
+      Q.createIndex("customers_email").on("customers").column("email").unique(),
+    ]);
+    const seed = (target: Connection) =>
+      target.query(
+        Q.insert("customers")
+          .values([1, 2].map((id) => ({ id, email: "a@example.com" })))
+          .toSQL(flavor)
+      );
+    await verify({ create, base: main, migrations: [...main, unique] });
+    await expect(verify({ create, base: main, migrations: [...main, unique], seed })).rejects.toMatchObject({
+      code: "failed",
+    });
+  });
+
+  it("takes over a database that had the schema before it had migrations", async () => {
+    for (const m of main) for (const sql of render(m, flavor)) await db.query(sql);
+    await baseline(db, main);
+    expect(await migrate(db, [...main, branchA])).toEqual([branchA.key]);
+    await expect(baseline(db, main)).rejects.toMatchObject({ code: "not_empty" });
   });
 
   it("does not mistake a new rendering of ts-query for an edited migration", async () => {
@@ -211,12 +258,12 @@ describe.each(servers)("$name", (server: Server) => {
       const reader = await database.connect();
       await reader.query("START TRANSACTION");
       await reader.query("SELECT * FROM customers");
-      const [{ id }] = await db.query("SELECT CONNECTION_ID() AS id");
+      const [row] = await db.query("SELECT CONNECTION_ID() AS id");
       const run = migrate(db, [...main, branchA]).catch((error) => error);
       await expect
-        .poll(() => reader.query(`SELECT state FROM performance_schema.processlist WHERE id = ${id}`))
+        .poll(() => reader.query(`SELECT state FROM performance_schema.processlist WHERE id = ${row!.id}`))
         .toEqual([{ state: "Waiting for table metadata lock" }]);
-      await reader.query(`KILL ${id}`);
+      await reader.query(`KILL ${row!.id}`);
       expect(await run).toMatchObject({ code: "failed", key: branchA.key });
       await reader.query("COMMIT");
 
@@ -292,12 +339,13 @@ describe("definitions", () => {
   });
 
   it("refuses two migrations with the same key", async () => {
-    await expect(migrate(null, [example[0], { ...example[0] }])).rejects.toMatchObject({ code: "duplicate" });
+    const [first] = example;
+    await expect(migrate({} as Connection, [first!, { ...first! }])).rejects.toMatchObject({ code: "duplicate" });
   });
 
   // These checksums are stored in the databases of the projects. When this test fails, the JSON of a
   // builder changed, and every project would stop with "changed". Fix the builder, not the test.
-  it("keeps the checksum of every kind of statement", () => {
+  it("keeps the checksum of every kind of statement", async () => {
     const statements = {
       createTable: Q.createTable("customers")
         .column("id", T.int32(), { primaryKey: true })
@@ -312,7 +360,12 @@ describe("definitions", () => {
     };
     expect(
       Object.fromEntries(
-        Object.entries(statements).map(([name, s]) => [name, checksum(migration("20260101000000_x", [s])).slice(0, 16)])
+        await Promise.all(
+          Object.entries(statements).map(async ([name, s]) => [
+            name,
+            (await checksum(migration("20260101000000_x", [s]))).slice(0, 16),
+          ])
+        )
       )
     ).toMatchInlineSnapshot(`
       {
@@ -329,7 +382,7 @@ describe("definitions", () => {
   });
 
   it("shows the SQL of a migration for a review", () => {
-    expect(render(example[2], Q.flavors.sqlite)).toEqual([
+    expect(render(example[2]!, Q.flavors.sqlite)).toEqual([
       "CREATE INDEX `orders_customer` ON `orders` (`customer_id`)",
     ]);
   });

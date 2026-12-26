@@ -1,0 +1,196 @@
+import { Meta } from "@storybook/addon-docs";
+
+<Meta title="10. Migrations" />
+
+# Migrations
+
+`@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
+It works with Cloudflare D1, SQLite, PostgreSQL and MySQL, and is tested on all four.
+
+_The package is not on npm yet._
+
+```ts
+// migrations/20261226193000_add_order_total.ts
+import { migration } from "@jakub.knejzlik/ts-query-migrations";
+import { L, Q, T } from "@jakub.knejzlik/ts-query";
+
+export default migration("20261226193000_add_order_total", [
+  Q.alterTable("orders").addColumn("total", T.int32(), { nullable: false, default: L.number(0) }),
+]);
+```
+
+## The rules
+
+1. **A migration is a TypeScript file with ts-query statements.** Nobody writes, generates or commits SQL files. The key is a UTC time and a short description.
+2. **A migration runs when its key is not in the ledger.** Nothing else decides. A migration that is older than the last applied one still runs.
+3. **Missing migrations run in key order.** The time in the key only sorts them.
+4. **A migration on the main branch never changes.** A mistake is fixed by a new migration. There are no down migrations.
+5. **A migration and its ledger row are written together**, or not at all. MySQL cannot do this for schema changes, so there a migration contains [a single schema change](#mysql).
+6. **When the history does not match the code, the run stops** before it changes anything.
+7. **CI builds the database twice**: from zero, and from the state of the main branch. Both must end with the same schema.
+
+## Run migrations
+
+Each migration has its own file, and `migrations/index.ts` lists them:
+
+```ts
+import createOrders from "./20260102090000_create_orders";
+import addOrderTotal from "./20261226193000_add_order_total";
+
+export const migrations = [createOrders, addOrderTotal];
+```
+
+The list works in a bundled Worker too, where the files cannot be read from a disk. Its order does not matter. Compare it with the files in the folder in a test, so that no migration is forgotten.
+
+Then pass the list to `migrate`. It returns the keys that it applied:
+
+```ts
+import { migrate } from "@jakub.knejzlik/ts-query-migrations";
+import { d1 } from "@jakub.knejzlik/ts-query-migrations/d1";
+
+await migrate(d1(env.DB), migrations);
+```
+
+| Database | Import | Argument |
+| --- | --- | --- |
+| Cloudflare D1 | `d1` from `/d1` | The binding |
+| SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite` |
+| PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
+| MySQL | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
+
+The package has no drivers of its own. Run migrations before the new version of the application starts.
+
+## Write a migration
+
+- **Statements** are ts-query builders: `createTable`, `alterTable`, `createIndex`, and also `insert`, `update` and `delete` for changes of data. The SQL is rendered when the migration runs. To see it in advance, use `render(migration, Q.flavors.sqlite)`.
+- **SQL that ts-query cannot describe** is a plain string in the same list, one statement in each string.
+- **Do not import anything from the application** and do not compute values such as the current time. Shared constants and table definitions change later, and the old migration would change with them.
+- **Leave out `ifNotExists` and `ifExists`.** The ledger already prevents a second run. These options hide a conflict between two branches instead of reporting it.
+- **The previous version of the application runs against the new schema** for a moment, and for longer after the application is rolled back. Add first, switch the application, and remove the old column in a later release.
+
+## The ledger
+
+The table `_migrations` has a row for each applied migration: its `name`, the `checksum` of its definition and the time in `applied_at`.
+
+**The checksum covers the definition, not the SQL.** It is computed from the JSON of the statements. Formatting the file, or a new version of ts-query that renders the same definition differently, does not look like an edited migration. A new database then gets the SQL of the new version, while older databases keep what the old version produced, so look for such changes in the [upgrade notes](?path=/docs/9-database-support--docs).
+
+`migrate` compares the ledger with the code before it changes anything, and throws a `MigrationError` with one of these codes:
+
+| `code` | What it means | What to do |
+| --- | --- | --- |
+| `changed` | An applied migration was edited | Restore it and write a new migration |
+| `missing` | An applied migration was deleted or renamed, or the database belongs to another branch | Restore it, or use a separate database for each branch |
+| `unfinished` | A MySQL run was interrupted | See [MySQL](#mysql) |
+| `duplicate` | Two migrations in the list have the same key | Change one of them |
+| `failed` | The database refused a statement. The original error is in `cause` | See [below](#when-a-migration-fails-in-the-middle) |
+
+## Check in CI
+
+`verify` builds one database from zero and one the way production gets there, and compares them:
+
+```ts
+import { verify } from "@jakub.knejzlik/ts-query-migrations";
+import { migrations } from "../migrations";
+import { migrations as base } from "../.main/migrations";
+
+await verify({
+  create: () => sqlite(new DatabaseSync(":memory:")), // a new empty database, called twice
+  base,
+  migrations,
+  seed: (db) => insertTypicalRows(db), // optional
+});
+```
+
+`base` are the migrations of the main branch. In CI, check them out next to the code:
+
+```bash
+git fetch origin main
+git worktree add --detach .main origin/main
+```
+
+The check fails when a migration of main was edited, when a new migration fails on the rows from `seed`, and when the schemas differ. It compares columns, keys and indexes, on SQLite and D1 also views and triggers. It does not see `CHECK` on SQLite, D1 and MySQL, or views and triggers on PostgreSQL and MySQL. Use the same database engine and version as production.
+
+## Order and parallel branches
+
+Two branches start from the same main. Branch A creates its migration on Monday, branch B on Tuesday. B is merged and deployed first.
+
+A runner that only looks for migrations *newer than the last applied one* never runs A, and reports success. Drizzle ORM 0.45.4, the current stable release, [works this way](https://github.com/drizzle-team/drizzle-orm/blob/0.45.4/drizzle-orm/src/mysql-core/dialect.ts). Version 1, now a release candidate, [compares names instead](https://orm.drizzle.team/docs/v0-v1-changes), as ts-query does.
+
+`migrate` runs A. The price is that the order can differ: this database ran B and then A, while a new one runs A and then B. For independent changes the result is the same. Where it is not, the [check in CI](#check-in-ci) finds it, provided that it runs on the merged state:
+
+- run it on every push to main too, starting from the previous commit of main, and
+- require branches to be up to date before merging if the conflict must be found earlier.
+
+The check compares the schema, not the data. Two migrations that change the same rows need a person to look at their order. When one migration depends on another, it needs a later key. Change the key before it is merged if necessary.
+
+## When a migration fails in the middle
+
+| Database | How the migration and its ledger row stay together | After a failure |
+| --- | --- | --- |
+| PostgreSQL | One transaction, schema changes included | Nothing stays. Fix and run again |
+| SQLite | One transaction, schema changes included | Nothing stays. Fix and run again |
+| D1 | One `batch()`, because D1 [refuses `BEGIN` and `COMMIT`](https://developers.cloudflare.com/d1/worker-api/d1-database/) | Nothing stays. Fix and run again |
+| MySQL, data only | One transaction | Nothing stays. Fix and run again |
+| MySQL, schema change | Not possible, see below | Depends on the kind of failure |
+
+A migration often fails on data that an empty database does not have, for example a unique index over duplicates. The failed migration blocks everything after it, so the fix gets an **earlier** key than the failed migration and runs before it.
+
+Statements that PostgreSQL does not allow in a transaction, such as `CREATE INDEX CONCURRENTLY`, are not supported.
+
+### MySQL
+
+MySQL [commits before and after every schema change](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/implicit-commit.html). A transaction around a migration looks safe and does nothing: when the second `ALTER TABLE` fails, the first one stays and the ledger does not know about it.
+
+A single schema change is [atomic](https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/atomic-ddl.html), it either happens or it does not. Therefore a MySQL migration contains **either one schema change, or only data changes**, and the runner refuses anything else. A schema change runs in three steps:
+
+1. Write the ledger row with `applied_at = NULL`.
+2. Run the statement. If the server refuses it, nothing has changed, so the row is deleted.
+3. Fill in `applied_at`.
+
+If the connection is lost in between, the row stays and every further run stops. A person looks whether the change is in the database, and then either fills in `applied_at`, or deletes the row to run the migration again.
+
+### Two runs at the same time
+
+PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
+
+## Rebuilding a table on SQLite and D1
+
+SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied. **If another table refers to it with `ON DELETE CASCADE` or `SET NULL`, dropping the old table deletes those rows or clears their references, and the migration succeeds.** Switching foreign key checks off does not prevent it on D1. Details are in [issue 53](https://github.com/jakubknejzlik/ts-query/issues/53).
+
+Until ts-query can refuse such a rebuild on its own, start the migration with this guard and replace `customers`:
+
+```ts
+const guard = [
+  "CREATE TABLE rebuild_guard (tables TEXT CONSTRAINT rebuild_would_change_referencing_rows CHECK (tables IS NULL))",
+  `INSERT INTO rebuild_guard
+     SELECT group_concat(m.name) FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+     WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
+       AND lower(f."table") = 'customers' AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')`,
+  "DROP TABLE rebuild_guard",
+];
+```
+
+When nothing dangerous refers to the table, the same migration continues with the rebuild. This order keeps the rows of tables that refer to it without an action:
+
+```ts
+const rebuild = [
+  "PRAGMA defer_foreign_keys = ON",
+  "CREATE TABLE customers_copy AS SELECT * FROM customers",
+  "DROP TABLE customers",
+  "CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)",
+  "INSERT INTO customers (id, email) SELECT id, email FROM customers_copy",
+  "DROP TABLE customers_copy",
+];
+```
+
+Indexes and triggers of the table disappear with it and have to be created again.
+
+## Start in an existing project
+
+Write a first migration that creates the current schema and compare its result with the real database. On existing databases, record it without running it:
+
+```ts
+await baseline(d1(env.DB), [initialSchema]);
+```
+
+`baseline` refuses a database that already has rows in the ledger. New databases run the same migration normally.

@@ -1,5 +1,5 @@
-import { Q, T } from "../../../src/index";
-import { migration } from "../migrate";
+import { Q, T } from "@jakub.knejzlik/ts-query";
+import { migration } from "../../src/index.js";
 
 export default migration("20260101090000_create_customers", [
   Q.createTable("customers")

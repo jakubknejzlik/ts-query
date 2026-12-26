@@ -1,0 +1,39 @@
+import type { Migration } from "./migration.js";
+import { migrate } from "./migrate.js";
+import type { SchemaItem, Target } from "./target.js";
+
+export interface VerifyOptions<T extends Target> {
+  /** Returns a new empty database. It is called twice. */
+  create: () => Promise<T> | T;
+  /** The migrations of the main branch, which production already has. */
+  base: readonly Migration[];
+  /** All migrations of this branch. */
+  migrations: readonly Migration[];
+  /** Inserts typical rows after `base`, to catch what an empty database cannot. */
+  seed?: (target: T) => Promise<unknown>;
+}
+
+/**
+ * The check for CI. Builds one database from zero and one the way production
+ * gets there, and throws when a migration fails or the schemas differ.
+ */
+export async function verify<T extends Target>({ create, base, migrations, seed }: VerifyOptions<T>): Promise<void> {
+  const production = await create();
+  await migrate(production, base);
+  await seed?.(production);
+  await migrate(production, migrations);
+
+  const fromZero = await create();
+  await migrate(fromZero, migrations);
+
+  const lines = (schema: SchemaItem[]) => schema.map(({ table, kind, item }) => `${table}: ${kind} ${item}`);
+  const a = lines(await production.readSchema());
+  const b = lines(await fromZero.readSchema());
+  const only = (from: string[], other: string[]) => from.filter((line) => !other.includes(line));
+  const difference = [
+    ...only(a, b).map((line) => `  only after main:  ${line}`),
+    ...only(b, a).map((line) => `  only from zero:   ${line}`),
+  ];
+  if (difference.length)
+    throw new Error(`The schema depends on the order of the migrations:\n${difference.join("\n")}`);
+}

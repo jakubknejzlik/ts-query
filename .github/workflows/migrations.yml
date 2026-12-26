@@ -1,4 +1,4 @@
-name: Migration scenarios
+name: Migrations
 
 # A separate workflow next to the build, so it does not add to its time.
 on:
@@ -11,26 +11,28 @@ permissions:
   contents: read
 
 jobs:
-  scenarios:
+  migrations:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
       # The images download while the packages are being installed.
-      - run: docker compose -f scenarios/migrations/compose.yaml pull --quiet > /dev/null 2>&1 &
+      - run: docker compose -f packages/migrations/test/compose.yaml pull --quiet > /dev/null 2>&1 &
       - uses: actions/setup-node@v4
         with:
           node-version: 24.x
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            scenarios/migrations/package-lock.json
-      # The scenarios read the query builder from its source, which needs its dependencies.
-      - run: npm ci --omit=dev --ignore-scripts
+            packages/migrations/package-lock.json
       - run: npm ci
-        working-directory: scenarios/migrations
+      - run: npm run build
+      - run: npm ci
+        working-directory: packages/migrations
       - run: npm run typecheck
-        working-directory: scenarios/migrations
+        working-directory: packages/migrations
+      - run: npm run build
+        working-directory: packages/migrations
       - run: npm run test:databases
-        working-directory: scenarios/migrations
+        working-directory: packages/migrations
