@@ -29,7 +29,8 @@ everywhere; see the [known differences](?path=/docs/3-functions--docs#known-diff
 
 Schema builders are checked. The matrix shows what ts-query supports, which can be less
 than the database itself. Indexes, `showIndexes`, `showPrimaryKey`, string lengths,
-unique constraints and primary keys over several columns are available since version 0.17.
+unique constraints, primary keys over several columns, and all introspection on SQLite and
+MySQL are available since version 0.17.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -47,7 +48,8 @@ unique constraints and primary keys over several columns are available since ver
 | Partial index (`where`)                   | No                  | Yes             | Yes                                       | No                                        | No         |
 | `showPrimaryKey`                          | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showIndexes`                             | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
-| Other introspection                       | Yes                 | Yes             | No                                        | No                                        | No         |
+| `showSchemas`                             | Yes                 | Yes             | No                                        | No                                        | No         |
+| `showTables`, `showColumns`, `describeTable` | Yes               | Yes             | Yes                                       | Yes                                       | No         |
 
 ### Check support in code
 
@@ -112,15 +114,14 @@ network resources. Always deserialize untrusted queries for DuckDB with
   on an existing table
 - Changing a column's type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
-- Introspection for Timestream, and for SQLite and MySQL beyond `showPrimaryKey` and
-  `showIndexes`
+- Introspection for Timestream, and `showSchemas` for SQLite and MySQL
 - Raw types, expression defaults, and exact defaults for very large numbers
 
 ## How support is tested
 
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
-DuckDB and PostgreSQL, and index and key SQL against SQLite. The test suite does not run
-anything on a MySQL server.
+DuckDB and PostgreSQL, and index, key and introspection SQL against SQLite. The test suite
+does not run anything on a MySQL server.
 
 Database references:
 

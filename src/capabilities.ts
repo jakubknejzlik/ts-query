@@ -81,6 +81,9 @@ const introspection: IntrospectionOperation[] = [
   "show_primary_key",
   "show_indexes",
 ];
+const tableIntrospection = introspection.filter(
+  (operation) => operation !== "show_schemas"
+);
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
@@ -130,7 +133,7 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [...ddl, "show_primary_key", "show_indexes"],
+    operations: [...ddl, ...tableIntrospection],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
@@ -142,7 +145,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_primary_key", "show_indexes"],
+    operations: [...ddl, ...tableIntrospection],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",
