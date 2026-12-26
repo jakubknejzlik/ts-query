@@ -1,10 +1,18 @@
 import { assertSerializationVersion } from "./deserialize";
 import {
   columnDefinition,
+  columnNames,
+  columnReference,
   ddlIdentifier,
   ddlObject,
+  foreignKeyDefinition,
+  hasDuplicateNames,
+  indexColumn,
   invalidDdl,
+  requireNullableForSetNull,
 } from "./ddl-types";
+
+import { indexConditionSQL } from "./index-condition";
 
 export const schemaNodeKinds = Object.freeze([
   "create_table",
@@ -14,6 +22,10 @@ export const schemaNodeKinds = Object.freeze([
   "show_tables",
   "describe_table",
   "show_columns",
+  "create_index",
+  "drop_index",
+  "show_indexes",
+  "show_foreign_keys",
 ] as const);
 export type SchemaNodeKind = (typeof schemaNodeKinds)[number];
 export function isSchemaNodeKind(kind: unknown): kind is SchemaNodeKind {
@@ -27,11 +39,25 @@ export function validateColumn(value: any): void {
   if (value.options === undefined) invalidDdl("Column options are required");
   columnDefinition(value.name, value.dataType, value.options);
 }
+function isNonNull(options: any): boolean {
+  return options.nullable === false || options.primaryKey === true;
+}
+function validateForeignKey(value: any): void {
+  ddlObject(value, ["columns", "references"]);
+  foreignKeyDefinition(value.columns, value.references);
+}
 export function validateAction(value: any): void {
   switch (value?.kind) {
     case "addColumn":
-      ddlObject(value, ["kind", "column"]);
+      ddlObject(value, ["kind", "column", "references"]);
       validateColumn(value.column);
+      if (value.references !== undefined) {
+        columnReference(value.references);
+        requireNullableForSetNull(
+          value.references,
+          isNonNull(value.column.options)
+        );
+      }
       break;
     case "dropColumn":
       ddlObject(value, ["kind", "name"]);
@@ -42,8 +68,63 @@ export function validateAction(value: any): void {
       ddlIdentifier(value.name);
       ddlIdentifier(value.newName);
       break;
+    case "addForeignKey":
+      ddlObject(value, ["kind", "foreignKey"]);
+      validateForeignKey(value.foreignKey);
+      break;
+    case "dropForeignKey":
+      ddlObject(value, ["kind", "name"]);
+      ddlIdentifier(value.name);
+      break;
     default:
       invalidDdl("Unknown ALTER action; exactly one action is required");
+  }
+}
+function validateIndexColumn(value: any): void {
+  ddlObject(value, ["name", "direction"]);
+  if (value.direction === undefined) invalidDdl("Index direction is required");
+  indexColumn(value.name, value.direction);
+}
+/** Expects already validated columns. */
+function validateTableConstraints(node: any): void {
+  const find = (name: string) => {
+    const column = node.columns.find((c) => c.name === name);
+    if (!column) invalidDdl(`Unknown key column: ${name}`);
+    return column;
+  };
+  if (node.primaryKey !== undefined) {
+    const columns = columnNames(node.primaryKey).map(find);
+    if (node.columns.some((c) => c.options.primaryKey))
+      invalidDdl("Use either a table-level or a column-level primary key");
+    for (const { options } of columns) {
+      if (options.nullable === true)
+        invalidDdl("A primary key cannot be nullable");
+      if (options.default?.kind === "null")
+        invalidDdl("A non-null column cannot default to NULL");
+    }
+  }
+  if (node.unique !== undefined) {
+    if (!Array.isArray(node.unique) || !node.unique.length)
+      invalidDdl("Expected a non-empty array of unique constraints");
+    // Array.from also visits holes, which forEach would skip.
+    Array.from(node.unique, (names) => columnNames(names).forEach(find));
+  }
+  if (node.foreignKeys !== undefined) {
+    if (!Array.isArray(node.foreignKeys) || !node.foreignKeys.length)
+      invalidDdl("Expected a non-empty array of foreign keys");
+    const names: string[] = [];
+    Array.from(node.foreignKeys as any[], (key) => {
+      validateForeignKey(key);
+      const columns = key.columns.map(find);
+      requireNullableForSetNull(
+        key.references,
+        columns.some(
+          (c) => isNonNull(c.options) || node.primaryKey?.includes(c.name)
+        )
+      );
+      if (key.references.name !== undefined) names.push(key.references.name);
+    });
+    if (hasDuplicateNames(names)) invalidDdl("Duplicate foreign key name");
   }
 }
 /** Always applied to new nodes, even through direct fromJSON entry points. */
@@ -51,19 +132,26 @@ export function validateSchemaNode(node: any): void {
   assertSerializationVersion(node);
   switch (node?.type) {
     case "create_table":
-      ddlObject(node, ["v", "type", "tableName", "columns", "ifNotExists"]);
+      ddlObject(node, [
+        "v",
+        "type",
+        "tableName",
+        "columns",
+        "ifNotExists",
+        "primaryKey",
+        "unique",
+        "foreignKeys",
+      ]);
       ddlIdentifier(node.tableName, true);
       booleanFlag(node.ifNotExists);
       if (!Array.isArray(node.columns) || !node.columns.length)
         invalidDdl("CREATE TABLE requires columns");
       node.columns.forEach(validateColumn);
-      if (
-        new Set(node.columns.map((c) => c.name.toLowerCase())).size !==
-        node.columns.length
-      )
+      if (hasDuplicateNames(node.columns.map((c) => c.name)))
         invalidDdl("Duplicate column name");
       if (node.columns.filter((c) => c.options.primaryKey).length > 1)
-        invalidDdl("Only a single column primary key is supported");
+        invalidDdl("Use primaryKey([...]) for a multi-column primary key");
+      validateTableConstraints(node);
       break;
     case "drop_table":
       ddlObject(node, ["v", "type", "tableName", "ifExists"]);
@@ -83,8 +171,40 @@ export function validateSchemaNode(node: any): void {
       ddlObject(node, ["v", "type", "schema"]);
       if (node.schema !== undefined) ddlIdentifier(node.schema);
       break;
+    case "create_index":
+      ddlObject(node, [
+        "v",
+        "type",
+        "indexName",
+        "tableName",
+        "columns",
+        "unique",
+        "ifNotExists",
+        "where",
+      ]);
+      ddlIdentifier(node.indexName);
+      if (node.tableName === undefined)
+        invalidDdl("CREATE INDEX requires a table; use on(tableName)");
+      ddlIdentifier(node.tableName, true);
+      booleanFlag(node.unique);
+      booleanFlag(node.ifNotExists);
+      if (!Array.isArray(node.columns) || !node.columns.length)
+        invalidDdl("CREATE INDEX requires columns");
+      Array.from(node.columns, validateIndexColumn);
+      if (hasDuplicateNames(node.columns.map((c) => c.name)))
+        invalidDdl("Duplicate index column name");
+      if (node.where !== undefined) indexConditionSQL(node.where);
+      break;
+    case "drop_index":
+      ddlObject(node, ["v", "type", "indexName", "tableName", "ifExists"]);
+      ddlIdentifier(node.indexName);
+      if (node.tableName !== undefined) ddlIdentifier(node.tableName, true);
+      booleanFlag(node.ifExists);
+      break;
     case "describe_table":
     case "show_columns":
+    case "show_indexes":
+    case "show_foreign_keys":
       ddlObject(node, ["v", "type", "tableName"]);
       ddlIdentifier(node.tableName, true);
       break;

@@ -1,9 +1,19 @@
-import { CreateTable, DropTable, AlterTable } from "./DDL";
+import {
+  CreateTable,
+  DropTable,
+  AlterTable,
+  CreateIndex,
+  CreateIndexOptions,
+  DropIndex,
+  DropIndexOptions,
+} from "./DDL";
 import {
   ShowSchemas,
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowIndexes,
+  ShowForeignKeys,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
 import { isSchemaNodeKind } from "./schema-validation";
@@ -689,6 +699,14 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return DescribeTable.fromJSON(parsed);
       case OperationType.SHOW_COLUMNS:
         return ShowColumns.fromJSON(parsed);
+      case OperationType.CREATE_INDEX:
+        return CreateIndex.fromJSON(parsed);
+      case OperationType.DROP_INDEX:
+        return DropIndex.fromJSON(parsed);
+      case OperationType.SHOW_INDEXES:
+        return ShowIndexes.fromJSON(parsed);
+      case OperationType.SHOW_FOREIGN_KEYS:
+        return ShowForeignKeys.fromJSON(parsed);
       case OperationType.SELECT:
         return SelectQuery.fromJSON(parsed);
       case OperationType.DELETE:
@@ -766,10 +784,16 @@ export const Query = {
     new DropTable(name, options),
   alterTable: (name: string, options?: { ifExists?: boolean }) =>
     new AlterTable(name, options),
+  createIndex: (name: string, options?: CreateIndexOptions) =>
+    new CreateIndex(name, options),
+  dropIndex: (name: string, options?: DropIndexOptions) =>
+    new DropIndex(name, options),
   showSchemas: () => new ShowSchemas(),
   showTables: (options?: { schema?: string }) => new ShowTables(options),
   describeTable: (name: string) => new DescribeTable(name),
   showColumns: (name: string) => new ShowColumns(name),
+  showIndexes: (name: string) => new ShowIndexes(name),
+  showForeignKeys: (name: string) => new ShowForeignKeys(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {
     return new SelectQuery();
