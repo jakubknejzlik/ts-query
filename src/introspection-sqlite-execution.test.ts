@@ -62,20 +62,22 @@ describe("SQLite table and column listings", () => {
       column_name: string,
       data_type: string,
       is_nullable: string,
-      column_default: string | null = null
+      column_default: string | null = null,
+    is_auto_increment = "NO"
     ) => ({
       column_name,
       data_type,
       is_nullable,
       column_default,
       ordinal_position,
+      is_auto_increment,
     });
     for (const node of [
       Q.describeTable("app.typed"),
       Q.showColumns("app.typed"),
     ])
       expect(rows(node)).toEqual([
-        column(1, "id", "INTEGER", "NO"),
+        column(1, "id", "INTEGER", "NO", null, "YES"),
         column(2, "label", "TEXT", "NO", "'it''s'"),
         column(3, "active", "BOOLEAN", "YES"),
       ]);

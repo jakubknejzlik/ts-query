@@ -116,23 +116,31 @@ abstract class TableIntrospection extends IntrospectionNode {
     if (dialect === "mysql")
       return (
         // column_type keeps what data_type drops: length, unsigned, enum values.
-        "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position FROM information_schema.columns WHERE table_schema = " +
+        "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_schema = " +
         (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
         ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
       );
-    if (dialect === "sqlite")
+    if (dialect === "sqlite") {
+      // Called once per use, so that every placeholder gets its own binding.
+      const source = () =>
+        `${flavor.escapeValue(name)}, ${flavor.escapeValue(schema ?? "main")}`;
       return (
         // Only a single INTEGER primary key refuses NULL without NOT NULL.
         // table_xinfo also lists generated columns; hidden = 1 marks the
         // internal columns of virtual tables.
         "SELECT name AS column_name, type AS data_type, " +
         "CASE WHEN `notnull` OR (pk AND MAX(pk) OVER () = 1 AND UPPER(type) = 'INTEGER') THEN 'NO' ELSE 'YES' END AS is_nullable, " +
-        "dflt_value AS column_default, cid + 1 AS ordinal_position " +
-        `FROM pragma_table_xinfo(${flavor.escapeValue(name)}, ${flavor.escapeValue(schema ?? "main")}) ` +
+        "dflt_value AS column_default, cid + 1 AS ordinal_position, " +
+        // SQLite assigns the ID only when the key is the rowid itself; every
+        // other primary key has its own index.
+        `CASE WHEN pk AND NOT EXISTS (SELECT 1 FROM pragma_index_list(${source()}) WHERE origin = 'pk') THEN 'YES' ELSE 'NO' END AS is_auto_increment ` +
+        `FROM pragma_table_xinfo(${source()}) ` +
         "WHERE hidden <> 1 ORDER BY cid"
       );
+    }
     return (
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
+      // The nextval default covers PostgreSQL serial and DuckDB sequences.
+      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
       ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
     );

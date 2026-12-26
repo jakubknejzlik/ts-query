@@ -12,7 +12,11 @@ export type IntrospectionOperation =
   | "show_tables"
   | "describe_table"
   | "show_columns";
-export type ColumnOptionName = "nullable" | "primaryKey" | "default";
+export type ColumnOptionName =
+  | "nullable"
+  | "primaryKey"
+  | "autoIncrement"
+  | "default";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
@@ -57,7 +61,12 @@ const tableIntrospection: IntrospectionOperation[] = [
   "describe_table",
   "show_columns",
 ];
-const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
+const options: ColumnOptionName[] = [
+  "nullable",
+  "primaryKey",
+  "autoIncrement",
+  "default",
+];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
     if (Array.isArray(v)) Object.freeze(v);
@@ -79,6 +88,8 @@ export const flavorCapabilities = Object.freeze({
     ...common,
     dialect: "duckdb",
     operations: [...ddl, ...introspection],
+    // Only a sequence as a default generates IDs, and defaults are literals.
+    createColumnOptions: options.filter((o) => o !== "autoIncrement"),
     addColumnOptions: ["nullable", "default"],
   }),
   postgres: capabilities({
@@ -141,8 +152,11 @@ export const flavorCapabilities = Object.freeze({
 });
 export class UnsupportedOperationError extends Error {
   readonly code = "unsupported_operation";
-  constructor(public readonly operation: string) {
-    super(`Unsupported operation, type or option: ${operation}`);
+  constructor(public readonly operation: string, hint?: string) {
+    super(
+      `Unsupported operation, type or option: ${operation}` +
+        (hint ? `. ${hint}` : "")
+    );
     this.name = "UnsupportedOperationError";
   }
 }
