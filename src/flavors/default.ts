@@ -25,9 +25,16 @@ export class DefaultFlavor implements ISQLFlavor {
   bindValue?: (value: unknown) => string;
   protected columnQuotes = "`";
   protected stringQuotes = `"`;
+  /** Whether the database treats a backslash in a string literal as an escape. */
+  protected backslashEscapes = false;
 
   constructor(public options?: FlavorOptions) {
     this.options = options;
+  }
+
+  protected quoteIdentifier(name: string): string {
+    const quote = this.columnQuotes;
+    return `${quote}${name.split(quote).join(quote + quote)}${quote}`;
   }
 
   escapeColumn(name: string, legacyParsing?: boolean): string {
@@ -87,15 +94,13 @@ export class DefaultFlavor implements ISQLFlavor {
     }
     return name
       .split(".")
-      .map((part) =>
-        part === "*" ? "*" : `${this.columnQuotes}${part}${this.columnQuotes}`
-      )
+      .map((part) => (part === "*" ? "*" : this.quoteIdentifier(part)))
       .join(".");
   }
 
   escapeTable(table: string): string {
     if (table.indexOf("-") !== -1) {
-      return `${this.columnQuotes}${table}${this.columnQuotes}`;
+      return this.quoteIdentifier(table);
     }
     return this.escapeColumn(table);
   }
@@ -118,10 +123,17 @@ export class DefaultFlavor implements ISQLFlavor {
       return this.escapeValue(this.formatDateValue(value));
     }
     if (typeof value === "string") {
-      return `${this.stringQuotes}${value.replace(
+      const str = this.backslashEscapes ? value.replace(/\\/g, "\\\\") : value;
+      return `${this.stringQuotes}${str.replace(
         new RegExp(`${this.stringQuotes}`, "g"),
         `${this.stringQuotes}${this.stringQuotes}`
       )}${this.stringQuotes}`;
+    }
+    if (typeof value === "object") {
+      // Arrays and plain objects would otherwise be stringified unquoted.
+      throw new TypeError(
+        "Arrays and objects cannot be rendered as an inline SQL value; serialize them first or use toSQLWithBindings()"
+      );
     }
     return `${value}`;
   }
