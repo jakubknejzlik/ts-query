@@ -204,10 +204,19 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         .forEach((name) => visitor.onTable?.(name, undefined, depth));
       if (node instanceof CreateTable || node instanceof CreateIndex)
         node.getColumns().forEach((c) => column(c.name));
+      if (node instanceof CreateTable)
+        node
+          .getForeignKeys()
+          .forEach((key) => key.references.columns.forEach(column));
       if (node instanceof AlterTable) {
         const action = node.getAction();
-        if (action?.kind === "addColumn") column(action.column.name);
-        else if (action) {
+        if (action?.kind === "addColumn") {
+          column(action.column.name);
+          if (action.references) column(action.references.column);
+        } else if (action?.kind === "addForeignKey") {
+          action.foreignKey.columns.forEach(column);
+          action.foreignKey.references.columns.forEach(column);
+        } else if (action && action.kind !== "dropForeignKey") {
           column(action.name);
           if (action.kind === "renameColumn") column(action.newName);
         }

@@ -2,11 +2,14 @@ import { assertSerializationVersion } from "./deserialize";
 import {
   columnDefinition,
   columnNames,
+  columnReference,
   ddlIdentifier,
   ddlObject,
+  foreignKeyDefinition,
   hasDuplicateNames,
   indexColumn,
   invalidDdl,
+  requireNullableForSetNull,
 } from "./ddl-types";
 
 export const schemaNodeKinds = Object.freeze([
@@ -20,6 +23,7 @@ export const schemaNodeKinds = Object.freeze([
   "create_index",
   "drop_index",
   "show_indexes",
+  "show_foreign_keys",
 ] as const);
 export type SchemaNodeKind = (typeof schemaNodeKinds)[number];
 export function isSchemaNodeKind(kind: unknown): kind is SchemaNodeKind {
@@ -33,11 +37,25 @@ export function validateColumn(value: any): void {
   if (value.options === undefined) invalidDdl("Column options are required");
   columnDefinition(value.name, value.dataType, value.options);
 }
+function isNonNull(options: any): boolean {
+  return options.nullable === false || options.primaryKey === true;
+}
+function validateForeignKey(value: any): void {
+  ddlObject(value, ["columns", "references"]);
+  foreignKeyDefinition(value.columns, value.references);
+}
 export function validateAction(value: any): void {
   switch (value?.kind) {
     case "addColumn":
-      ddlObject(value, ["kind", "column"]);
+      ddlObject(value, ["kind", "column", "references"]);
       validateColumn(value.column);
+      if (value.references !== undefined) {
+        columnReference(value.references);
+        requireNullableForSetNull(
+          value.references,
+          isNonNull(value.column.options)
+        );
+      }
       break;
     case "dropColumn":
       ddlObject(value, ["kind", "name"]);
@@ -47,6 +65,14 @@ export function validateAction(value: any): void {
       ddlObject(value, ["kind", "name", "newName"]);
       ddlIdentifier(value.name);
       ddlIdentifier(value.newName);
+      break;
+    case "addForeignKey":
+      ddlObject(value, ["kind", "foreignKey"]);
+      validateForeignKey(value.foreignKey);
+      break;
+    case "dropForeignKey":
+      ddlObject(value, ["kind", "name"]);
+      ddlIdentifier(value.name);
       break;
     default:
       invalidDdl("Unknown ALTER action; exactly one action is required");
@@ -81,6 +107,23 @@ function validateTableConstraints(node: any): void {
     // Array.from also visits holes, which forEach would skip.
     Array.from(node.unique, (names) => columnNames(names).forEach(find));
   }
+  if (node.foreignKeys !== undefined) {
+    if (!Array.isArray(node.foreignKeys) || !node.foreignKeys.length)
+      invalidDdl("Expected a non-empty array of foreign keys");
+    const names: string[] = [];
+    Array.from(node.foreignKeys as any[], (key) => {
+      validateForeignKey(key);
+      const columns = key.columns.map(find);
+      requireNullableForSetNull(
+        key.references,
+        columns.some(
+          (c) => isNonNull(c.options) || node.primaryKey?.includes(c.name)
+        )
+      );
+      if (key.references.name !== undefined) names.push(key.references.name);
+    });
+    if (hasDuplicateNames(names)) invalidDdl("Duplicate foreign key name");
+  }
 }
 /** Always applied to new nodes, even through direct fromJSON entry points. */
 export function validateSchemaNode(node: any): void {
@@ -95,6 +138,7 @@ export function validateSchemaNode(node: any): void {
         "ifNotExists",
         "primaryKey",
         "unique",
+        "foreignKeys",
       ]);
       ddlIdentifier(node.tableName, true);
       booleanFlag(node.ifNotExists);
@@ -156,6 +200,7 @@ export function validateSchemaNode(node: any): void {
     case "describe_table":
     case "show_columns":
     case "show_indexes":
+    case "show_foreign_keys":
       ddlObject(node, ["v", "type", "tableName"]);
       ddlIdentifier(node.tableName, true);
       break;

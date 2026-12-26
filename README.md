@@ -306,6 +306,36 @@ Q.createTable("members")
 Q.createIndex("members_email_uq").on("members").column("email").unique();
 ```
 
+### Foreign keys
+
+```ts
+Q.createTable("orders")
+  .column("tenant_id", T.int64())
+  .column("user_id", T.int64())
+  .foreignKey(["tenant_id", "user_id"], {
+    name: "orders_user_fk", // optional, needed to drop the key later
+    table: "users",
+    columns: ["tenant_id", "id"],
+    onDelete: "CASCADE", // optional, also onUpdate
+  });
+Q.alterTable("orders").addForeignKey(["user_id"], {
+  table: "users",
+  columns: ["id"],
+});
+Q.alterTable("orders").dropForeignKey("orders_user_fk");
+Q.alterTable("orders").addColumn("coupon_id", T.int64(), {
+  references: { table: "coupons", column: "id", onDelete: "SET NULL" },
+});
+```
+
+- **SQLite and D1** cannot add a foreign key to an existing column or drop one, so
+  `addForeignKey` and `dropForeignKey` throw. Declare the key in `createTable` or with a
+  new column, or rebuild the table. The referenced table must be in the same schema.
+  SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON`; D1 always does.
+- **PostgreSQL** drops a foreign key with `DROP CONSTRAINT`, so `dropForeignKey` removes
+  any constraint with that name. Authorize the name for untrusted requests.
+- `getTableNames()` and `summarize().tables` include the referenced tables.
+
 ### Capability matrix
 
 The frozen, exported `flavorCapabilities` matrix is also available through each
@@ -330,9 +360,14 @@ feature of the underlying database.
 | Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 | Table-level PK / unique types         | All types           | All except json | All supported types                     | All except unbounded string/json           | None       |
 | CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table               | No         |
+| CREATE TABLE foreign keys             | Yes, without a name | Yes             | Yes, within one schema                  | Yes                                        | No         |
+| ON DELETE / ON UPDATE                 | NO ACTION, RESTRICT | All             | All                                     | All except SET DEFAULT                     | No         |
+| ADD / DROP foreign key                | No                  | Yes             | No                                      | Yes                                        | No         |
+| ADD COLUMN with a foreign key         | No                  | Yes             | Yes, default must be NULL               | Yes                                        | No         |
 | Index column DESC                     | No                  | Yes             | Yes                                     | Yes                                        | No         |
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
-| All five introspection requests       | Yes                 | Yes             | No                                      | No                                         | No         |
+| List foreign keys                     | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| Other introspection requests          | Yes                 | Yes             | No                                      | No                                         | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -355,7 +390,7 @@ Support is checked against the documented syntax for
 [MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html), and
 [MySQL defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html).
 Generated SQL is unit-tested for every supported flavor. DuckDB and PostgreSQL
-also have in-memory execution tests, and index and key SQL is executed on SQLite
+also have in-memory execution tests, and index, key and foreign key SQL is executed on SQLite
 too; MySQL has no execution adapter in this repo.
 The DuckDB devDependency uses platform-specific prebuilt Node-API binaries;
 loading/querying was verified on Node 20, 22, 24, 25 and 26 on macOS arm64.
@@ -368,6 +403,7 @@ const tables = Q.showTables({ schema: "main" }); // schema is optional
 const description = Q.describeTable("main.events");
 const columns = Q.showColumns("main.events");
 const indexes = Q.showIndexes("main.events");
+const foreignKeys = Q.showForeignKeys("main.events");
 
 columns.toJSON(); // { type: "show_columns", tableName: "main.events" }
 columns.getTableName(); // "main.events"
@@ -375,7 +411,7 @@ tables.getSchema(); // "main"
 columns.toSQL(Q.flavors.duckdb); // an information_schema.columns SELECT
 ```
 
-`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, and `ShowIndexes` are distinct
+`ShowSchemas`, `ShowTables`, `DescribeTable`, `ShowColumns`, `ShowIndexes`, and `ShowForeignKeys` are distinct
 serializable node classes with `clone`, typed accessors, and a plain `toJSON()`
 request shape. DuckDB and PostgreSQL render information_schema queries:
 ShowSchemas returns `schema_name`; ShowTables returns `table_schema`, `table_name`,
@@ -386,6 +422,11 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
 ShowIndexes reads the database's own catalog and returns one row per index.
+ShowForeignKeys also works on MySQL (8.0+) and SQLite. It returns one row per key column:
+`constraint_index` (the same for all columns of one key), `constraint_name`,
+`ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`,
+`referenced_column_name`, `on_delete`, and `on_update`. SQLite does not report constraint
+names, so `constraint_name` is NULL there; without a schema it reads `main`.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
@@ -417,7 +458,7 @@ Q.deserialize(ddl, { allowedNodes: ["create_table"], allowRaw: false });
 kinds** at every query edge: `SelectQuery`, `InsertMutation`, `UpdateMutation`,
 `DeleteMutation`, existing `ctas`/`cvas`, and the exported `schemaNodeKinds`
 (`create_table`, `drop_table`, `alter_table`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`). These snake_case values also identify the new
+`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`, `show_foreign_keys`). These snake_case values also identify the new
 `MetadataOperationType` members returned by `getOperationType()` and `summarize().kind`.
 Conditions, expressions and tables continue to use
 the existing `allowRaw`, `functions`, identifier, and depth guards. An empty
@@ -426,7 +467,7 @@ allowlist denies all query nodes. For example, CTAS requires both `ctas` and
 introspection nodes always require explicit inclusion**, even with `allowRaw: true`.
 
 New nodes always validate every field and reject unknown properties at the
-root, column, type, options, default, index-column, and ALTER-action levels. Their public
+root, column, type, options, default, index-column, foreign-key, and ALTER-action levels. Their public
 `fromJSON` factories also validate structure; those factories are trusted AST
 construction entry points, not authorization gates. Only `Q.deserialize` enforces
 `allowedNodes`. Supported wire versions remain unversioned and `v: 1`, including
@@ -445,16 +486,18 @@ Completed:
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
 - Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
 - CREATE/DROP INDEX with per-column direction, table-level composite primary keys and unique constraints.
-- Five declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
+- Foreign keys in CREATE TABLE and ALTER TABLE, including composite keys and referential actions.
+- Six declarative introspection nodes with DuckDB/PostgreSQL rendering, foreign keys also for MySQL/SQLite, and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
 - Index prefix lengths for existing MySQL TEXT columns; partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
-- Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
+- Check constraints, named primary keys and unique constraints, adding or dropping them through ALTER TABLE, and rebuilding a SQLite table.
+- DEFERRABLE, MATCH, NOT VALID, and column lists in ON DELETE SET NULL for foreign keys.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
+- Iceberg-specific DDL; showRelations; other introspection rendering for SQLite/MySQL and any for Timestream; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
