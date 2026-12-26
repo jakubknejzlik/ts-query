@@ -14,6 +14,7 @@ export type IntrospectionOperation =
   | "show_tables"
   | "describe_table"
   | "show_columns"
+  | "show_primary_key"
   | "show_indexes";
 export type TableConstraintName = "primaryKey" | "unique";
 export type ColumnOptionName = "nullable" | "primaryKey" | "default";
@@ -77,14 +78,12 @@ const introspection: IntrospectionOperation[] = [
   "show_tables",
   "describe_table",
   "show_columns",
+  "show_primary_key",
   "show_indexes",
 ];
-const tableIntrospection: IntrospectionOperation[] = [
-  "show_tables",
-  "describe_table",
-  "show_columns",
-  "show_indexes",
-];
+const tableIntrospection = introspection.filter(
+  (operation) => operation !== "show_schemas"
+);
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
