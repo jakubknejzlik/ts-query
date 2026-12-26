@@ -43,7 +43,7 @@ than the database itself.
 | `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
 | Partial index (`where`)                   | No                  | Yes             | Yes                                       | No                                        | No         |
-| `showIndexes`                             | Yes                 | Yes             | Yes                                       | No                                        | No         |
+| `showIndexes`                             | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | Other introspection                       | Yes                 | Yes             | No                                        | No                                        | No         |
 
 ### Check support in code
@@ -109,7 +109,7 @@ network resources. Always deserialize untrusted queries for DuckDB with
   on an existing table
 - Changing a column's type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
-- Introspection for MySQL and Timestream, and for SQLite beyond `showIndexes`
+- Introspection for Timestream, and for SQLite and MySQL beyond `showIndexes`
 - Raw types, expression defaults, and exact defaults for very large numbers
 
 ## How support is tested

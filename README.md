@@ -81,7 +81,7 @@ table, so apply your own policy before you run it. See
 
 | Database          | Flavor                    | Queries and mutations | Schema changes | Introspection |
 | ----------------- | ------------------------- | --------------------- | -------------- | ------------- |
-| MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | No            |
+| MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | Indexes only  |
 | PostgreSQL        | `Q.flavors.postgres`      | Yes                   | Yes            | Yes           |
 | SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | Indexes only  |
 | DuckDB            | `Q.flavors.duckdb`        | Yes                   | Yes            | Yes           |

@@ -198,7 +198,7 @@ accept these requests from a client,
 ## Inspect a schema
 
 These builders describe a question about the schema. PostgreSQL and DuckDB can render
-all of them as SQL. SQLite can render `showIndexes` only.
+all of them as SQL. SQLite and MySQL can render `showIndexes` only.
 
 <CodePreview
   code={`return {
@@ -222,10 +222,13 @@ all of them as SQL. SQLite can render `showIndexes` only.
 - `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique
   constraints. DuckDB lists only indexes made with `CREATE INDEX`, and its `predicate` is
   always `NULL`.
-- `showIndexes` on SQLite returns `is_unique` and `is_primary` as `0` or `1`. Indexes behind
-  primary keys and unique constraints have no `definition`. The `predicate` is the text after
-  the first ` WHERE ` in the definition. If it cannot be found there, it is `NULL`, so check
-  `definition` too.
+- `showIndexes` on SQLite and MySQL returns `is_unique` and `is_primary` as `0` or `1`.
+- MySQL does not store the `CREATE INDEX` text, so ts-query builds the `definition` from
+  the catalog. For a primary key it is only a description and cannot be run, because MySQL
+  does not allow creating an index called `PRIMARY`. The `predicate` is always `NULL`.
+- On SQLite, indexes behind primary keys and unique constraints have no `definition`. The
+  `predicate` is the text after the first ` WHERE ` in the definition. If it cannot be found
+  there, it is `NULL`, so check `definition` too.
 
 You don't have to render SQL. An application with its own list of tables can read the
 request and answer it directly:
