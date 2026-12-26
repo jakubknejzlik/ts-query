@@ -758,7 +758,7 @@ const values = (data: Record<string, any>[]): SelectQuery => {
     result = result.addField(
       val === null || val === undefined
         ? new RawExpression("NULL")
-        : ExpressionBase.deserializeValue(val),
+        : ExpressionBase.fromValue(val),
       col
     );
   }
@@ -771,7 +771,7 @@ const values = (data: Record<string, any>[]): SelectQuery => {
       rowQuery = rowQuery.addField(
         val === null || val === undefined
           ? new RawExpression("NULL")
-          : ExpressionBase.deserializeValue(val)
+          : ExpressionBase.fromValue(val)
       );
     }
     result = result.union(rowQuery, UnionType.UNION_ALL);
@@ -825,9 +825,9 @@ export const Query = {
   expr: (val: InputValue) =>
     ExpressionBase.deserialize(inputValueToExpressionValue(val)),
   exprValue: (val: InputValue) =>
-    ExpressionBase.deserializeValue(inputValueToExpressionValue(val)),
+    ExpressionBase.fromValue(inputValueToExpressionValue(val)),
   value: (val: InputValue) =>
-    ExpressionBase.deserializeValue(inputValueToExpressionValue(val)),
+    ExpressionBase.fromValue(inputValueToExpressionValue(val)),
   column: (col: ExpressionRawValue) => Expression.escapeColumn(col),
   S: (literals: string | readonly string[]) => {
     return Fn.string(`${literals}`);
