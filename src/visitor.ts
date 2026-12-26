@@ -208,6 +208,8 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         node
           .getForeignKeys()
           .forEach((key) => key.references.columns.forEach(column));
+      if (node instanceof CreateIndex && node.getWhere())
+        condition(node.getWhere()!, depth);
       if (node instanceof AlterTable) {
         const action = node.getAction();
         if (action?.kind === "addColumn") {

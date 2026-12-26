@@ -46,6 +46,8 @@ export interface FlavorCapabilities {
   readonly uniqueIndex: boolean;
   /** False where the database accepts DESC but discards it. */
   readonly indexDescending: boolean;
+  /** CREATE INDEX with a WHERE condition. */
+  readonly partialIndex: boolean;
   readonly createIndexIfNotExists: boolean;
   readonly dropIndexIfExists: boolean;
   /** Index names are scoped to a table, so DROP INDEX must name it. */
@@ -119,6 +121,7 @@ const common = {
   maxStringKeyLength: 10485760,
   uniqueIndex: true,
   indexDescending: true,
+  partialIndex: true,
   createIndexIfNotExists: true,
   dropIndexIfExists: true,
   dropIndexRequiresTable: false,
@@ -143,6 +146,7 @@ export const flavorCapabilities = Object.freeze({
     referentialActions: ["NO ACTION", "RESTRICT"],
     foreignKeyNames: false,
     addColumnReferences: false,
+    partialIndex: false,
   }),
   postgres: capabilities({
     ...common,
@@ -155,7 +159,11 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [...ddlWithoutForeignKeyAlter, "show_foreign_keys"],
+    operations: [
+      ...ddlWithoutForeignKeyAlter,
+      "show_indexes",
+      "show_foreign_keys",
+    ],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
@@ -198,6 +206,7 @@ export const flavorCapabilities = Object.freeze({
     ],
     addColumnOptions: options,
     alterIfExists: false,
+    partialIndex: false,
     createIndexIfNotExists: false,
     dropIndexIfExists: false,
     dropIndexRequiresTable: true,
@@ -225,6 +234,7 @@ export const flavorCapabilities = Object.freeze({
     maxStringKeyLength: 0,
     uniqueIndex: false,
     indexDescending: false,
+    partialIndex: false,
     createIndexIfNotExists: false,
     dropIndexIfExists: false,
     dropIndexRequiresTable: false,

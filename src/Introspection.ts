@@ -89,28 +89,16 @@ abstract class TableIntrospection extends IntrospectionNode {
   getTableNames(): string[] {
     return [this.tableName];
   }
-  /** Render schema and table filters in SQL occurrence order. */
-  protected tableFilter(
-    flavor: ISQLFlavor,
-    schemaColumn: string,
-    tableColumn: string
-  ): string {
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    requireCapability(flavor, this.toJSON().type);
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
     return (
-      `${schemaColumn} = ` +
+      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
-      ` AND ${tableColumn} = ${flavor.escapeValue(name)}`
-    );
-  }
-  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
-    validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
-    return (
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND " +
-      this.tableFilter(flavor, "table_schema", "table_name") +
-      " ORDER BY ordinal_position"
+      ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
     );
   }
 }
@@ -165,19 +153,43 @@ export class ShowIndexes extends TableIntrospection {
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
     const { dialect } = requireCapability(flavor, "show_indexes");
-    if (dialect === "duckdb")
-      return (
-        "SELECT index_name, is_unique, is_primary, sql AS definition FROM duckdb_indexes() WHERE database_name = current_database() AND " +
-        this.tableFilter(flavor, "schema_name", "table_name") +
-        " ORDER BY index_name"
-      );
-    if (dialect === "postgres")
-      return (
-        "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE " +
-        this.tableFilter(flavor, "n.nspname", "t.relname") +
-        " ORDER BY i.relname"
-      );
-    throw new UnsupportedOperationError("show_indexes");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOrCurrent = () =>
+      schema === undefined ? "current_schema()" : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT index_name, is_unique, is_primary, sql AS definition, CAST(NULL AS VARCHAR) AS predicate FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = " +
+          schemaOrCurrent() +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY index_name`
+        );
+      case "postgres":
+        return (
+          "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition, pg_catalog.pg_get_expr(x.indpred, x.indrelid) AS predicate FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = " +
+          schemaOrCurrent() +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
+        );
+      case "sqlite": {
+        // SQLite keeps the condition only inside the CREATE INDEX text. Newlines
+        // and tabs become spaces, one for one, just to find where it starts.
+        const text =
+          "UPPER(REPLACE(REPLACE(REPLACE(m.sql, CHAR(9), ' '), CHAR(10), ' '), CHAR(13), ' '))";
+        return (
+          "SELECT l.name AS index_name, l.`unique` AS is_unique, l.origin = 'pk' AS is_primary, m.sql AS definition, " +
+          `CASE WHEN l.partial THEN TRIM(SUBSTR(m.sql, NULLIF(INSTR(${text}, ' WHERE '), 0) + 7)) END AS predicate ` +
+          `FROM pragma_index_list(${flavor.escapeValue(
+            name
+          )}, ${flavor.escapeValue(schema ?? "main")}) l ` +
+          `LEFT JOIN ${flavor.escapeColumn(
+            `${schema ?? "main"}.sqlite_master`
+          )} m ON m.type = 'index' AND m.name = l.name ORDER BY l.name`
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_indexes");
+    }
   }
   static fromJSON(node: any): ShowIndexes {
     validateSchemaNode(node);
@@ -209,13 +221,16 @@ export class ShowForeignKeys extends TableIntrospection {
     const parts = this.getTableName().split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
     const order = " ORDER BY constraint_index, ordinal_position";
     switch (dialect) {
       case "duckdb":
         // DuckDB has no other referential action and no cross-schema foreign keys.
         return (
-          "SELECT CAST(dense_rank() OVER (ORDER BY constraint_index) AS INTEGER) AS constraint_index, constraint_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position, unnest(constraint_column_names) AS column_name, schema_name AS referenced_table_schema, referenced_table AS referenced_table_name, unnest(referenced_column_names) AS referenced_column_name, 'NO ACTION' AS on_delete, 'NO ACTION' AS on_update FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY' AND database_name = current_database() AND " +
-          this.tableFilter(flavor, "schema_name", "table_name") +
+          "SELECT CAST(dense_rank() OVER (ORDER BY constraint_index) AS INTEGER) AS constraint_index, constraint_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position, unnest(constraint_column_names) AS column_name, schema_name AS referenced_table_schema, referenced_table AS referenced_table_name, unnest(referenced_column_names) AS referenced_column_name, 'NO ACTION' AS on_delete, 'NO ACTION' AS on_update FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY' AND database_name = current_database() AND schema_name = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(name)}` +
           order
         );
       case "postgres": {
@@ -228,8 +243,9 @@ export class ShowForeignKeys extends TableIntrospection {
           "FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace JOIN pg_catalog.pg_class r ON r.oid = c.confrelid JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace " +
           "CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, refnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum JOIN pg_catalog.pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refnum " +
           // A reference to a partitioned table adds one internal copy per partition.
-          "WHERE c.contype = 'f' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint p WHERE p.oid = c.conparentid AND p.conrelid = c.conrelid) AND " +
-          this.tableFilter(flavor, "n.nspname", "t.relname") +
+          "WHERE c.contype = 'f' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint p WHERE p.oid = c.conparentid AND p.conrelid = c.conrelid) AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)}` +
           order
         );
       }
@@ -237,7 +253,7 @@ export class ShowForeignKeys extends TableIntrospection {
         // Without aliases MySQL 8 returns upper-case result column names.
         return (
           "SELECT DENSE_RANK() OVER (ORDER BY k.constraint_name) AS constraint_index, k.constraint_name AS constraint_name, k.ordinal_position AS ordinal_position, k.column_name AS column_name, k.referenced_table_schema AS referenced_table_schema, k.referenced_table_name AS referenced_table_name, k.referenced_column_name AS referenced_column_name, r.delete_rule AS on_delete, r.update_rule AS on_update FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name WHERE k.referenced_table_name IS NOT NULL AND k.table_schema = " +
-          (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+          schemaOr("DATABASE()") +
           ` AND k.table_name = ${flavor.escapeValue(name)}` +
           order
         );

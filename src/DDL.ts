@@ -1,7 +1,9 @@
 // Load the dependency-free base before bindings enters the existing Query cycle.
 import { SchemaNode } from "./SchemaNode";
 import { toSQLWithBindings, SQLWithBindings } from "./bindings";
+import { Cond, Condition } from "./Condition";
 import { ISQLFlavor } from "./Flavor";
+import { indexConditionSQL } from "./index-condition";
 import { MySQLFlavor } from "./flavors/mysql";
 import { MetadataOperationType, OperationType } from "./interfaces";
 import {
@@ -751,11 +753,27 @@ export interface CreateIndexOptions {
   on?: string;
   unique?: boolean;
   ifNotExists?: boolean;
+  /** Indexes only matching rows; plain columns and literals only. */
+  where?: Condition;
+}
+/** Conditions are mutable, so the node keeps its own validated wire form. */
+function indexConditionJSON(condition: Condition): object {
+  if (!(condition instanceof Condition))
+    invalidDdl("where expects a condition made with Cond");
+  let json: any;
+  try {
+    json = JSON.parse(JSON.stringify(condition.toJSON()));
+  } catch (error) {
+    invalidDdl(`Invalid index condition: ${(error as Error).message}`);
+  }
+  indexConditionSQL(json);
+  return json;
 }
 export class CreateIndex extends DdlNode {
   private readonly tableName?: string;
   private readonly columns: readonly IndexColumn[];
   private readonly uniqueFlag: boolean;
+  private readonly condition?: object;
   private readonly flag: boolean;
   constructor(
     private readonly indexName: string,
@@ -764,7 +782,7 @@ export class CreateIndex extends DdlNode {
   ) {
     super();
     ddlIdentifier(indexName);
-    ddlObject(options, ["on", "unique", "ifNotExists"]);
+    ddlObject(options, ["on", "unique", "ifNotExists", "where"]);
     if (options.on !== undefined) ddlIdentifier(options.on, true);
     this.tableName = options.on;
     this.uniqueFlag = options.unique === undefined ? false : options.unique;
@@ -776,6 +794,8 @@ export class CreateIndex extends DdlNode {
     );
     if (hasDuplicateNames(this.columns.map((c) => c.name)))
       invalidDdl("Duplicate index column name");
+    if (options.where !== undefined)
+      this.condition = indexConditionJSON(options.where);
   }
   private with(
     options: CreateIndexOptions,
@@ -787,6 +807,7 @@ export class CreateIndex extends DdlNode {
         on: this.tableName,
         unique: this.uniqueFlag,
         ifNotExists: this.flag,
+        where: this.getWhere(),
         ...options,
       },
       columns
@@ -801,6 +822,15 @@ export class CreateIndex extends DdlNode {
   }
   unique(value = true): CreateIndex {
     return this.with({ unique: value });
+  }
+  /** Makes a partial index; repeated calls combine with AND, as in queries. */
+  where(condition: Condition): CreateIndex {
+    if (!(condition instanceof Condition))
+      invalidDdl("where expects a condition made with Cond");
+    const current = this.getWhere();
+    return this.with({
+      where: current ? Cond.and([current, condition])! : condition,
+    });
   }
   ifNotExists(value = true): CreateIndex {
     return this.with({ ifNotExists: value });
@@ -820,6 +850,9 @@ export class CreateIndex extends DdlNode {
   getColumns(): readonly IndexColumn[] {
     return this.columns;
   }
+  getWhere(): Condition | undefined {
+    return this.condition && Condition.fromJSON(this.condition);
+  }
   getUnique(): boolean {
     return this.uniqueFlag;
   }
@@ -837,6 +870,7 @@ export class CreateIndex extends DdlNode {
       columns: this.columns,
       unique: this.uniqueFlag,
       ifNotExists: this.flag,
+      ...(this.condition && { where: this.condition }),
     };
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
@@ -847,6 +881,7 @@ export class CreateIndex extends DdlNode {
       requireOption(caps.createIndexIfNotExists, "CreateIndex.ifNotExists");
     if (this.columns.some((c) => c.direction === "DESC"))
       requireOption(caps.indexDescending, "CreateIndex.descending");
+    if (this.condition) requireOption(caps.partialIndex, "CreateIndex.where");
     const tableName = this.tableName!;
     // SQLite qualifies the index name; the others qualify the table name.
     const sqlite = caps.dialect === "sqlite";
@@ -864,7 +899,15 @@ export class CreateIndex extends DdlNode {
         (c) =>
           identifierSQL(c.name, caps) + (c.direction === "DESC" ? " DESC" : "")
       )
-      .join(", ")})`;
+      .join(", ")})${
+      this.condition
+        ? ` WHERE ${indexConditionSQL(
+            this.condition,
+            (name) => identifierSQL(name, caps),
+            (value) => literalSQL(value, caps)
+          )}`
+        : ""
+    }`;
   }
   static fromJSON(node: any): CreateIndex {
     validateSchemaNode(node);
@@ -876,6 +919,8 @@ export class CreateIndex extends DdlNode {
         on: node.tableName,
         unique: node.unique,
         ifNotExists: node.ifNotExists,
+        where:
+          node.where === undefined ? undefined : Condition.fromJSON(node.where),
       },
       node.columns
     );

@@ -221,7 +221,7 @@ Default `serialize()` and `toJSON()` retain the legacy format and bytes.
 ## DuckDB, typed DDL and introspection
 
 ```ts
-import { Q, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
+import { Q, Cond, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
 
 const query = Q.select().field("id").from("events").limit(10).offset(2);
 query.toSQL(Q.flavors.duckdb);
@@ -302,8 +302,13 @@ to the new nodes; existing SELECT/CTAS/CVAS identifier behavior is unchanged.
 Q.createTable("members")
   .column("tenant_id", T.int64())
   .column("email", T.string({ length: 191 }))
+  .column("deleted_at", T.string())
   .primaryKey(["tenant_id", "email"]);
-Q.createIndex("members_email_uq").on("members").column("email").unique();
+Q.createIndex("members_email_uq")
+  .on("members")
+  .column("email")
+  .unique()
+  .where(Cond.isNull("deleted_at")); // optional; PostgreSQL and SQLite only
 ```
 
 ### Foreign keys
@@ -365,9 +370,11 @@ feature of the underlying database.
 | ADD / DROP foreign key                | No                  | Yes             | No                                      | Yes                                        | No         |
 | ADD COLUMN with a foreign key         | No                  | Yes             | Yes, default must be NULL               | Yes                                        | No         |
 | Index column DESC                     | No                  | Yes             | Yes                                     | Yes                                        | No         |
+| Partial index (WHERE)                 | No                  | Yes             | Yes                                     | No                                         | No         |
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | List foreign keys                     | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
-| Other introspection requests          | Yes                 | Yes             | No                                      | No                                         | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -421,7 +428,8 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_database()`. Tables/columns also use the supplied schema or
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
-ShowIndexes reads the database's own catalog and returns one row per index.
+ShowIndexes reads the database's own catalog and returns one row per index, with the
+condition of a partial index in `predicate`. It also supports SQLite.
 ShowForeignKeys also works on MySQL (8.0+) and SQLite. It returns one row per key column:
 `constraint_index` (the same for all columns of one key), `constraint_name`,
 `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`,
@@ -485,19 +493,19 @@ Completed:
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
 - Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
-- CREATE/DROP INDEX with per-column direction, table-level composite primary keys and unique constraints.
+- CREATE/DROP INDEX with per-column direction and partial index conditions, table-level composite primary keys and unique constraints.
 - Foreign keys in CREATE TABLE and ALTER TABLE, including composite keys and referential actions.
-- Six declarative introspection nodes with DuckDB/PostgreSQL rendering, foreign keys also for MySQL/SQLite, and consumer-owned execution.
+- Six declarative introspection nodes with DuckDB/PostgreSQL rendering, indexes also for SQLite, foreign keys also for MySQL/SQLite, and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
-- Index prefix lengths for existing MySQL TEXT columns; partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
+- Index prefix lengths for existing MySQL TEXT columns; expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
 - Check constraints, named primary keys and unique constraints, adding or dropping them through ALTER TABLE, and rebuilding a SQLite table.
 - DEFERRABLE, MATCH, NOT VALID, and column lists in ON DELETE SET NULL for foreign keys.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; other introspection rendering for SQLite/MySQL and any for Timestream; registry/database execution in the library.
+- Iceberg-specific DDL; showRelations; introspection rendering for Timestream, and for SQLite/MySQL beyond the capability matrix; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
@@ -507,7 +515,7 @@ Type-level changes: the widened `MetadataOperationType` enum and `GuardQuery`
 union can break exhaustive `switch` statements (including `never` checks).
 Consumers must handle the new DDL and introspection cases, including `create_index`,
 `drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
-(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`,
+(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
 `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
 capability objects must add them to compile; at runtime, missing ones fail closed.
 The string member of the `ColumnType` union gained an optional `length`; code that
