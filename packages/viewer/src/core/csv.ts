@@ -1,5 +1,6 @@
 import { formatValue } from "./columns.js";
-import type { DataAdapter, RowsRequest, ViewerRow } from "./types.js";
+import type { Source } from "./source.js";
+import type { RowsRequest, ViewerRow } from "./types.js";
 
 export const DEFAULT_MAX_LIMIT = 500;
 
@@ -11,16 +12,16 @@ export interface CollectedRows {
 
 /** Reads every row of a request page by page, up to `maxRows`. */
 export async function collectRows(
-  adapter: DataAdapter,
+  source: Source,
   request: RowsRequest,
   maxRows: number,
   signal: AbortSignal
 ): Promise<CollectedRows> {
   const rows: ViewerRow[] = [];
-  const maxLimit = adapter.maxLimit ?? DEFAULT_MAX_LIMIT;
+  const maxLimit = source.maxLimit ?? DEFAULT_MAX_LIMIT;
   for (;;) {
     const limit = Math.min(maxLimit, maxRows + 1 - rows.length);
-    const page = await adapter.selectRows(
+    const page = await source.selectRows(
       { ...request, limit, offset: rows.length },
       { signal }
     );

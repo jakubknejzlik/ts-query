@@ -1,17 +1,13 @@
 import { Q } from "@jakub.knejzlik/ts-query";
 import type { Database } from "@sqlite.org/sqlite-wasm";
-import {
-  toSelectQuery,
-  toUpdateMutation,
-  type DataAdapter,
-  type ViewerColumn,
-} from "../../src/core/index.js";
+import type { DataAdapter, ViewerColumn } from "../../src/react/index.js";
 
 /**
- * Reads and changes a SQLite database that runs in the page. An application talks to its
- * server here instead: it sends the request, and the server checks it.
+ * Runs the statements of the viewer in a SQLite database in the page. An
+ * application sends them to its API instead. ts-query cannot list the tables
+ * of SQLite yet, so the adapter does.
  */
-export function sqliteAdapter(db: Database): DataAdapter {
+export function sqliteAdapter(db: Database) {
   const describe = (table: string): ViewerColumn[] =>
     db
       .selectObjects("SELECT * FROM pragma_table_info(?) ORDER BY cid", [table])
@@ -38,18 +34,13 @@ export function sqliteAdapter(db: Database): DataAdapter {
     async describeTable(table) {
       return describe(table);
     },
-    async selectRows(request) {
-      const { sql, bindings } = toSelectQuery(request).toSQLWithBindings(
-        Q.flavors.sqlite
-      );
-      return db.selectObjects(sql, bindings as never);
+    async execute(query) {
+      // What an API does: read the serialized statement, check it and run it.
+      const { sql, bindings } = Q.deserialize(
+        query.serialize()
+      ).toSQLWithBindings(Q.flavors.sqlite);
+      const rows = db.selectObjects(sql, bindings as never);
+      return { rows, affectedRows: db.changes() };
     },
-    async updateRow(update) {
-      const { sql, bindings } = toUpdateMutation(update).toSQLWithBindings(
-        Q.flavors.sqlite
-      );
-      db.exec(sql, { bind: bindings as never });
-      return db.changes() === 1;
-    },
-  };
+  } satisfies DataAdapter;
 }

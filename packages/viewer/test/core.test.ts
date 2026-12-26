@@ -3,6 +3,7 @@ import {
   buildRowsRequest,
   buildRowUpdate,
   collectRows,
+  createSource,
   columnKind,
   filterOperators,
   isSearchable,
@@ -13,8 +14,10 @@ import {
   toCsv,
   toUpdateMutation,
   valueText,
-  type DataAdapter,
   type FilterOperator,
+  type DataAdapter,
+  type QueryResult,
+  type Source,
   type ViewerColumn,
   type ViewerFilter,
   type ViewState,
@@ -77,17 +80,17 @@ describe("parseFilterValue", () => {
 });
 
 describe("against SQLite", () => {
-  let adapter: DataAdapter;
+  let source: Source;
   let columns: ViewerColumn[];
   beforeAll(async () => {
-    adapter = sqliteAdapter(await openDemoDatabase());
-    columns = await adapter.describeTable("orders", { signal });
+    source = createSource(sqliteAdapter(await openDemoDatabase()));
+    columns = await source.describeTable("orders", { signal });
   });
 
   const select = async (patch: Partial<ViewState>) =>
     readBooleans(
       columns,
-      await adapter.selectRows(
+      await source.selectRows(
         buildRowsRequest(
           {
             table: "orders",
@@ -105,7 +108,7 @@ describe("against SQLite", () => {
     );
 
   it("lists tables with columns and keys", async () => {
-    const tables = await adapter.listTables({ signal });
+    const tables = await source.listTables({ signal });
     expect(tables.map((table) => table.name)).toEqual([
       "audit_log",
       "customers",
@@ -197,17 +200,17 @@ describe("against SQLite", () => {
       { table: "orders", filters: [], search: "", sort: null, page: 3, pageSize: 25 },
       columns
     );
-    const spy = vi.spyOn(adapter, "selectRows");
-    const all = await collectRows(adapter, request, 10_000, signal);
+    const spy = vi.spyOn(source, "selectRows");
+    const all = await collectRows(source, request, 10_000, signal);
     expect(all.limited).toBe(false);
     expect(new Set(all.rows.map((row) => row.id)).size).toBe(1240);
     expect(spy.mock.calls.every(([call]) => call.limit <= 500)).toBe(true);
 
-    const some = await collectRows(adapter, request, 600, signal);
+    const some = await collectRows(source, request, 600, signal);
     expect(some).toMatchObject({ limited: true });
     expect(some.rows).toHaveLength(600);
     // Exactly as many rows as the limit allows is a complete export.
-    const exact = await collectRows(adapter, request, 1240, signal);
+    const exact = await collectRows(source, request, 1240, signal);
     expect(exact.limited).toBe(false);
   });
 });
@@ -314,8 +317,8 @@ describe("row updates", () => {
 
   it("changes one row, and none that somebody else has changed", async () => {
     const db = await openDemoDatabase();
-    const adapter = sqliteAdapter(db);
-    const items = await adapter.describeTable("order_items", { signal });
+    const source = createSource(sqliteAdapter(db));
+    const items = await source.describeTable("order_items", { signal });
     const read = () =>
       db.selectObjects("SELECT * FROM order_items ORDER BY order_id, product_id");
     const [first, ...others] = read();
@@ -326,9 +329,9 @@ describe("row updates", () => {
       order_id: first!.order_id,
       product_id: first!.product_id,
     });
-    expect(await adapter.updateRow!(update)).toBe(true);
+    expect(await source.updateRow(update)).toBe(true);
     expect(read()).toEqual([{ ...first, quantity: 77 }, ...others]);
-    expect(await adapter.updateRow!({ ...update, set: { quantity: 5 } })).toBe(
+    expect(await source.updateRow({ ...update, set: { quantity: 5 } })).toBe(
       false
     );
     expect(read()[0]).toEqual({ ...first, quantity: 77 });
@@ -336,14 +339,14 @@ describe("row updates", () => {
 
   it("writes NULL and finds a value that was NULL", async () => {
     const db = await openDemoDatabase();
-    const adapter = sqliteAdapter(db);
-    const orders = await adapter.describeTable("orders", { signal });
+    const source = createSource(sqliteAdapter(db));
+    const orders = await source.describeTable("orders", { signal });
     const before = db.selectObject("SELECT * FROM orders WHERE note IS NULL")!;
     const note = () =>
       db.selectValue("SELECT note FROM orders WHERE id = ?", [before.id!]);
     const text = `it's "quoted"\r\nand long`;
     const set = buildRowUpdate("orders", orders, before, { note: text });
-    expect(await adapter.updateRow!(set)).toBe(true);
+    expect(await source.updateRow(set)).toBe(true);
     expect(note()).toBe(text);
     const back = buildRowUpdate(
       "orders",
@@ -351,7 +354,7 @@ describe("row updates", () => {
       { ...before, note: text },
       { note: null }
     );
-    expect(await adapter.updateRow!(back)).toBe(true);
+    expect(await source.updateRow(back)).toBe(true);
     expect(note()).toBeNull();
   });
 });
@@ -377,4 +380,50 @@ it("reads 1 and 0 of a boolean column", () => {
       [{ c: 1, n: 1 }, { c: "0", n: 0 }, { c: null }, { c: true }]
     )
   ).toEqual([{ c: true, n: 1 }, { c: false, n: 0 }, { c: null }, { c: true }]);
+});
+
+describe("createSource", () => {
+  const answer = (result: QueryResult) => {
+    const execute = vi.fn<DataAdapter["execute"]>(async () => result);
+    return { execute, source: createSource({ execute }) };
+  };
+
+  it("lists tables and columns with ts-query when the adapter does not", async () => {
+    const tables = answer({
+      rows: [
+        { table_schema: "public", table_name: "orders", table_type: "BASE TABLE" },
+        { table_schema: "public", table_name: "totals", table_type: "VIEW" },
+      ],
+    });
+    expect(await tables.source.listTables({ signal })).toEqual([
+      { name: "orders", readOnly: false },
+      { name: "totals", readOnly: true },
+    ]);
+    expect(tables.execute.mock.lastCall![0].toJSON()).toMatchObject({
+      type: "show_tables",
+    });
+
+    const columns = answer({
+      rows: [{ column_name: "id", data_type: "BIGINT", is_nullable: "NO" }],
+    });
+    expect(await columns.source.describeTable("orders", { signal })).toEqual([
+      { name: "id", type: "bigint", nullable: false },
+    ]);
+    expect(columns.execute.mock.lastCall![0].toJSON()).toMatchObject({
+      type: "describe_table",
+      tableName: "orders",
+    });
+  });
+
+  it("does not take an unclear answer for success", async () => {
+    const { source } = answer({});
+    const update = { table: "t", key: { id: 1 }, set: { a: 1 }, expected: {} };
+    await expect(source.updateRow(update)).rejects.toThrow("did not say");
+    await expect(
+      source.selectRows(
+        { table: "t", columns: ["a"], filters: [], orderBy: [], limit: 1, offset: 0 },
+        { signal }
+      )
+    ).rejects.toThrow("no rows");
+  });
 });

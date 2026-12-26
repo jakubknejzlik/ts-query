@@ -17,6 +17,7 @@ export {
   valueText,
   type ParsedValue,
 } from "./edit.js";
+export { createSource, type Source } from "./source.js";
 export { buildRowsRequest, toSelectQuery, type ViewState } from "./request.js";
 export {
   collectRows,

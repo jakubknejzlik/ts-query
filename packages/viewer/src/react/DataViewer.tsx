@@ -11,11 +11,13 @@ import {
   AccessDeniedError,
   buildRowsRequest,
   collectRows,
+  createSource,
   DEFAULT_MAX_LIMIT,
   readBooleans,
   toCsv,
   type DataAdapter,
   type RowsRequest,
+  type Source,
   type ViewerColumn,
   type ViewerFilter,
   type ViewerRow,
@@ -35,6 +37,8 @@ export interface DataViewerProps {
   adapter: DataAdapter;
   /** Table to open first. */
   defaultTable?: string;
+  /** Hides the controls for editing. The API still has to refuse changes. */
+  readOnly?: boolean;
   onTableChange?: (table: string) => void;
   theme?: "light" | "dark";
   density?: "compact" | "comfortable";
@@ -75,6 +79,7 @@ export function DataViewer(props: DataViewerProps) {
 
 function Viewer(props: DataViewerProps) {
   const { adapter, defaultTable, onTableChange, exportMaxRows = 10_000 } = props;
+  const source = useMemo(() => createSource(adapter), [adapter]);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(root);
   const [showTables, setShowTables] = useState(defaultTable === undefined);
@@ -95,8 +100,8 @@ function Viewer(props: DataViewerProps) {
     initial: Partial<ViewerFilter> & { column: string };
   } | null>(null);
 
-  const tables = useAsync("tables", (signal) => adapter.listTables({ signal }));
-  const schema = useColumns(adapter);
+  const tables = useAsync("tables", (signal) => source.listTables({ signal }));
+  const schema = useColumns(source);
   const listing = tables.data?.find((item) => item.name === table);
   const listed = listing?.columns;
   const columns = table === null ? undefined : (listed ?? schema.columns[table]);
@@ -112,7 +117,7 @@ function Viewer(props: DataViewerProps) {
     return all;
   }, [schema.columns, tables.data]);
 
-  const maxLimit = adapter.maxLimit ?? DEFAULT_MAX_LIMIT;
+  const maxLimit = source.maxLimit ?? DEFAULT_MAX_LIMIT;
   const size = Math.min(pageSize, maxLimit - 1);
   const request = useMemo(
     () =>
@@ -135,7 +140,7 @@ function Viewer(props: DataViewerProps) {
     table: request!.table,
     rows: readBooleans(
       columns!,
-      await adapter.selectRows(request!, { signal })
+      await source.selectRows(request!, { signal })
     ),
   }));
   // Rows of the previous table must not appear under the columns of this one.
@@ -152,7 +157,7 @@ function Viewer(props: DataViewerProps) {
   /** Asks first when the row panel holds changes that were not saved. */
   const guard = (then: () => void) => (dirty ? setLeaving({ then }) : then());
 
-  const writes = useRowWrites(adapter, (update, written) => {
+  const writes = useRowWrites(source, (update, written) => {
     if (answer.data?.table !== update.table || !columns) return;
     // Shows the new values at once; the answer then brings what was stored.
     if (written)
@@ -166,7 +171,7 @@ function Viewer(props: DataViewerProps) {
       }));
     answer.reload();
   });
-  const canWrite = Boolean(adapter.updateRow) && !listing?.readOnly;
+  const canWrite = !props.readOnly && !listing?.readOnly;
   const hasKey = columns?.some((column) => column.primaryKey);
   const save: SaveRow | undefined =
     canWrite && hasKey
@@ -228,7 +233,7 @@ function Viewer(props: DataViewerProps) {
     setEditing(null);
   };
 
-  const exporter = useExport(adapter, exportMaxRows);
+  const exporter = useExport(source, exportMaxRows);
   const narrowed = view.filters.length > 0 || search.trim() !== "";
   const shown = columns?.filter((column) => !view.hidden.includes(column.name));
   const schemaFailed = table !== null && !columns && schema.errors[table];
@@ -722,7 +727,7 @@ function useNarrow(element: HTMLElement | null) {
 }
 
 /** Loads columns of single tables, for sources that do not list them. */
-function useColumns(adapter: DataAdapter) {
+function useColumns(source: Source) {
   const [columns, setColumns] = useState<Record<string, ViewerColumn[]>>({});
   const [errors, setErrors] = useState<Record<string, unknown>>({});
   const started = useRef(new Set<string>());
@@ -745,7 +750,7 @@ function useColumns(adapter: DataAdapter) {
       const { signal } = controller.current;
       setErrors(({ [table]: _, ...rest }) => rest);
       Promise.resolve()
-        .then(() => adapter.describeTable(table, { signal }))
+        .then(() => source.describeTable(table, { signal }))
         .then(
           (result) => {
             if (!signal.aborted)
@@ -760,7 +765,7 @@ function useColumns(adapter: DataAdapter) {
           }
         );
     },
-    [adapter]
+    [source]
   );
 
   const failed = useMemo(
@@ -771,7 +776,7 @@ function useColumns(adapter: DataAdapter) {
   return { columns, errors, failed, load };
 }
 
-function useExport(adapter: DataAdapter, maxRows: number) {
+function useExport(source: Source, maxRows: number) {
   const [running, setRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -783,7 +788,7 @@ function useExport(adapter: DataAdapter, maxRows: number) {
     setMessage(null);
     try {
       const { rows, limited } = await collectRows(
-        adapter,
+        source,
         request,
         maxRows,
         signal

@@ -1,16 +1,42 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { StrictMode } from "react";
+import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  RowsRequest,
+  RowUpdate,
+  Source,
+  ViewerRow,
+} from "../src/core/index.js";
 import {
   AccessDeniedError,
-  DataViewer,
+  DataViewer as RealDataViewer,
   type DataAdapter,
-  type RowsRequest,
-  type RowUpdate,
-  type ViewerRow,
 } from "../src/react/index.js";
+
+// These tests watch what the component asks for, so they stand in for the
+// source. core.test.ts and the browser tests cover its ts-query statements.
+vi.mock("../src/core/source.js", () => ({
+  createSource: (adapter: unknown) => adapter,
+}));
+
+type TestSource = Omit<Source, "updateRow"> & Partial<Source>;
+
+function DataViewer({
+  adapter,
+  ...props
+}: Omit<ComponentProps<typeof RealDataViewer>, "adapter"> & {
+  adapter: TestSource;
+}) {
+  return (
+    <RealDataViewer
+      adapter={adapter as unknown as DataAdapter}
+      readOnly={!adapter.updateRow}
+      {...props}
+    />
+  );
+}
 
 class FakeResizeObserver {
   static width = 1200;
@@ -43,7 +69,7 @@ const people = Array.from({ length: 60 }, (_, index) => ({
   meta: index === 0 ? '{"a":1}' : null,
 }));
 
-function fakeAdapter(patch: Partial<DataAdapter> = {}) {
+function fakeAdapter(patch: Partial<TestSource> = {}) {
   const selectRows = vi.fn(async (request: RowsRequest) =>
     request.table === "people"
       ? people.slice(request.offset, request.offset + request.limit)
@@ -61,7 +87,7 @@ function fakeAdapter(patch: Partial<DataAdapter> = {}) {
     ]),
     selectRows,
     ...patch,
-  } satisfies DataAdapter;
+  } satisfies TestSource;
 }
 
 const lastRequest = (adapter: ReturnType<typeof fakeAdapter>) =>
@@ -333,7 +359,7 @@ describe("editing", () => {
       ],
       selectRows: vi.fn(async () => rows.map((row) => ({ ...row }))),
       updateRow,
-    } satisfies DataAdapter;
+    } satisfies TestSource;
     return { adapter, rows, updateRow };
   }
 

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessDeniedError,
   buildRowUpdate,
-  type DataAdapter,
   type RowUpdate,
+  type Source,
   type ViewerColumn,
   type ViewerRow,
 } from "../core/index.js";
@@ -22,11 +22,11 @@ export interface Toast {
 const TOAST_TIME = 7000;
 
 /**
- * Writes rows through the adapter and offers to take the last change back.
+ * Writes rows through the source and offers to take the last change back.
  * `onSettled` runs after every answer, with the values that were written.
  */
 export function useRowWrites(
-  adapter: DataAdapter,
+  source: Source,
   onSettled: (update: RowUpdate, written: boolean) => void
 ) {
   const [toast, setToast] = useState<Toast | null>(null);
@@ -46,7 +46,7 @@ export function useRowWrites(
   const send = async (update: RowUpdate): Promise<string | null> => {
     let error: string | null;
     try {
-      error = (await adapter.updateRow!(update))
+      error = (await source.updateRow(update))
         ? null
         : "the row has changed since it was loaded.";
     } catch (reason) {

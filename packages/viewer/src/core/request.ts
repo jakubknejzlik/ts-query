@@ -91,7 +91,7 @@ function filterCondition({ column, operator, value }: ViewerFilter): Condition {
   }
 }
 
-/** Builds the ts-query SELECT for a request, for adapters that send queries. */
+/** Builds the ts-query SELECT for a request. */
 export function toSelectQuery(request: RowsRequest): SelectQuery {
   let query = Q.select()
     .from(request.table)

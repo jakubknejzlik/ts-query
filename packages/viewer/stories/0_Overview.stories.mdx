@@ -5,7 +5,7 @@ import { Demo } from "./DataViewer.stories";
 
 # Data viewer
 
-`@jakub.knejzlik/ts-query-viewer` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form, when the adapter allows it.
+`@jakub.knejzlik/ts-query-viewer` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form. It is only a frontend: it sends ts-query statements to your API.
 
 The package is not on npm yet.
 
@@ -32,56 +32,62 @@ import "@jakub.knejzlik/ts-query-viewer/styles.css";
 
 ## Adapter
 
-An adapter connects the viewer to your API. `selectRows` receives a plain object with the table, columns, filters, search, order and page. `toSelectQuery` turns it into a ts-query `SELECT`:
+The viewer is only a frontend. Everything it does is a ts-query statement, which it hands to your adapter, and the adapter sends it to your API:
 
 ```ts
-import { toSelectQuery, type DataAdapter } from "@jakub.knejzlik/ts-query-viewer";
+import type { DataAdapter } from "@jakub.knejzlik/ts-query-viewer";
 
 const adapter: DataAdapter = {
-  listTables: ({ signal }) => api.get("/tables", { signal }),
-  describeTable: (table, { signal }) => api.get(`/tables/${table}`, { signal }),
-  selectRows: (request, { signal }) =>
-    api.post("/query", { query: toSelectQuery(request).serialize() }, { signal }),
+  execute: (query, { signal }) =>
+    api.post("/query", { query: query.serialize() }, { signal }),
 };
 ```
 
-- **The server decides what may be read.** The viewer runs in the browser, so your API must check the user, the table and the query on every request. See _Guarding untrusted queries_.
-- **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise the viewer loads columns when a table is opened.
-- **Leave out `rowCount` when counting is slow.** Paging does not need it: the viewer asks for one row more than it shows.
+`execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE`.
+
+The API decides what the user may do. The viewer does not limit it, so check every statement:
+
+```ts
+import { Q } from "@jakub.knejzlik/ts-query";
+
+const query = Q.deserialize(body.query, {
+  allowRaw: false,
+  allowedNodes: ["SelectQuery", "UpdateMutation", "show_tables", "describe_table"],
+});
+// Check the user, the tables and the columns here.
+const { sql, bindings } = query.toSQLWithBindings(Q.flavors.postgres);
+const { rows, rowCount } = await db.query(sql, bindings);
+return { rows, affectedRows: rowCount };
+```
+
+- **Limit what one statement can touch.** `allowedNodes` allows a kind of statement, not a table. An `UPDATE` without a condition changes every row, so check for the primary key when users may change only single rows. See _Guarding untrusted queries_.
+- **`allowRaw: false` is still too strict in two places.** It also refuses to set `NULL`, and names with spaces or accents.
 - **Send large integers and decimals as strings**, so they keep every digit.
 - **Send dates and times as the text the database prints.** Many drivers turn them into a JavaScript `Date`, which moves them to another time zone and cannot be saved back. Use `dateStrings: true` in mysql2 and `types.setTypeParser` in pg.
+- **Throw an error** to refuse a statement: the viewer shows its message. Throw `AccessDeniedError` to show that the user has no access.
+
+## Tables and columns
+
+The viewer asks with `Q.showTables()` and `Q.describeTable()`. ts-query supports them in PostgreSQL and DuckDB, and they do not return primary keys. Add `listTables` or `describeTable` to the adapter for another database, or to make rows editable:
+
+```ts
+const adapter: DataAdapter = {
+  execute,
+  listTables: ({ signal }) => api.get("/tables", { signal }),
+};
+// → [{ name: "orders", columns: [{ name: "id", type: "bigint", primaryKey: true }, …] }]
+```
+
+- **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise the viewer loads columns when a table is opened.
+- **Leave out `rowCount` when counting is slow.** Paging does not need it: the viewer asks for one row more than it shows.
 - **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. They can still be filtered by an exact value.
-- **Throw `AccessDeniedError`** to show that the user has no access.
 
 ## Editing
 
-Add `updateRow` to the adapter to make rows editable. It receives a plain object with the primary key, the new values and the values the user saw. Send that object to your server and build the `UPDATE` there. The `core` entry has no React:
-
-```ts
-// In the browser
-const adapter: DataAdapter = {
-  // …
-  updateRow: async (update) =>
-    (await api.post("/rows/update", update)).updated === 1,
-};
-```
-
-```ts
-// On the server, after checking the user, the table and the columns
-import { toUpdateMutation } from "@jakub.knejzlik/ts-query-viewer/core";
-
-const { sql, bindings } = toUpdateMutation(update).toSQLWithBindings(
-  Q.flavors.postgres
-);
-const { rowCount } = await db.query(sql, bindings);
-return { updated: rowCount };
-```
-
-- **Changes of other people are kept.** The `UPDATE` matches the old values too. When it changes no row, return `false`: the viewer says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
-- **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds.
 - **A table needs a primary key.** Without one the viewer shows it as read-only. Key columns cannot be edited.
-- **Set `readOnly: true`** on a table or a column that must not be edited. This only hides the controls, so the server must refuse the change too.
-- **Throw an error** to refuse a change. The viewer shows its message and keeps what the user typed.
+- **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, the viewer says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
+- **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds.
+- **Set `readOnly`** on the viewer, a table or a column to hide the controls. The API must still refuse the change.
 
 ## Appearance
 

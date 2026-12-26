@@ -6,16 +6,16 @@ import {
   buildRowsRequest,
   buildRowUpdate,
   columnKind,
+  createSource,
   filterOperators,
   isEditable,
   needsValue,
   parseCellValue,
   parseFilterValue,
   readBooleans,
-  toSelectQuery,
-  toUpdateMutation,
   valueText,
   type FilterOperator,
+  type QueryResult,
   type RowsRequest,
   type RowUpdate,
   type ViewerColumn,
@@ -27,9 +27,7 @@ interface Database {
   columns: ViewerColumn[];
   /** Creates the table again, with the rows below. */
   reset(): Promise<void>;
-  query(sql: string, bindings?: unknown[]): Promise<ViewerRow[]>;
-  /** Runs an UPDATE and returns how many rows it matched. */
-  update(sql: string, bindings: unknown[]): Promise<number>;
+  run(sql: string, bindings: unknown[]): Promise<QueryResult>;
   flavor: (typeof Q.flavors)[keyof typeof Q.flavors];
   close(): Promise<void>;
 }
@@ -97,9 +95,10 @@ async function openPostgres(): Promise<Database> {
         );
         INSERT INTO samples VALUES ${ROWS};`);
     },
-    query: async (sql, bindings) => (await client.query(sql, bindings)).rows,
-    update: async (sql, bindings) =>
-      (await client.query(sql, bindings)).rowCount!,
+    async run(sql, bindings) {
+      const { rows, rowCount } = await client.query(sql, bindings);
+      return { rows, affectedRows: rowCount ?? 0 };
+    },
     close: () => client.end(),
   };
 }
@@ -141,17 +140,32 @@ async function openMySQL(): Promise<Database> {
         );
         INSERT INTO samples VALUES ${ROWS.replace(/\n(?=line)/, "\\n")};`);
     },
-    query: async (sql, bindings) =>
-      (await connection.query(sql, bindings))[0] as ViewerRow[],
-    update: async (sql, bindings) =>
-      ((await connection.query(sql, bindings))[0] as { affectedRows: number })
-        .affectedRows,
+    async run(sql, bindings) {
+      const [result] = await connection.query(sql, bindings);
+      return Array.isArray(result)
+        ? { rows: result as ViewerRow[] }
+        : { affectedRows: (result as { affectedRows: number }).affectedRows };
+    },
     close: () => connection.end(),
   };
 }
 
-/** A request and its answer travel as JSON between the viewer and a server. */
+/** The statement and its answer travel as text between the viewer and an API. */
 const overHttp = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** What an API does with a statement, after it has checked the user. */
+async function api(db: Database, body: string): Promise<QueryResult> {
+  const query = Q.deserialize(body, {
+    allowedNodes: [
+      "SelectQuery",
+      "UpdateMutation",
+      "show_tables",
+      "describe_table",
+    ],
+  });
+  const { sql, bindings } = query.toSQLWithBindings(db.flavor);
+  return db.run(sql, bindings);
+}
 
 /** Another valid value for every kind of column, as a user would type it. */
 const TYPED: Record<string, string> = {
@@ -180,12 +194,12 @@ describe.each([
   beforeEach(() => db.reset());
   afterAll(() => db?.close());
 
-  const select = async (request: RowsRequest) => {
-    const { sql, bindings } = toSelectQuery(overHttp(request)).toSQLWithBindings(
-      db.flavor
-    );
-    return readBooleans(db.columns, overHttp(await db.query(sql, bindings)));
-  };
+  const { signal } = new AbortController();
+  const source = createSource({
+    execute: async (query) => overHttp(await api(db, query.serialize())),
+  });
+  const select = async (request: RowsRequest) =>
+    readBooleans(db.columns, await source.selectRows(request, { signal }));
   const rows = (state: Partial<ViewState> = {}) =>
     select(
       buildRowsRequest(
@@ -201,12 +215,7 @@ describe.each([
         db.columns
       )
     );
-  const write = (update: RowUpdate) => {
-    const { sql, bindings } = toUpdateMutation(
-      overHttp(update)
-    ).toSQLWithBindings(db.flavor);
-    return db.update(sql, bindings);
-  };
+  const write = (update: RowUpdate) => source.updateRow(update);
   const edited = (name: string, text: string) => {
     const parsed = parseCellValue(
       db.columns.find((item) => item.name === name)!,
@@ -259,9 +268,7 @@ describe.each([
     const before = await rows();
     for (const [index, row] of before.entries()) {
       const set = edited(name, TYPED[name]!);
-      expect(await write(buildRowUpdate("samples", db.columns, row, set))).toBe(
-        1
-      );
+      expect(await write(buildRowUpdate("samples", db.columns, row, set))).toBe(true);
       const after = await rows();
       // Nothing else has changed: no other column and no other row.
       expect(after).toEqual(
@@ -279,7 +286,7 @@ describe.each([
         { ...row, ...set },
         { [name]: row[name] ?? null }
       );
-      expect(await write(undo)).toBe(1);
+      expect(await write(undo)).toBe(true);
       expect(await rows()).toEqual(before);
     }
   });
@@ -306,8 +313,8 @@ describe.each([
         status: null,
         ref: null,
       }[name]!;
-      expect(await write({ ...mine, expected: {}, set: { [name]: theirs } })).toBe(1);
-      expect(await write(mine)).toBe(0);
+      expect(await write({ ...mine, expected: {}, set: { [name]: theirs } })).toBe(true);
+      expect(await write(mine)).toBe(false);
       expect((await rows())[0]![name]).not.toEqual(mine.set[name]);
     }
   );
@@ -320,7 +327,7 @@ describe.each([
         .filter(isEditable)
         .map(({ name }) => edited(name, TYPED[name]!))
     ) as ViewerRow;
-    expect(await write(buildRowUpdate("samples", db.columns, row!, set))).toBe(1);
+    expect(await write(buildRowUpdate("samples", db.columns, row!, set))).toBe(true);
     const after = await rows();
     expect(after[0]).toMatchObject({ name: TYPED.name, body: TYPED.body });
     expect(after.slice(1)).toEqual(others);
@@ -332,5 +339,23 @@ describe.each([
       status: "unknown",
     });
     await expect(write(update)).rejects.toThrow();
+  });
+
+  it("lists tables and columns, or says that ts-query cannot", async () => {
+    if (db.flavor === Q.flavors.mysql) {
+      await expect(source.listTables({ signal })).rejects.toThrow("show_tables");
+      return;
+    }
+    expect(await source.listTables({ signal })).toContainEqual({
+      name: "samples",
+      readOnly: false,
+    });
+    const columns = await source.describeTable("samples", { signal });
+    expect(columns.map(({ name }) => name)).toEqual(
+      db.columns.map(({ name }) => name)
+    );
+    expect(columns.map(columnKind).slice(0, 9)).toEqual(
+      db.columns.map(columnKind).slice(0, 9)
+    );
   });
 });

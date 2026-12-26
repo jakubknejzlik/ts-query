@@ -1,3 +1,10 @@
+import type {
+  DescribeTable,
+  SelectQuery,
+  ShowTables,
+  UpdateMutation,
+} from "@jakub.knejzlik/ts-query";
+
 /** What the viewer needs to know about a column type to filter and format it. */
 export type ColumnKind =
   | "text"
@@ -26,7 +33,7 @@ export interface ViewerTable {
   rowCount?: number;
   /**
    * Columns, when the source lists them together with the tables. Without them
-   * the viewer calls `describeTable` once a table is expanded or opened, and
+   * the viewer describes the table once a table is expanded or opened, and
    * the table filter can match only the columns loaded so far.
    */
   columns?: ViewerColumn[];
@@ -62,7 +69,7 @@ export interface ViewerSort {
   direction: "asc" | "desc";
 }
 
-/** Plain description of the rows to read. It holds no SQL. */
+/** The rows to read, before they become a ts-query SELECT. */
 export interface RowsRequest {
   table: string;
   columns: string[];
@@ -75,7 +82,7 @@ export interface RowsRequest {
 
 export type ViewerRow = Record<string, unknown>;
 
-/** Plain description of a change to one row. It holds no SQL. */
+/** A change to one row, before it becomes a ts-query UPDATE. */
 export interface RowUpdate {
   table: string;
   /** Primary key of the row. */
@@ -94,32 +101,45 @@ export interface RequestOptions {
   signal: AbortSignal;
 }
 
+/** Every ts-query statement the viewer sends. */
+export type ViewerQuery =
+  | SelectQuery
+  | UpdateMutation
+  | ShowTables
+  | DescribeTable;
+
+export interface QueryResult {
+  /**
+   * Rows of a read, keyed by column name. Send integers and decimals that do
+   * not fit a JavaScript number as strings, and dates and times as the text
+   * the database prints.
+   */
+  rows?: ViewerRow[];
+  /** Number of rows an `UPDATE` matched. The viewer needs it to see conflicts. */
+  affectedRows?: number;
+}
+
 /**
- * Connects the viewer to a data source. The source must check access and
- * validate every request itself: the viewer runs in the browser, so anything
- * it hides or refuses is not a protection.
+ * Connects the viewer to an API that runs ts-query. The viewer does not limit
+ * what is asked: the API must check every statement and refuse what the user
+ * may not do.
  */
 export interface DataAdapter {
-  listTables(options: RequestOptions): Promise<ViewerTable[]>;
-  describeTable(
+  /**
+   * Runs one statement, usually by sending `query.serialize()` to the API.
+   * Throw when it is refused: the message is shown to the user.
+   */
+  execute(query: ViewerQuery, options: RequestOptions): Promise<QueryResult>;
+  /** Replaces `Q.showTables()`, which works in PostgreSQL and DuckDB. */
+  listTables?(options: RequestOptions): Promise<ViewerTable[]>;
+  /**
+   * Replaces `Q.describeTable()`, which works in PostgreSQL and DuckDB and does
+   * not return primary keys. Rows can be edited only in tables with a key.
+   */
+  describeTable?(
     table: string,
     options: RequestOptions
   ): Promise<ViewerColumn[]>;
-  /**
-   * Returns at most `request.limit` rows, keyed by column name. Send integers
-   * and decimals that do not fit a JavaScript number as strings, and dates and
-   * times as the text the database prints.
-   */
-  selectRows(
-    request: RowsRequest,
-    options: RequestOptions
-  ): Promise<ViewerRow[]>;
-  /**
-   * Changes one row. Return `false` when no row matched, and throw when the
-   * change is refused: the message is shown to the user. Leave it out to make
-   * the viewer read-only.
-   */
-  updateRow?(update: RowUpdate): Promise<boolean>;
   /** Most rows one request may ask for. Defaults to 500. */
   maxLimit?: number;
 }
