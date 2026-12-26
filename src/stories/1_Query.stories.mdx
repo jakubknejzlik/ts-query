@@ -65,28 +65,21 @@ Q.select()
 `}
 />
 
-### Typed NULL in strict mode
+### NULL in strict mode
 
-Use `Q.value(null)` when a serialized query must pass `allowRaw: false`. It is a
-typed literal and becomes a null binding. `Q.null()` uses a legacy raw SQL node,
-so strict deserialization rejects it with `raw_not_allowed`, even though it
-renders as SQL NULL in permissive mode.
+`allowRaw: false` accepts NULL as a value, whether it comes from `Q.null()`,
+`Q.value(null)` or `Q.update(...).set({ column: null })`. It becomes a null
+binding. Any other raw SQL is still rejected with `raw_not_allowed`.
 
 <CodePreview
   code={`const guards = { allowRaw: false, functions: [], maxDepth: 0 };
-const typed = Q.select().field(Q.value(null), 'placeholder');
-const accepted = Q.deserialize(
-  typed.serialize({ version: 1 }),
+const update = Q.update('users')
+  .set({ nickname: null })
+  .where(Cond.equal('id', 1));
+return Q.deserialize(
+  update.serialize({ version: 1 }),
   guards,
-).toSQLWithBindings(Q.flavors.sqlite);
-try {
-  const legacy = Q.select().field(Q.null(), 'placeholder');
-  Q.deserialize(legacy.serialize({ version: 1 }), guards);
-  return { accepted, legacy: 'Unexpectedly accepted' };
-} catch (error) {
-  if (!(error instanceof DeserializeError)) throw error;
-  return { accepted, legacy: { name: error.name, code: error.code } };
-}`}
+).toSQLWithBindings(Q.flavors.sqlite);`}
 />
 
 ### Table Aliasing:
