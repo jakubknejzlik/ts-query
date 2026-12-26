@@ -22,7 +22,8 @@ return Object.fromEntries(
 
 Queries, conditions and mutations render for every flavor, but ts-query does not check
 that the database supports each function or statement. Functions without a translation
-are passed through with the name you used.
+are passed through with the name you used. `Fn` functions are meant to return the same result
+everywhere; see the [known differences](?path=/docs/3-functions--docs#known-differences).
 
 ## Schema support matrix
 

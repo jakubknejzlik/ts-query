@@ -134,6 +134,32 @@ Combining functions to create complex expressions:
 
 <QueryPreview code={`Fn.sum(Fn.ifnull('revenue', Q.value(0)));`} />
 
-## Conclusion
+## Same meaning on every database
 
-The Function Builder greatly simplifies the construction of SQL functions, making your queries more readable and easier to maintain. It covers a wide range of functionalities, from simple arithmetic operations to complex conditional and aggregate expressions.
+Functions in `Fn` are meant to be one interface for all databases:
+
+- A function has one described meaning and returns the same result on every database that
+  supports it.
+- If a database cannot do it, ts-query should throw a clear error instead of returning a
+  different result.
+- To use the behavior of one database, write it with `Q.raw()`.
+
+This is the goal, and not every function meets it yet.
+
+### Known differences
+
+These were found by running the functions on MySQL 8.4, PostgreSQL, DuckDB and SQLite.
+Amazon Timestream was not checked.
+
+| Function | Difference |
+| --- | --- |
+| `Fn.divide` with two integers | `7 / 2` is `3.5` on MySQL and DuckDB, but `3` on PostgreSQL and SQLite |
+| `Fn.divide` by zero | `NULL` on MySQL and SQLite, infinity on DuckDB, an error on PostgreSQL |
+| `Fn.priceCurrentAndPreviousDiffField` with integers | Loses the decimal part on PostgreSQL and SQLite, like `Fn.divide` |
+| `Fn.concat` with a `NULL` | The result is `NULL` on MySQL; the other databases skip the `NULL` |
+| `Fn.year`, `Fn.month` | SQLite returns text, such as `'01'`, so comparing it with a number does not match. It also converts the date from UTC to the local timezone first |
+| `Fn.dateAdd` with months or years | When the day does not exist, SQLite moves into the next month: January 31 plus one month is March 3, not February 28 |
+| `Fn.substring` with a start below 1 | Start `0` returns an empty text on MySQL. A negative start counts from the end, except on PostgreSQL |
+| `Fn.dateDiff` | See [DateDiff](#date-functions) |
+
+`Fn.concat` on SQLite needs version 3.44 or newer.

@@ -71,3 +71,4 @@ The library uses TypeScript's type system extensively with:
 3. Each SQL flavor handles its own escaping and formatting rules
 4. The library uses method chaining for fluent API (most methods return `this`)
 5. Static factory methods are preferred for creating conditions and functions
+6. `Fn.*` functions are one interface across databases: each has one documented meaning and should return the same result on every supported flavor. If a flavor cannot do that, throw a clear error instead of returning a different result. Database-specific behavior belongs in `Q.raw()`. Some functions do not meet this yet; they are listed under "Known differences" in `src/stories/3_Function.stories.mdx`. Update that list when you fix one or find another
