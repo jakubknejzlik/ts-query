@@ -26,13 +26,13 @@ jest src/Query.test.ts  # Run a specific test file
 npm run storybook  # Start Storybook dev server on port 6006
 npm run build-storybook  # Build static Storybook site
 ```
-The Storybook includes the data viewer, so install its dependencies first: `npm ci --prefix packages/viewer`.
+The Storybook includes ts-query Studio, so install its dependencies first: `npm ci --prefix packages/studio`.
 
-### Data viewer (`packages/viewer`)
+### ts-query Studio (`packages/studio`)
 A separate React package with its own lockfile. It is not an npm workspace, so the root install stays small.
 ```bash
-npm run build                # In the root first: the viewer's type check reads dist/
-cd packages/viewer && npm ci
+npm run build                # In the root first: Studio's type check reads dist/
+cd packages/studio && npm ci
 npm run typecheck && npm test
 npm run test:databases       # Against MySQL and PostgreSQL in Docker
 npm run test:browser         # Clicks through the built Storybook (npm run build-storybook in the root)

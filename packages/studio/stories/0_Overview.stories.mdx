@@ -1,0 +1,104 @@
+import { Meta } from "@storybook/addon-docs";
+import { Demo } from "./DataStudio.stories";
+
+<Meta title="ts-query Studio/Overview" />
+
+# ts-query Studio
+
+`@jakub.knejzlik/ts-query-studio` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form. It is only a frontend: it sends ts-query statements to your API.
+
+The package is not on npm yet.
+
+## Try it
+
+The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query `SELECT` or `UPDATE`, and nothing leaves the page. Reload the page to start over.
+
+Double-click a cell to edit it, or open the pencil to edit the whole row.
+
+<Demo theme="light" density="compact" defaultTable="orders" height={620} />
+
+## Usage
+
+Studio fills its parent, so give the parent a height. Create the adapter outside the component, because a new adapter loads everything again.
+
+```tsx
+import { DataStudio } from "@jakub.knejzlik/ts-query-studio";
+import "@jakub.knejzlik/ts-query-studio/styles.css";
+
+<div style={{ height: "100vh" }}>
+  <DataStudio adapter={adapter} defaultTable="orders" />
+</div>;
+```
+
+## Adapter
+
+Studio is only a frontend. Everything it does is a ts-query statement, which it hands to your adapter, and the adapter sends it to your API:
+
+```ts
+import type { DataAdapter } from "@jakub.knejzlik/ts-query-studio";
+
+const adapter: DataAdapter = {
+  execute: (query, { signal }) =>
+    api.post("/query", { query: query.serialize() }, { signal }),
+};
+```
+
+`execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE`.
+
+The API decides what the user may do. Studio does not limit it, so check every statement:
+
+```ts
+import { Q } from "@jakub.knejzlik/ts-query";
+
+const query = Q.deserialize(body.query, {
+  allowRaw: false,
+  allowedNodes: ["SelectQuery", "UpdateMutation", "show_tables", "describe_table"],
+});
+// Check the user, the tables and the columns here.
+const { sql, bindings } = query.toSQLWithBindings(Q.flavors.postgres);
+const { rows, rowCount } = await db.query(sql, bindings);
+return { rows, affectedRows: rowCount };
+```
+
+- **Limit what one statement can touch.** `allowedNodes` allows a kind of statement, not a table. An `UPDATE` without a condition changes every row, so check for the primary key when users may change only single rows. See _Guarding untrusted queries_.
+- **`allowRaw: false` is still too strict in two places.** It also refuses to set `NULL`, and names with spaces or accents.
+- **Send large integers and decimals as strings**, so they keep every digit.
+- **Send dates and times as the text the database prints.** Many drivers turn them into a JavaScript `Date`, which moves them to another time zone and cannot be saved back. Use `dateStrings: true` in mysql2 and `types.setTypeParser` in pg.
+- **Throw an error** to refuse a statement: Studio shows its message. Throw `AccessDeniedError` to show that the user has no access.
+
+## Tables and columns
+
+Studio asks with `Q.showTables()` and `Q.describeTable()`. ts-query supports them in PostgreSQL and DuckDB, and they do not return primary keys. Add `listTables` or `describeTable` to the adapter for another database, or to make rows editable:
+
+```ts
+const adapter: DataAdapter = {
+  execute,
+  listTables: ({ signal }) => api.get("/tables", { signal }),
+};
+// → [{ name: "orders", columns: [{ name: "id", type: "bigint", primaryKey: true }, …] }]
+```
+
+- **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise Studio loads columns when a table is opened.
+- **Leave out `rowCount` when counting is slow.** Paging does not need it: Studio asks for one row more than it shows.
+- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. They can still be filtered by an exact value.
+
+## Editing
+
+- **A table needs a primary key.** Without one Studio shows it as read-only. Key columns cannot be edited.
+- **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
+- **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds.
+- **Set `readOnly`** on Studio, a table or a column to hide the controls. The API must still refuse the change.
+
+## Appearance
+
+Pass `theme="dark"` or `density="comfortable"`, or override the CSS variables:
+
+```css
+.tsqs {
+  --tsqs-primary: #1677ff;
+  --tsqs-on-primary: #fff;
+  --tsqs-focus: #0958d9;
+  --tsqs-selected: #e6f4ff;
+  --tsqs-radius: 6px;
+}
+```

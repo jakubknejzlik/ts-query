@@ -1,0 +1,781 @@
+/*
+ * Everything is scoped to .tsqs and unlayered, so it wins over layered resets
+ * of the host. Override the custom properties to match an application.
+ */
+.tsqs {
+  --tsqs-bg: #fff;
+  --tsqs-side: #fafafa;
+  --tsqs-ink: #0b0b0d;
+  --tsqs-muted: #66686e;
+  --tsqs-line: #e6e6e8;
+  --tsqs-line-strong: #cfcfd4;
+  --tsqs-hover: #f3f3f5;
+  --tsqs-danger: #c21f2c;
+  --tsqs-primary: oklch(0.8841 0.1927 162.4065);
+  --tsqs-on-primary: oklch(0.1998 0.1317 265.7063);
+  --tsqs-focus: oklch(0.36 0.17 265.7);
+  --tsqs-selected: oklch(0.945 0.075 162.4);
+  --tsqs-radius: 8px;
+  --tsqs-shadow: 0 8px 24px rgb(10 10 30 / 0.14);
+  --tsqs-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --tsqs-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --tsqs-control: 34px;
+  --tsqs-row: 36px;
+  --tsqs-tree-column: 28px;
+
+  color-scheme: light;
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+  background: var(--tsqs-bg);
+  color: var(--tsqs-ink);
+  font: 14px/1.4 var(--tsqs-font);
+  text-align: left;
+}
+.tsqs[data-theme="dark"] {
+  --tsqs-bg: #0e0f13;
+  --tsqs-side: #14161b;
+  --tsqs-ink: #f1f1f3;
+  --tsqs-muted: #a1a5af;
+  --tsqs-line: #262931;
+  --tsqs-line-strong: #3b404b;
+  --tsqs-hover: #1b1e25;
+  --tsqs-danger: #ff8a8a;
+  --tsqs-focus: oklch(0.8841 0.1927 162.4065);
+  --tsqs-selected: oklch(0.33 0.07 165);
+  --tsqs-shadow: 0 10px 30px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+.tsqs[data-density="comfortable"] {
+  --tsqs-row: 44px;
+}
+.tsqs[data-narrow] {
+  --tsqs-control: 44px;
+  --tsqs-row: 44px;
+  --tsqs-tree-column: 44px;
+}
+
+/* Undo what a host stylesheet may do to bare elements. */
+.tsqs *,
+.tsqs *::before,
+.tsqs *::after {
+  box-sizing: border-box;
+}
+.tsqs :is(h1, h2, p, table) {
+  margin: 0;
+}
+.tsqs :is(button, input, select, textarea) {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+.tsqs button {
+  cursor: pointer;
+}
+.tsqs button:disabled {
+  cursor: not-allowed;
+}
+.tsqs svg {
+  display: block;
+  flex: none;
+}
+.tsqs code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tsqs-muted);
+  font: 12px var(--tsqs-mono);
+}
+.tsqs :focus-visible {
+  outline: 2px solid var(--tsqs-focus);
+  outline-offset: -2px;
+}
+.tsqs ::placeholder {
+  color: var(--tsqs-muted);
+  opacity: 1;
+}
+.tsqs .tsqs-muted {
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-error {
+  color: var(--tsqs-danger);
+}
+
+/* Controls */
+.tsqs .tsqs-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--tsqs-control);
+  padding: 0 10px;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-bg);
+  white-space: nowrap;
+}
+.tsqs .tsqs-button:disabled {
+  opacity: 0.45;
+}
+.tsqs .tsqs-button.tsqs-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+.tsqs .tsqs-button:hover:not(:disabled) {
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-button.tsqs-primary {
+  border-color: var(--tsqs-primary);
+  background: var(--tsqs-primary);
+  color: var(--tsqs-on-primary);
+  font-weight: 600;
+}
+.tsqs .tsqs-button.tsqs-icon {
+  flex: none;
+  width: var(--tsqs-control);
+  padding: 0;
+}
+.tsqs .tsqs-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--tsqs-control);
+  padding: 0 10px;
+  border: 1px solid var(--tsqs-line-strong);
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-bg);
+}
+.tsqs .tsqs-input[aria-invalid] {
+  border-color: var(--tsqs-danger);
+}
+.tsqs .tsqs-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.tsqs .tsqs-search svg {
+  position: absolute;
+  left: 10px;
+  color: var(--tsqs-muted);
+  pointer-events: none;
+}
+.tsqs .tsqs-search .tsqs-input {
+  padding-left: 32px;
+}
+
+/* Table list */
+.tsqs .tsqs-tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 272px;
+  border-right: 1px solid var(--tsqs-line);
+  background: var(--tsqs-side);
+}
+.tsqs[data-narrow] :is(.tsqs-tree, .tsqs-panel) {
+  width: 100%;
+  border: 0;
+}
+.tsqs .tsqs-tree-head {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-bottom: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-tree-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+.tsqs .tsqs-tree-title strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tsqs .tsqs-tree-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.tsqs .tsqs-tree-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--tsqs-radius);
+}
+.tsqs .tsqs-tree-row:hover {
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-tree-row[data-current] {
+  background: var(--tsqs-selected);
+  font-weight: 600;
+}
+.tsqs .tsqs-button.tsqs-tree-toggle {
+  flex: none;
+  width: 28px;
+  padding: 0;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-tree-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: var(--tsqs-control);
+  padding: 0 8px 0 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.tsqs .tsqs-tree-name span {
+  flex: 1;
+}
+.tsqs :is(.tsqs-tree-name, .tsqs-tree-column) span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tsqs .tsqs-tree-name small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tsqs .tsqs-tree-columns {
+  margin: 2px 0 8px 15px;
+  padding-left: 14px;
+  border-left: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-tree-columns p {
+  padding: 4px 8px;
+}
+.tsqs .tsqs-button.tsqs-tree-column {
+  justify-content: flex-start;
+  width: 100%;
+  height: var(--tsqs-tree-column);
+  padding: 0 8px;
+  font-size: 13px;
+}
+.tsqs .tsqs-tree-column svg {
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-tree-column code {
+  margin-left: auto;
+  padding-left: 8px;
+}
+.tsqs .tsqs-tree-empty {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 20px 10px;
+  color: var(--tsqs-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Rows */
+.tsqs .tsqs-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.tsqs .tsqs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--tsqs-line);
+}
+.tsqs footer.tsqs-bar {
+  padding-block: 8px;
+  border-top: 1px solid var(--tsqs-line);
+  border-bottom: 0;
+}
+.tsqs .tsqs-bar h1 {
+  min-width: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.tsqs .tsqs-rows-search {
+  flex: 0 1 260px;
+}
+.tsqs[data-narrow] .tsqs-rows-search {
+  flex: 1 1 100%;
+}
+.tsqs .tsqs-page-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-page-size select {
+  width: 76px;
+  color: var(--tsqs-ink);
+}
+.tsqs .tsqs-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: var(--tsqs-control);
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-selected);
+}
+.tsqs .tsqs-chip button {
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+}
+.tsqs .tsqs-chip button:first-child {
+  min-width: 0;
+  padding: 0 2px 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tsqs .tsqs-chip strong {
+  font-weight: 600;
+}
+.tsqs .tsqs-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 14px;
+  border-bottom: 1px solid var(--tsqs-line);
+  background: var(--tsqs-side);
+}
+.tsqs .tsqs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tsqs .tsqs-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.tsqs .tsqs-table[aria-busy="true"] tbody {
+  opacity: 0.55;
+  /* A quick answer should not make the rows blink. */
+  transition: opacity 0.1s 0.2s;
+}
+.tsqs .tsqs-table :is(th, td) {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--tsqs-line);
+  background: var(--tsqs-bg);
+  font-weight: 400;
+  text-align: left;
+}
+.tsqs .tsqs-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--tsqs-side);
+  /* Covers the hairline between sticky cells of fractional width. */
+  box-shadow: 1px 0 0 var(--tsqs-side);
+}
+.tsqs .tsqs-table thead th[data-focused] {
+  background: var(--tsqs-selected);
+}
+.tsqs .tsqs-table tr > :first-child {
+  width: 44px;
+}
+.tsqs .tsqs-table tbody tr:hover td {
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-table tbody tr[data-open] td {
+  background: var(--tsqs-selected);
+}
+.tsqs .tsqs-table td > span {
+  display: block;
+  max-width: 300px;
+  padding: 0 12px;
+  overflow: hidden;
+  line-height: var(--tsqs-row);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tsqs .tsqs-table td[data-kind="number"] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.tsqs .tsqs-table td[data-kind="json"] {
+  font-family: var(--tsqs-mono);
+  font-size: 13px;
+}
+.tsqs [data-null] {
+  color: var(--tsqs-muted);
+  font-style: italic;
+}
+.tsqs .tsqs-button.tsqs-row-open {
+  display: flex;
+  width: 34px;
+  height: var(--tsqs-row);
+  margin: 0 auto;
+  padding: 0;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-head {
+  display: flex;
+  align-items: center;
+}
+.tsqs .tsqs-head-sort {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  height: 50px;
+  padding: 0 4px 0 12px;
+  border: 0;
+  background: transparent;
+  white-space: nowrap;
+}
+.tsqs .tsqs-head-sort:disabled {
+  cursor: default;
+}
+.tsqs .tsqs-head-sort span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+.tsqs th[data-kind="number"] .tsqs-head {
+  flex-direction: row-reverse;
+}
+.tsqs th[data-kind="number"] .tsqs-head-sort {
+  align-items: flex-end;
+  padding: 0 12px 0 4px;
+}
+.tsqs .tsqs-button.tsqs-head-filter {
+  flex: none;
+  width: 28px;
+  padding: 0;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-button.tsqs-head-filter[data-active] {
+  color: var(--tsqs-focus);
+}
+
+/* Row detail */
+.tsqs .tsqs-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: min(380px, 45%);
+  border-left: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 55px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-panel h2 {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-panel form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.tsqs .tsqs-fields {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 14px;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+}
+.tsqs .tsqs-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.tsqs .tsqs-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 13px;
+}
+.tsqs .tsqs-field-head > :first-child {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-field-head label + code + label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-field-head input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-field small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-field .tsqs-input[data-changed]:not([aria-invalid]) {
+  border-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-field .tsqs-input:disabled {
+  background: var(--tsqs-side);
+}
+.tsqs .tsqs-value {
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-side);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tsqs .tsqs-field [data-kind="json"] {
+  font-family: var(--tsqs-mono);
+  font-size: 13px;
+}
+.tsqs textarea.tsqs-input {
+  display: block;
+  height: auto;
+  padding-block: 7px;
+  resize: vertical;
+}
+.tsqs .tsqs-panel footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-panel footer p {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-panel footer span {
+  margin-right: auto;
+}
+
+/* Editing in a cell */
+.tsqs .tsqs-cell-editor {
+  position: relative;
+  min-width: 190px;
+}
+.tsqs .tsqs-cell-editor input {
+  display: block;
+  width: 100%;
+  height: var(--tsqs-row);
+  padding: 0 12px;
+  border: 0;
+  outline: 0;
+  background: var(--tsqs-bg);
+  box-shadow: inset 0 0 0 2px var(--tsqs-focus);
+  text-align: inherit;
+}
+.tsqs .tsqs-cell-editor input[aria-invalid] {
+  box-shadow: inset 0 0 0 2px var(--tsqs-danger);
+}
+.tsqs .tsqs-cell-hint {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 6px 10px;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-bg);
+  box-shadow: var(--tsqs-shadow);
+  font-size: 13px;
+  text-align: left;
+}
+.tsqs .tsqs-cell-hint[data-above] {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.tsqs td[data-kind="number"] .tsqs-cell-hint {
+  right: 0;
+  left: auto;
+}
+.tsqs .tsqs-cell-hint span {
+  width: max-content;
+  max-width: 100%;
+}
+.tsqs .tsqs-cell-hint .tsqs-button {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+}
+.tsqs .tsqs-badge {
+  padding: 3px 8px;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+  color: var(--tsqs-muted);
+  font-size: 12px;
+}
+.tsqs .tsqs-toast {
+  position: absolute;
+  /* Over the free middle of the footer, so it hides no row. */
+  bottom: 5px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 14px;
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-ink);
+  color: var(--tsqs-bg);
+  box-shadow: var(--tsqs-shadow);
+  transform: translateX(-50%);
+}
+.tsqs[data-narrow] .tsqs-toast {
+  bottom: 68px;
+}
+.tsqs .tsqs-toast button {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tsqs .tsqs-toast button:focus-visible {
+  outline-color: currentColor;
+}
+
+/* Popovers */
+.tsqs .tsqs-popover {
+  z-index: 10;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: min(460px, var(--radix-popover-content-available-height));
+  overflow-y: auto;
+  border: 1px solid var(--tsqs-line);
+  border-radius: calc(var(--tsqs-radius) + 2px);
+  background: var(--tsqs-bg);
+  box-shadow: var(--tsqs-shadow);
+}
+.tsqs .tsqs-popover:focus-visible {
+  outline: none;
+}
+.tsqs .tsqs-form {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+}
+.tsqs .tsqs-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--tsqs-muted);
+  font-size: 13px;
+}
+.tsqs .tsqs-form .tsqs-input {
+  color: var(--tsqs-ink);
+  font-size: 14px;
+}
+.tsqs .tsqs-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.tsqs .tsqs-columns {
+  padding: 6px;
+}
+.tsqs .tsqs-columns label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--tsqs-control);
+  padding: 0 10px;
+  border-radius: var(--tsqs-radius);
+  cursor: pointer;
+}
+.tsqs .tsqs-columns label:hover {
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-columns input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-columns code {
+  margin-left: auto;
+}
+.tsqs .tsqs-columns .tsqs-button {
+  margin: 6px 4px 4px;
+}
+
+/* States */
+.tsqs .tsqs-message {
+  max-width: 420px;
+  margin: 72px auto 32px;
+  padding: 0 24px;
+  text-align: center;
+}
+.tsqs .tsqs-message h2 {
+  margin-bottom: 6px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.tsqs .tsqs-message p {
+  color: var(--tsqs-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tsqs .tsqs-message .tsqs-button {
+  margin-top: 16px;
+}
+.tsqs .tsqs-skeleton > div {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 24px;
+  align-items: center;
+  height: var(--tsqs-row);
+  padding: 0 14px;
+  border-bottom: 1px solid var(--tsqs-line);
+}
+.tsqs .tsqs-skeleton span {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--tsqs-line);
+}

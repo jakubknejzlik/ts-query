@@ -5,8 +5,8 @@ const config = {
   stories: [
     "../src/**/*.mdx",
     "../src/**/*.stories.@(js|jsx|mjs|ts|tsx)",
-    "../packages/viewer/stories/**/*.mdx",
-    "../packages/viewer/stories/**/*.stories.tsx",
+    "../packages/studio/stories/**/*.mdx",
+    "../packages/studio/stories/**/*.stories.tsx",
   ],
   addons: [
     "@storybook/addon-links",
@@ -31,7 +31,7 @@ const config = {
           new URL("../src/index.ts", import.meta.url)
         ),
       },
-      // The viewer has its own React for its tests; a page may hold only one.
+      // Studio has its own React for its tests; a page may hold only one.
       dedupe: [...(config.resolve?.dedupe ?? []), "react", "react-dom"],
     },
     optimizeDeps: {
