@@ -82,13 +82,14 @@ table, so apply your own policy before you run it. See
 
 | Database          | Flavor                    | Queries and mutations | Schema changes | Introspection |
 | ----------------- | ------------------------- | --------------------- | -------------- | ------------- |
-| MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | Indexes only  |
+| MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | Partly        |
 | PostgreSQL        | `Q.flavors.postgres`      | Yes                   | Yes            | Yes           |
-| SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | Indexes only  |
+| SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | Partly        |
 | DuckDB            | `Q.flavors.duckdb`        | Yes                   | Yes            | Yes           |
 | Amazon Timestream | `Q.flavors.awsTimestream` | Yes                   | No             | No            |
 
-Indexes are supported since version 0.17. Databases differ in types and options. See the
+Indexes, and introspection on MySQL and SQLite, are supported since version 0.17.
+Databases differ in types and options. See the
 [full support matrix](https://jakubknejzlik.github.io/ts-query/?path=/docs/9-database-support--docs).
 
 ## Documentation

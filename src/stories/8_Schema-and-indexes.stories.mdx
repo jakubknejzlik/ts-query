@@ -208,14 +208,15 @@ accept these requests from a client,
 ## Inspect a schema
 
 These builders describe a question about the schema. PostgreSQL and DuckDB can render
-all of them as SQL. SQLite and MySQL can render `showIndexes` only. `showIndexes` is
-available since version 0.17.
+all of them as SQL. SQLite and MySQL can render `showPrimaryKey` and `showIndexes` only.
+These two are available since version 0.17.
 
 <CodePreview
   code={`return {
   schemas: Q.showSchemas().toSQL(Q.flavors.postgres),
   tables: Q.showTables({ schema: 'app' }).toSQL(Q.flavors.postgres),
   columns: Q.showColumns('app.users').toSQL(Q.flavors.postgres),
+  primaryKey: Q.showPrimaryKey('app.users').toSQL(Q.flavors.mysql),
   indexes: Q.showIndexes('app.users').toSQL(Q.flavors.duckdb),
 };`}
 />
@@ -226,10 +227,13 @@ available since version 0.17.
 | `Q.showTables({ schema })`         | `table_schema`, `table_name`, `table_type`; includes views                                                |
 | `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`; ordered by position      |
 | `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
+| `Q.showPrimaryKey(table)`          | `column_name`, `ordinal_position` (the position in the key, from 1); one row per key column, in key order |
 | `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
 
 - Results cover the current database, and the current schema unless you name one.
   `showSchemas` lists every schema you can see in the database.
+- `showPrimaryKey` returns no rows for a table without a primary key. Without a schema,
+  SQLite searches all attached databases in its usual order.
 - `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique
   constraints. DuckDB lists only indexes made with `CREATE INDEX`, and its `predicate` is
   always `NULL`.
