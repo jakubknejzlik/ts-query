@@ -62,7 +62,25 @@ export class ShowTables extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, "show_tables");
+    const { dialect } = requireCapability(flavor, "show_tables");
+    if (dialect === "mysql")
+      return (
+        // MySQL 8 returns upper-case names unless every column has an alias.
+        "SELECT table_schema AS table_schema, table_name AS table_name, table_type AS table_type FROM information_schema.tables WHERE table_schema = " +
+        (this.schema === undefined
+          ? "DATABASE()"
+          : flavor.escapeValue(this.schema)) +
+        " ORDER BY table_name"
+      );
+    if (dialect === "sqlite") {
+      const schema = this.schema ?? "main";
+      return (
+        `SELECT ${flavor.escapeValue(schema)} AS table_schema, name AS table_name, ` +
+        "CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS table_type " +
+        `FROM ${flavor.escapeColumn(`${schema}.sqlite_master`)} ` +
+        "WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
+      );
+    }
     return (
       "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = " +
       (this.schema === undefined
@@ -91,10 +109,28 @@ abstract class TableIntrospection extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
+    const { dialect } = requireCapability(flavor, this.toJSON().type);
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
+    if (dialect === "mysql")
+      return (
+        // column_type keeps what data_type drops: length, unsigned, enum values.
+        "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position FROM information_schema.columns WHERE table_schema = " +
+        (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+        ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+      );
+    if (dialect === "sqlite")
+      return (
+        // Only a single INTEGER primary key refuses NULL without NOT NULL.
+        // table_xinfo also lists generated columns; hidden = 1 marks the
+        // internal columns of virtual tables.
+        "SELECT name AS column_name, type AS data_type, " +
+        "CASE WHEN `notnull` OR (pk AND MAX(pk) OVER () = 1 AND UPPER(type) = 'INTEGER') THEN 'NO' ELSE 'YES' END AS is_nullable, " +
+        "dflt_value AS column_default, cid + 1 AS ordinal_position " +
+        `FROM pragma_table_xinfo(${flavor.escapeValue(name)}, ${flavor.escapeValue(schema ?? "main")}) ` +
+        "WHERE hidden <> 1 ORDER BY cid"
+      );
     return (
       "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
