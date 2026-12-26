@@ -1,0 +1,64 @@
+import { Meta } from "@storybook/addon-docs";
+import { Demo } from "./DataViewer.stories";
+
+<Meta title="Data viewer/Overview" />
+
+# Data viewer
+
+`@jakub.knejzlik/ts-query-viewer` is a React component for browsing a SQL database: a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. It is read-only.
+
+The package is not on npm yet.
+
+## Try it
+
+The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query `SELECT`, and nothing leaves the page.
+
+<Demo theme="light" density="compact" defaultTable="orders" height={620} />
+
+## Usage
+
+The viewer fills its parent, so give the parent a height. Create the adapter outside the component, because a new adapter loads everything again.
+
+```tsx
+import { DataViewer } from "@jakub.knejzlik/ts-query-viewer";
+import "@jakub.knejzlik/ts-query-viewer/styles.css";
+
+<div style={{ height: "100vh" }}>
+  <DataViewer adapter={adapter} defaultTable="orders" />
+</div>;
+```
+
+## Adapter
+
+An adapter connects the viewer to your API. `selectRows` receives a plain object with the table, columns, filters, search, order and page. `toSelectQuery` turns it into a ts-query `SELECT`:
+
+```ts
+import { toSelectQuery, type DataAdapter } from "@jakub.knejzlik/ts-query-viewer";
+
+const adapter: DataAdapter = {
+  listTables: ({ signal }) => api.get("/tables", { signal }),
+  describeTable: (table, { signal }) => api.get(`/tables/${table}`, { signal }),
+  selectRows: (request, { signal }) =>
+    api.post("/query", { query: toSelectQuery(request).serialize() }, { signal }),
+};
+```
+
+- **The server decides what may be read.** The viewer runs in the browser, so your API must check the user, the table and the query on every request. See _Guarding untrusted queries_.
+- **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise the viewer loads columns when a table is opened.
+- **Leave out `rowCount` when counting is slow.** Paging does not need it: the viewer asks for one row more than it shows.
+- **Send large integers and decimals as strings**, so they keep every digit.
+- **Throw `AccessDeniedError`** to show that the user has no access.
+
+## Appearance
+
+Pass `theme="dark"` or `density="comfortable"`, or override the CSS variables:
+
+```css
+.tsqv {
+  --tsqv-primary: #1677ff;
+  --tsqv-on-primary: #fff;
+  --tsqv-focus: #0958d9;
+  --tsqv-selected: #e6f4ff;
+  --tsqv-radius: 6px;
+}
+```

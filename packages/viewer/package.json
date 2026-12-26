@@ -1,0 +1,59 @@
+{
+  "name": "@jakub.knejzlik/ts-query-viewer",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Embeddable React data viewer for SQL databases, built on ts-query",
+  "license": "MIT",
+  "author": "Jakub Knejzlik",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/jakubknejzlik/ts-query.git",
+    "directory": "packages/viewer"
+  },
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
+    "./styles.css": "./dist/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@radix-ui/react-popover": "^1.5.0"
+  },
+  "peerDependencies": {
+    "@jakub.knejzlik/ts-query": ">=0.16.0",
+    "react": "^18.2.0 || ^19.0.0",
+    "react-dom": "^18.2.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@jakub.knejzlik/ts-query": "file:../..",
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

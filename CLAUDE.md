@@ -26,6 +26,15 @@ jest src/Query.test.ts  # Run a specific test file
 npm run storybook  # Start Storybook dev server on port 6006
 npm run build-storybook  # Build static Storybook site
 ```
+The Storybook includes the data viewer, so install its dependencies first: `npm ci --prefix packages/viewer`.
+
+### Data viewer (`packages/viewer`)
+A separate React package with its own lockfile. It is not an npm workspace, so the root install stays small.
+```bash
+npm run build                # In the root first: the viewer's type check reads dist/
+cd packages/viewer && npm ci
+npm run typecheck && npm test
+```
 
 ## Architecture Overview
 
