@@ -221,7 +221,7 @@ Default `serialize()` and `toJSON()` retain the legacy format and bytes.
 ## DuckDB, typed DDL and introspection
 
 ```ts
-import { Q, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
+import { Q, Cond, T, L, flavorCapabilities } from "@jakub.knejzlik/ts-query";
 
 const query = Q.select().field("id").from("events").limit(10).offset(2);
 query.toSQL(Q.flavors.duckdb);
@@ -302,8 +302,13 @@ to the new nodes; existing SELECT/CTAS/CVAS identifier behavior is unchanged.
 Q.createTable("members")
   .column("tenant_id", T.int64())
   .column("email", T.string({ length: 191 }))
+  .column("deleted_at", T.string())
   .primaryKey(["tenant_id", "email"]);
-Q.createIndex("members_email_uq").on("members").column("email").unique();
+Q.createIndex("members_email_uq")
+  .on("members")
+  .column("email")
+  .unique()
+  .where(Cond.isNull("deleted_at")); // optional; PostgreSQL and SQLite only
 ```
 
 ### Capability matrix
@@ -331,8 +336,10 @@ feature of the underlying database.
 | Table-level PK / unique types         | All types           | All except json | All supported types                     | All except unbounded string/json           | None       |
 | CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table               | No         |
 | Index column DESC                     | No                  | Yes             | Yes                                     | Yes                                        | No         |
+| Partial index (WHERE)                 | No                  | Yes             | Yes                                     | No                                         | No         |
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
-| All five introspection requests       | Yes                 | Yes             | No                                      | No                                         | No         |
+| Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -385,7 +392,8 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_database()`. Tables/columns also use the supplied schema or
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
-ShowIndexes reads the database's own catalog and returns one row per index.
+ShowIndexes reads the database's own catalog and returns one row per index, with the
+condition of a partial index in `predicate`. It also supports SQLite.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
@@ -444,17 +452,17 @@ Completed:
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
 - Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
-- CREATE/DROP INDEX with per-column direction, table-level composite primary keys and unique constraints.
+- CREATE/DROP INDEX with per-column direction and partial index conditions, table-level composite primary keys and unique constraints.
 - Five declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
 - SQL/rejection tests per flavor and in-memory DuckDB/PostgreSQL execution tests.
 
 Deferred:
 
-- Index prefix lengths for existing MySQL TEXT columns; partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
+- Index prefix lengths for existing MySQL TEXT columns; expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
 - Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
+- Iceberg-specific DDL; showRelations; introspection rendering for MySQL/Timestream, and for SQLite beyond indexes; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
@@ -464,7 +472,7 @@ Type-level changes: the widened `MetadataOperationType` enum and `GuardQuery`
 union can break exhaustive `switch` statements (including `never` checks).
 Consumers must handle the new DDL and introspection cases, including `create_index`,
 `drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
-(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`,
+(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`, `partialIndex`,
 `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
 capability objects must add them to compile; at runtime, missing ones fail closed.
 The string member of the `ColumnType` union gained an optional `length`; code that

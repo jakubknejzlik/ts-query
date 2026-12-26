@@ -89,28 +89,16 @@ abstract class TableIntrospection extends IntrospectionNode {
   getTableNames(): string[] {
     return [this.tableName];
   }
-  /** Render schema and table filters in SQL occurrence order. */
-  protected tableFilter(
-    flavor: ISQLFlavor,
-    schemaColumn: string,
-    tableColumn: string
-  ): string {
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    requireCapability(flavor, this.toJSON().type);
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
     return (
-      `${schemaColumn} = ` +
+      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
-      ` AND ${tableColumn} = ${flavor.escapeValue(name)}`
-    );
-  }
-  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
-    validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
-    return (
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND " +
-      this.tableFilter(flavor, "table_schema", "table_name") +
-      " ORDER BY ordinal_position"
+      ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
     );
   }
 }
@@ -165,19 +153,43 @@ export class ShowIndexes extends TableIntrospection {
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
     const { dialect } = requireCapability(flavor, "show_indexes");
-    if (dialect === "duckdb")
-      return (
-        "SELECT index_name, is_unique, is_primary, sql AS definition FROM duckdb_indexes() WHERE database_name = current_database() AND " +
-        this.tableFilter(flavor, "schema_name", "table_name") +
-        " ORDER BY index_name"
-      );
-    if (dialect === "postgres")
-      return (
-        "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE " +
-        this.tableFilter(flavor, "n.nspname", "t.relname") +
-        " ORDER BY i.relname"
-      );
-    throw new UnsupportedOperationError("show_indexes");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOrCurrent = () =>
+      schema === undefined ? "current_schema()" : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT index_name, is_unique, is_primary, sql AS definition, CAST(NULL AS VARCHAR) AS predicate FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = " +
+          schemaOrCurrent() +
+          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY index_name`
+        );
+      case "postgres":
+        return (
+          "SELECT i.relname AS index_name, x.indisunique AS is_unique, x.indisprimary AS is_primary, pg_catalog.pg_get_indexdef(x.indexrelid) AS definition, pg_catalog.pg_get_expr(x.indpred, x.indrelid) AS predicate FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid = x.indexrelid JOIN pg_catalog.pg_class t ON t.oid = x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = " +
+          schemaOrCurrent() +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
+        );
+      case "sqlite": {
+        // SQLite keeps the condition only inside the CREATE INDEX text. Newlines
+        // and tabs become spaces, one for one, just to find where it starts.
+        const text =
+          "UPPER(REPLACE(REPLACE(REPLACE(m.sql, CHAR(9), ' '), CHAR(10), ' '), CHAR(13), ' '))";
+        return (
+          "SELECT l.name AS index_name, l.`unique` AS is_unique, l.origin = 'pk' AS is_primary, m.sql AS definition, " +
+          `CASE WHEN l.partial THEN TRIM(SUBSTR(m.sql, NULLIF(INSTR(${text}, ' WHERE '), 0) + 7)) END AS predicate ` +
+          `FROM pragma_index_list(${flavor.escapeValue(
+            name
+          )}, ${flavor.escapeValue(schema ?? "main")}) l ` +
+          `LEFT JOIN ${flavor.escapeColumn(
+            `${schema ?? "main"}.sqlite_master`
+          )} m ON m.type = 'index' AND m.name = l.name ORDER BY l.name`
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_indexes");
+    }
   }
   static fromJSON(node: any): ShowIndexes {
     validateSchemaNode(node);

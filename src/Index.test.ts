@@ -1,5 +1,7 @@
 import {
   Q,
+  Cond,
+  Fn,
   T,
   L,
   CreateIndex,
@@ -123,10 +125,10 @@ describe("Index management", () => {
       );
     expect(Q.dropIndex("primary").toSQL(postgres)).toBe('DROP INDEX "primary"');
   });
-  it("renders SHOW INDEXES for DuckDB and PostgreSQL only", () => {
+  it("renders SHOW INDEXES for DuckDB, PostgreSQL and SQLite", () => {
     const node = Q.showIndexes("app.items");
     expect(node.toSQL(duckdb)).toBe(
-      "SELECT index_name, is_unique, is_primary, sql AS definition FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = 'app' AND table_name = 'items' ORDER BY index_name"
+      "SELECT index_name, is_unique, is_primary, sql AS definition, CAST(NULL AS VARCHAR) AS predicate FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = 'app' AND table_name = 'items' ORDER BY index_name"
     );
     expect(node.toSQL(postgres)).toContain(
       "WHERE n.nspname = 'app' AND t.relname = 'items' ORDER BY i.relname"
@@ -140,7 +142,11 @@ describe("Index management", () => {
         bindings: ["app", "items"],
       });
     }
-    for (const flavor of [mysql, sqlite, awsTimestream])
+    expect(node.toSQL(sqlite)).toContain(
+      "FROM pragma_index_list('items', 'app') l LEFT JOIN `app`.`sqlite_master` m"
+    );
+    expect(node.toSQLWithBindings(sqlite).bindings).toEqual(["items", "app"]);
+    for (const flavor of [mysql, awsTimestream])
       unsupported(() => node.toSQL(flavor), "show_indexes");
   });
   it("refuses every operation without capabilities", () => {
@@ -248,6 +254,136 @@ describe("Index management", () => {
       kind: "show_indexes",
       tables: ["t"],
     });
+  });
+});
+
+describe("Partial indexes", () => {
+  const index = Q.createIndex("users_email_uq")
+    .on("users")
+    .column("email")
+    .unique();
+  const active = index.where(Cond.isNull("deleted_at"));
+
+  it("renders the condition on PostgreSQL and SQLite and refuses it elsewhere", () => {
+    expect(active.toSQL(postgres)).toBe(
+      'CREATE UNIQUE INDEX "users_email_uq" ON "users" ("email") WHERE "deleted_at" IS NULL'
+    );
+    expect(active.toSQL(sqlite)).toBe(
+      "CREATE UNIQUE INDEX `users_email_uq` ON `users` (`email`) WHERE `deleted_at` IS NULL"
+    );
+    for (const flavor of [mysql, duckdb])
+      unsupported(() => active.toSQL(flavor), "CreateIndex.where");
+  });
+  it("renders every supported condition with inline literals", () => {
+    const sql = (condition: any) =>
+      index.where(condition).toSQL(postgres).split(" WHERE ")[1];
+    expect(sql(Cond.isNotNull(Q.column("a")))).toBe('"a" IS NOT NULL');
+    expect(sql(Cond.notEqual("a", "it's"))).toBe(`"a" != 'it''s'`);
+    expect(sql(Cond.equal("a", "x\\y"))).toBe(`"a" = E'x\\\\y'`);
+    expect(sql(Cond.equal("a", "!!DROP TABLE t!"))).toBe(
+      `"a" = '!!DROP TABLE t!'`
+    );
+    expect(sql(Cond.greaterThanOrEqual("a", -1.5))).toBe('"a" >= -1.5');
+    expect(sql(Cond.equal("a", true))).toBe('"a" = TRUE');
+    expect(sql(Cond.between("a", [1, 5]))).toBe('"a" BETWEEN 1 AND 5');
+    expect(sql(Cond.in("a", ["x", "y"]))).toBe(`"a" IN ('x', 'y')`);
+    expect(sql(Cond.notIn("a", [1]))).toBe('"a" NOT IN (1)');
+    expect(sql(Cond.columnLessThan("a", "b"))).toBe('"a" < "b"');
+    expect(
+      sql(
+        Cond.or([
+          Cond.not(Cond.isNull("a")),
+          Cond.and([Cond.equal("b", 1), Cond.equal("c", 2)]),
+        ])
+      )
+    ).toBe('(NOT ("a" IS NULL) OR ("b" = 1 AND "c" = 2))');
+    expect(active.where(Cond.equal("kind", 1)).toSQL(postgres)).toContain(
+      'WHERE ("deleted_at" IS NULL AND "kind" = 1)'
+    );
+    expect(active.toSQLWithBindings(postgres).bindings).toEqual([]);
+  });
+  it("rejects anything but plain columns and literals", () => {
+    const select = Q.select().field("id").from("t");
+    for (const condition of [
+      null,
+      undefined,
+      "deleted_at IS NULL",
+      { type: "NullCondition", key: "a", isNull: true },
+      Cond.equal("a", Q.raw("now()")),
+      Cond.equal(Q.raw("lower(a)") as any, "x"),
+      Cond.equal(Fn.year("a"), 2025),
+      Cond.equal("lower(a)", "x"),
+      Cond.equal("t.a", 1),
+      Cond.equal("a", null as any),
+      Cond.equal("a", NaN),
+      Cond.equal("a", BigInt(1)),
+      Cond.equal("a", "\0"),
+      Cond.equal("a", new Date()),
+      Cond.in("a", []),
+      Cond.in("a", select),
+      Cond.exists(select),
+      Cond.like("a", "x%"),
+      ...hostileNames.map((name) => Cond.isNull(name)),
+    ])
+      invalid(() => index.where(condition as any));
+    invalid(() => Q.createIndex("i", { where: "x" } as any));
+  });
+  it("round trips, keeps its own copy and reports its columns", () => {
+    const condition = Cond.equal("kind", 1);
+    const node = Q.createIndex("i", { on: "t", where: condition }).column("a");
+    condition.operator = "raw" as any;
+    expect(node.toSQL(postgres)).toContain('WHERE "kind" = 1');
+    expect(node.unique().ifNotExists().clone().getWhere()).toEqual(
+      Cond.equal("kind", 1)
+    );
+    for (const compress of [false, true]) {
+      const copy = Q.deserialize(node.serialize({ version: 1, compress }), {
+        allowedNodes: ["create_index"],
+        allowRaw: false,
+      });
+      expect(copy).toEqual(node);
+      expect(copy.toSQL(sqlite)).toBe(node.toSQL(sqlite));
+    }
+    expect(summarize(node)).toMatchObject({
+      columns: [{ name: "a" }, { name: "kind" }],
+      hasRaw: false,
+    });
+    expect("where" in index.toJSON()).toBe(false);
+  });
+  it("rejects malformed conditions on the wire", () => {
+    const wire = JSON.parse(active.serialize());
+    const binary = {
+      type: "BinaryCondition",
+      key: "a",
+      value: "!!!1",
+      operator: "=",
+    };
+    for (const where of [
+      null,
+      "deleted_at IS NULL",
+      [],
+      {},
+      { ...wire.where, raw: "x" },
+      { ...wire.where, isNull: "no" },
+      { ...wire.where, key: '!!"now()"!!' },
+      { ...wire.where, key: 'FN(["now"])' },
+      { ...binary, operator: "= 1 OR 1" },
+      { ...binary, value: "1" },
+      { ...binary, value: '!!"now()"!!' },
+      { ...binary, value: '!!!{"a":1}' },
+      { ...binary, value: "!!!nope" },
+      { type: "InCondition", key: "a", subquery: Q.select().from("t") },
+      { type: "InCondition", key: "a", values: [] },
+      { type: "LogicalCondition", operator: "XOR", conditions: [binary] },
+      { type: "LogicalCondition", operator: "OR", conditions: [] },
+      { type: "NotCondition" },
+      { type: "SelectQuery" },
+    ])
+      invalid(() =>
+        Q.deserialize(JSON.stringify({ ...wire, where }), {
+          allowedNodes: ["create_index"],
+        })
+      );
   });
 });
 
