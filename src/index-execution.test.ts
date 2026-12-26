@@ -113,6 +113,20 @@ describe.each(engines)("%s index and key execution", (name, flavor, open) => {
       insert("members", { tenant_id: 3, email: "a" })
     ).rejects.toThrow();
   });
+  it("enforces keys on bounded strings, and the length only on PostgreSQL", async () => {
+    await run(
+      Q.createTable("bounded")
+        .column("code", T.string({ length: 3 }), { default: L.string("abc") })
+        .column("n", T.int32())
+        .unique(["code"])
+        .toSQL(flavor)
+    );
+    await insert("bounded", { n: 1 });
+    await expect(insert("bounded", { n: 2 })).rejects.toThrow();
+    const long = insert("bounded", { code: "abcd", n: 3 });
+    if (name === "PostgreSQL") await expect(long).rejects.toThrow();
+    else await long;
+  });
   it("accepts every advertised key type", async () => {
     const caps = flavor.capabilities!;
     for (const kind of caps.types) {

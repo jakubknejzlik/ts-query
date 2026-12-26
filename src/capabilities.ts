@@ -33,6 +33,13 @@ export interface FlavorCapabilities {
   readonly tableConstraints: readonly TableConstraintName[];
   /** Column types accepted in a table-level unique constraint. */
   readonly uniqueTypes: readonly ColumnTypeName[];
+  /** Longest accepted `T.string({ length })`; zero refuses bounded strings. */
+  readonly maxStringLength: number;
+  /**
+   * Longest bounded string accepted in a primary key or unique constraint.
+   * Bounded strings follow this limit instead of the key type lists.
+   */
+  readonly maxStringKeyLength: number;
   readonly uniqueIndex: boolean;
   /** False where the database accepts DESC but discards it. */
   readonly indexDescending: boolean;
@@ -88,6 +95,9 @@ const common = {
   notNullAddRequiresDefault: false,
   tableConstraints: ["primaryKey", "unique"] as TableConstraintName[],
   uniqueTypes: types,
+  // PostgreSQL's VARCHAR limit; DuckDB and SQLite do not enforce lengths.
+  maxStringLength: 10485760,
+  maxStringKeyLength: 10485760,
   uniqueIndex: true,
   indexDescending: true,
   createIndexIfNotExists: true,
@@ -160,6 +170,9 @@ export const flavorCapabilities = Object.freeze({
     createIndexIfNotExists: false,
     dropIndexIfExists: false,
     dropIndexRequiresTable: true,
+    // utf8mb4 uses up to 4 bytes per character: 65535 per row, 3072 per key.
+    maxStringLength: 16383,
+    maxStringKeyLength: 768,
   }),
   awsTimestream: capabilities({
     dialect: "none",
@@ -175,6 +188,8 @@ export const flavorCapabilities = Object.freeze({
     notNullAddRequiresDefault: false,
     tableConstraints: [],
     uniqueTypes: [],
+    maxStringLength: 0,
+    maxStringKeyLength: 0,
     uniqueIndex: false,
     indexDescending: false,
     createIndexIfNotExists: false,

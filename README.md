@@ -276,6 +276,7 @@ refers to the table, not the column.
 Types are closed tagged objects made by `T.boolean()`, `T.int32()`, `T.int64()`,
 `T.float64()`, `T.decimal(precision, scale)`, `T.string()`, `T.date()`,
 `T.timestamp()`, `T.timestamptz()`, `T.json()`, and `T.uuid()`.
+`T.string({ length })` bounds the length in characters.
 Decimals require integer precision 1–38 and scale 0–precision (MySQL scale ≤30).
 No type accepts a raw SQL string. Defaults accept only `L.null()`,
 `L.boolean(value)`, `L.number(finiteNumber)`, and `L.string(value)`; expression
@@ -315,9 +316,9 @@ Q.showIndexes("app.users");
 Q.createTable("members")
   .column("tenant_id", T.int64(), { nullable: false })
   .column("user_id", T.int64(), { nullable: false })
-  .column("email", T.string())
+  .column("email", T.string({ length: 191 })) // bounded, so MySQL can index it
   .primaryKey(["tenant_id", "user_id"])
-  .unique(["tenant_id", "email"]); // MySQL refuses T.string() keys, see below
+  .unique(["tenant_id", "email"]);
 ```
 
 - **Index names** are always unqualified. The schema comes from the table given to
@@ -334,9 +335,11 @@ Q.createTable("members")
 - **DuckDB** accepts `DESC` in `CREATE INDEX` but discards it, so ts-query refuses it.
   While a table has an index, DuckDB 2.0 allows ADD COLUMN but fails DROP and RENAME
   COLUMN on any column with a dependency error; drop the index first.
-- **MySQL** cannot index TEXT or JSON columns without a prefix length. Composite and
-  unique keys on `T.string()`/`T.json()` therefore throw. `createIndex` does not know
-  column types, so there MySQL itself reports the error. `dropIndex("PRIMARY")` is
+- **MySQL** cannot index TEXT or JSON columns without a prefix length, so keys on
+  `T.string()`/`T.json()` throw. Use `T.string({ length })`, up to 768 characters in a
+  key; MySQL also limits a whole key to 3072 bytes (4 per utf8mb4 character) and
+  reports that itself. `createIndex` does not know column types, so there MySQL reports
+  the error too. `dropIndex("PRIMARY")` is
   refused, because MySQL would drop the primary key.
 
 ### Capability matrix
@@ -349,24 +352,28 @@ with stable `code: "unsupported_operation"` and an `operation` field. Nothing is
 silently discarded. The matrix describes this library's supported slice, not every
 feature of the underlying database.
 
-| Capability                            | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                          | MySQL (8.0+)                     | Timestream |
-| ------------------------------------- | ------------------- | --------------- | --------------------------------------- | -------------------------------- | ---------- |
-| CREATE / DROP TABLE                   | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| ADD / DROP / RENAME COLUMN            | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| CREATE IF NOT EXISTS / DROP IF EXISTS | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| ALTER TABLE IF EXISTS                 | Yes                 | Yes             | No                                      | No                               | No         |
-| Types                                 | All `T` types       | All `T` types   | boolean, int32, int64, float64, string  | All except timestamptz, uuid     | None       |
-| CREATE nullable / typed default       | Yes                 | Yes             | Yes                                     | Yes, defaults except string/json | No         |
-| CREATE single-column PK               | All types           | All except json | All supported types                     | All except string/json           | No         |
-| ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except string/json | No         |
-| ADD single-column PK                  | No                  | All except json | No                                      | All except string/json           | No         |
-| Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                              | No         |
-| Table-level PK / unique types         | All types           | All except json | All supported types                     | All except string/json           | None       |
-| CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table     | No         |
-| Index column DESC                     | No                  | Yes             | Yes                                     | Yes                              | No         |
-| Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                               | No         |
-| All five introspection requests       | Yes                 | Yes             | No                                      | No                               | No         |
+| Capability                            | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                          | MySQL (8.0+)                               | Timestream |
+| ------------------------------------- | ------------------- | --------------- | --------------------------------------- | ------------------------------------------ | ---------- |
+| CREATE / DROP TABLE                   | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| ADD / DROP / RENAME COLUMN            | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| CREATE IF NOT EXISTS / DROP IF EXISTS | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| ALTER TABLE IF EXISTS                 | Yes                 | Yes             | No                                      | No                                         | No         |
+| Types                                 | All `T` types       | All `T` types   | boolean, int32, int64, float64, string  | All except timestamptz, uuid               | None       |
+| CREATE nullable / typed default       | Yes                 | Yes             | Yes                                     | Yes, defaults except unbounded string/json | No         |
+| CREATE single-column PK               | All types           | All except json | All supported types                     | All except unbounded string/json           | No         |
+| ADD nullable / typed default          | Yes                 | Yes             | Yes, NOT NULL requires non-null default | Yes, defaults except unbounded string/json | No         |
+| ADD single-column PK                  | No                  | All except json | No                                      | All except unbounded string/json           | No         |
+| Table-level PK / unique               | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
+| Table-level PK / unique types         | All types           | All except json | All supported types                     | All except unbounded string/json           | None       |
+| CREATE [UNIQUE] INDEX / DROP INDEX    | Yes                 | Yes             | Yes                                     | Yes, DROP requires the table               | No         |
+| Index column DESC                     | No                  | Yes             | Yes                                     | Yes                                        | No         |
+| Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| All five introspection requests       | Yes                 | Yes             | No                                      | No                                         | No         |
 
+`T.string({ length })` renders `VARCHAR(length)` everywhere, and unlike TEXT it can have
+defaults and be a key on MySQL. PostgreSQL and MySQL enforce the length; **DuckDB and
+SQLite accept longer values**. The limit is 16383 on MySQL and 10485760 elsewhere, and
+a default longer than the length is rejected.
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
 MySQL timestamps render DATETIME, without automatic initialization. SQLite uses
@@ -484,6 +491,7 @@ Completed:
 - DuckDB flavor: quoting, `$n` bindings, LIMIT/OFFSET, ILIKE, literals, legacy expression parsing, and the function translations described above.
 - Typed CREATE/DROP TABLE and single-action ADD/DROP/RENAME COLUMN, column nullability, single-column PK, typed literal defaults, and table existence flags, gated by the capability matrix.
 - Closed column types, immutable accessors/JSON, legacy/v1/compressed round trips, and schema support in `walk`/`summarize`.
+- Bounded strings with `T.string({ length })`, usable as keys and defaults on MySQL.
 - CREATE/DROP INDEX with per-column direction, table-level composite primary keys and unique constraints.
 - Five declarative introspection nodes with DuckDB/PostgreSQL rendering and consumer-owned execution.
 - Deny-by-default schema deserialization, query-kind allowlists, strict new-node fields/identifiers/types, and preserved existing guards.
@@ -491,7 +499,7 @@ Completed:
 
 Deferred:
 
-- Text keys and indexes on MySQL (bounded string type or prefix length); partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
+- Index prefix lengths for existing MySQL TEXT columns; partial and expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
 - Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
 - Iceberg-specific DDL; showRelations; introspection rendering for SQLite/MySQL/Timestream; registry/database execution in the library.
@@ -504,9 +512,11 @@ Type-level changes: the widened `MetadataOperationType` enum and `GuardQuery`
 union can break exhaustive `switch` statements (including `never` checks).
 Consumers must handle the new DDL and introspection cases, including `create_index`,
 `drop_index`, and `show_indexes`. `FlavorCapabilities` gained required members
-(`tableConstraints`, `uniqueTypes`, `uniqueIndex`, `indexDescending`,
+(`tableConstraints`, `uniqueTypes`, `maxStringLength`, `maxStringKeyLength`, `uniqueIndex`, `indexDescending`,
 `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`), so custom
 capability objects must add them to compile; at runtime, missing ones fail closed.
+The string member of the `ColumnType` union gained an optional `length`; code that
+renders types itself must handle it.
 
 Existing public exports, required `ISQLFlavor` members, CTAS/CVAS API,
 SQL/serialization, v1 format, and default deserialization behavior for existing

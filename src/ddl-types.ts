@@ -13,7 +13,12 @@ export type ColumnTypeName =
   | "json"
   | "uuid";
 export type ColumnType =
-  | { readonly kind: Exclude<ColumnTypeName, "decimal"> }
+  | { readonly kind: Exclude<ColumnTypeName, "decimal" | "string"> }
+  | {
+      readonly kind: "string";
+      /** Maximum length in characters; omitted means unbounded text. */
+      readonly length?: number;
+    }
   | {
       readonly kind: "decimal";
       readonly precision: number;
@@ -75,7 +80,11 @@ export function ddlIdentifier(
 export function validateColumnType(value: any): asserts value is ColumnType {
   ddlObject(
     value,
-    value?.kind === "decimal" ? ["kind", "precision", "scale"] : ["kind"]
+    value?.kind === "decimal"
+      ? ["kind", "precision", "scale"]
+      : value?.kind === "string"
+      ? ["kind", "length"]
+      : ["kind"]
   );
   if (
     ![
@@ -93,6 +102,12 @@ export function validateColumnType(value: any): asserts value is ColumnType {
     ].includes(value.kind)
   )
     invalidDdl("Unknown column type");
+  if (
+    value.kind === "string" &&
+    value.length !== undefined &&
+    (!Number.isSafeInteger(value.length) || value.length < 1)
+  )
+    invalidDdl("String length must be a positive integer");
   if (
     value.kind === "decimal" &&
     (!Number.isInteger(value.precision) ||
@@ -135,6 +150,14 @@ export function columnDefinition(
     if (flag !== undefined && typeof flag !== "boolean")
       invalidDdl("Column flags must be booleans");
   if (options.default !== undefined) validateLiteral(options.default);
+  // Not every database checks this, and PostgreSQL does so only on insert.
+  if (
+    dataType.kind === "string" &&
+    dataType.length !== undefined &&
+    options.default?.kind === "string" &&
+    Array.from(options.default.value).length > dataType.length
+  )
+    invalidDdl("Default is longer than the string length");
   if (options.primaryKey && options.nullable === true)
     invalidDdl("A primary key cannot be nullable");
   if (
@@ -176,7 +199,7 @@ export function columnNames(value: unknown): readonly string[] {
   if (hasDuplicateNames(names)) invalidDdl("Duplicate column name in key");
   return Object.freeze(names);
 }
-function type(kind: Exclude<ColumnTypeName, "decimal">): ColumnType {
+function type(kind: Exclude<ColumnTypeName, "decimal" | "string">): ColumnType {
   return Object.freeze({ kind });
 }
 export const T = Object.freeze({
@@ -184,7 +207,15 @@ export const T = Object.freeze({
   int32: () => type("int32"),
   int64: () => type("int64"),
   float64: () => type("float64"),
-  string: () => type("string"),
+  string(options: { length?: number } = {}): ColumnType {
+    ddlObject(options, ["length"]);
+    const value: ColumnType =
+      options.length === undefined
+        ? { kind: "string" }
+        : { kind: "string", length: options.length };
+    validateColumnType(value);
+    return Object.freeze(value);
+  },
   date: () => type("date"),
   timestamp: () => type("timestamp"),
   timestamptz: () => type("timestamptz"),

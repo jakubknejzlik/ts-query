@@ -72,6 +72,21 @@ function literalSQL(value: DdlLiteral, caps: FlavorCapabilities): string {
     return `E'${value.value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
   return `'${value.value.replace(/'/g, "''")}'`;
 }
+function requireKeyType(
+  kind: "primaryKey" | "unique",
+  dataType: ColumnType,
+  caps: FlavorCapabilities
+): void {
+  if (dataType.kind === "string" && dataType.length !== undefined) {
+    requireOption(
+      dataType.length <= caps.maxStringKeyLength,
+      `${kind}.string.length`
+    );
+    return;
+  }
+  const types = kind === "unique" ? caps.uniqueTypes : caps.primaryKeyTypes;
+  requireOption(!!types?.includes(dataType.kind), `${kind}.${dataType.kind}`);
+}
 const typeSQL = {
   duckdb: {
     boolean: "BOOLEAN",
@@ -135,12 +150,9 @@ function columnSQL(
       `${adding ? "addColumn" : "create_table"}.${key}`
     );
   }
-  if (options.primaryKey)
-    requireOption(
-      caps.primaryKeyTypes.includes(dataType.kind),
-      `primaryKey.${dataType.kind}`
-    );
-  if (options.default !== undefined)
+  const bounded = dataType.kind === "string" && dataType.length !== undefined;
+  if (options.primaryKey) requireKeyType("primaryKey", dataType, caps);
+  if (options.default !== undefined && !bounded)
     requireOption(
       caps.defaultTypes.includes(dataType.kind),
       `default.${dataType.kind}`
@@ -158,6 +170,9 @@ function columnSQL(
       "decimal.scale"
     );
     sqlType = `DECIMAL(${dataType.precision},${dataType.scale})`;
+  } else if (dataType.kind === "string" && dataType.length !== undefined) {
+    requireOption(dataType.length <= caps.maxStringLength, "string.length");
+    sqlType = `VARCHAR(${dataType.length})`;
   } else sqlType = typeSQL[caps.dialect]?.[dataType.kind];
   requireOption(!!sqlType, `type.${dataType.kind}`);
   return (
@@ -296,13 +311,8 @@ export class CreateTable extends DdlNode {
       !!caps.tableConstraints?.includes(kind),
       `create_table.${kind}`
     );
-    const types = kind === "unique" ? caps.uniqueTypes : caps.primaryKeyTypes;
     for (const { name, dataType } of this.columns)
-      if (names.includes(name))
-        requireOption(
-          !!types?.includes(dataType.kind),
-          `${kind}.${dataType.kind}`
-        );
+      if (names.includes(name)) requireKeyType(kind, dataType, caps);
     return `${kind === "unique" ? "UNIQUE" : "PRIMARY KEY"} (${names
       .map((name) => identifierSQL(name, caps))
       .join(", ")})`;

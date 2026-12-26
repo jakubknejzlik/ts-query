@@ -292,6 +292,72 @@ describe("Composite keys", () => {
     expect(table.unique(["s"]).toSQL(postgres)).toContain('UNIQUE ("s")');
     expect(table.unique(["j"]).toSQL(duckdb)).toContain('UNIQUE ("j")');
   });
+  it("renders bounded strings and accepts them as keys and defaults", () => {
+    const table = Q.createTable("t")
+      .column("a", T.string({ length: 191 }), { default: L.string("x") })
+      .column("b", T.string())
+      .unique(["a"]);
+    for (const flavor of [duckdb, postgres, sqlite, mysql]) {
+      expect(table.toSQL(flavor).replace(/`/g, '"')).toMatch(
+        /^CREATE TABLE "t" \("a" VARCHAR\(191\) DEFAULT 'x', "b" (TEXT|VARCHAR), UNIQUE \("a"\)\)$/
+      );
+      const key = Q.createTable("t")
+        .column("a", T.string({ length: 191 }))
+        .primaryKey(["a"]);
+      expect(key.toSQL(flavor)).toContain("VARCHAR(191) NOT NULL, PRIMARY KEY");
+      expect(
+        Q.createTable("t")
+          .column("a", T.string({ length: 191 }), { primaryKey: true })
+          .toSQL(flavor)
+      ).toContain("VARCHAR(191) NOT NULL PRIMARY KEY");
+    }
+    const copy = Q.deserialize(table.serialize(), {
+      allowedNodes: ["create_table"],
+    });
+    expect(copy).toEqual(table);
+    expect(JSON.stringify(T.string())).toBe('{"kind":"string"}');
+    expect(T.string({ length: undefined })).toEqual(T.string());
+  });
+  it("refuses string lengths a database cannot store or index", () => {
+    const table = (length: number) =>
+      Q.createTable("t").column("a", T.string({ length }));
+    expect(table(16383).toSQL(mysql)).toContain("VARCHAR(16383)");
+    unsupported(() => table(16384).toSQL(mysql), "string.length");
+    unsupported(() => table(10485761).toSQL(postgres), "string.length");
+    expect(table(768).unique(["a"]).toSQL(mysql)).toContain("UNIQUE");
+    unsupported(
+      () => table(769).unique(["a"]).toSQL(mysql),
+      "unique.string.length"
+    );
+    unsupported(
+      () => table(769).primaryKey(["a"]).toSQL(mysql),
+      "primaryKey.string.length"
+    );
+  });
+  it("rejects malformed string lengths and oversized defaults", () => {
+    for (const length of [0, -1, 1.5, NaN, Infinity, "191", null]) {
+      invalid(() => T.string({ length } as any));
+      const wire = JSON.parse(
+        Q.createTable("t").column("a", T.string()).serialize()
+      );
+      // JSON has no NaN or Infinity; both arrive as null.
+      wire.columns[0].dataType.length = length;
+      invalid(() =>
+        Q.deserialize(JSON.stringify(wire), { allowedNodes: ["create_table"] })
+      );
+    }
+    invalid(() => T.string({ max: 1 } as any));
+    invalid(() =>
+      Q.createTable("t").column("a", { kind: "int32", length: 1 } as any)
+    );
+    const oversized = (value: string) =>
+      Q.createTable("t").column("a", T.string({ length: 2 }), {
+        default: L.string(value),
+      });
+    invalid(() => oversized("abc"));
+    // Lengths count characters, not UTF-16 units.
+    expect(oversized("😀😀").getColumns()).toHaveLength(1);
+  });
   it("rejects invalid keys in the builder", () => {
     for (const key of ["primaryKey", "unique"] as const) {
       for (const columns of [
