@@ -150,10 +150,10 @@ adds one subquery level for both `maxDepth` validation and summary depth.
 or the existing gzip/base64 compressed payload. Its new options are all optional:
 
 - `allowRaw?: boolean` defaults to the existing permissive behavior. Setting it
-  to `false` rejects raw expression nodes, including `Q.raw()` and `Q.null()`,
-  and legacy free-form SQL such as `"COUNT(id)"`. Use `Fn.count("id")` and
-  `Q.value(null)` instead. Empty IN/NOT IN builders currently serialize an
-  internal raw NULL marker, so their serialized form is also rejected in this mode.
+  to `false` rejects raw expression nodes such as `Q.raw("NOW()")` and legacy
+  free-form SQL such as `"COUNT(id)"`; use `Fn.count("id")` instead. SQL NULL is
+  accepted as a value, including `Q.null()`, `update().set({ column: null })` and
+  empty IN/NOT IN lists.
   Strict mode permits simple identifiers and explicit literal/column encodings;
   malformed identifiers, operators, modifiers, and node shapes are rejected.
 - `functions?: string[]` is a case-insensitive allowlist of typed function names.
