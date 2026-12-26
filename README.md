@@ -339,7 +339,7 @@ feature of the underlying database.
 | Partial index (WHERE)                 | No                  | Yes             | Yes                                     | No                                         | No         |
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | Other four introspection requests     | Yes                 | Yes             | No                                      | No                                         | No         |
-| List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
@@ -393,7 +393,7 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
 ShowIndexes reads the database's own catalog and returns one row per index, with the
-condition of a partial index in `predicate`. It also supports SQLite.
+condition of a partial index in `predicate`. It also supports SQLite and MySQL.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
@@ -462,7 +462,7 @@ Deferred:
 - Index prefix lengths for existing MySQL TEXT columns; expression indexes, index methods, INCLUDE, NULLS FIRST/LAST, CONCURRENTLY.
 - Foreign keys, check constraints, named constraints, and adding or dropping constraints through ALTER TABLE.
 - ALTER COLUMN TYPE; multiple ALTER actions per node; column-level IF EXISTS/IF NOT EXISTS.
-- Iceberg-specific DDL; showRelations; introspection rendering for MySQL/Timestream, and for SQLite beyond indexes; registry/database execution in the library.
+- Iceberg-specific DDL; showRelations; introspection rendering for Timestream, and for SQLite/MySQL beyond indexes; registry/database execution in the library.
 - Raw types/fragments, expression defaults, exact bigint/decimal literal defaults, extra SQLite type mappings, and MySQL TEXT/JSON defaults/PKs or timezone/UUID mappings.
 - MySQL execution tests and cross-platform CI execution verification of the DuckDB prebuilt package (local macOS arm64 Node 20–26 checks are included in development evidence).
 
