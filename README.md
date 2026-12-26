@@ -299,48 +299,12 @@ to the new nodes; existing SELECT/CTAS/CVAS identifier behavior is unchanged.
 ### Indexes and composite keys
 
 ```ts
-Q.createIndex("users_email_uq")
-  .on("app.users")
-  .column("email")
-  .unique()
-  .ifNotExists()
-  .toSQL(Q.flavors.postgres);
-// CREATE UNIQUE INDEX IF NOT EXISTS "users_email_uq" ON "app"."users" ("email")
-Q.createIndex("orders_tenant_created")
-  .on("orders")
-  .column("tenant_id")
-  .column("created_at", "DESC");
-Q.dropIndex("users_email_uq", { on: "app.users", ifExists: true });
-Q.showIndexes("app.users");
-
 Q.createTable("members")
-  .column("tenant_id", T.int64(), { nullable: false })
-  .column("user_id", T.int64(), { nullable: false })
-  .column("email", T.string({ length: 191 })) // bounded, so MySQL can index it
-  .primaryKey(["tenant_id", "user_id"])
-  .unique(["tenant_id", "email"]);
+  .column("tenant_id", T.int64())
+  .column("email", T.string({ length: 191 }))
+  .primaryKey(["tenant_id", "email"]);
+Q.createIndex("members_email_uq").on("members").column("email").unique();
 ```
-
-- **Index names** are always unqualified. The schema comes from the table given to
-  `on`, and is rendered where each dialect expects it: on the table for
-  PostgreSQL, DuckDB and MySQL, on the index name for SQLite and for `DROP INDEX`.
-- **`dropIndex` without `on`** throws on MySQL, which needs the table. Elsewhere the
-  database resolves the unqualified name itself.
-- **Authorization:** only MySQL verifies that a dropped index belongs to the `on`
-  table; other databases use just its schema. Without `on`, `getTableNames()` is
-  empty. For untrusted requests, authorize `getIndexName()` too, not only tables.
-- **Keys** may only name columns that are already defined, spelled identically.
-  Table-level primary key columns are rendered `NOT NULL`; explicitly nullable ones,
-  or a second primary key, are rejected. `unique` can be called repeatedly.
-- **DuckDB** accepts `DESC` in `CREATE INDEX` but discards it, so ts-query refuses it.
-  While a table has an index, DuckDB 2.0 allows ADD COLUMN but fails DROP and RENAME
-  COLUMN on any column with a dependency error; drop the index first.
-- **MySQL** cannot index TEXT or JSON columns without a prefix length, so keys on
-  `T.string()`/`T.json()` throw. Use `T.string({ length })`, up to 768 characters in a
-  key; MySQL also limits a whole key to 3072 bytes (4 per utf8mb4 character) and
-  reports that itself. `createIndex` does not know column types, so there MySQL reports
-  the error too. `dropIndex("PRIMARY")` is
-  refused, because MySQL would drop the primary key.
 
 ### Capability matrix
 
@@ -370,10 +334,6 @@ feature of the underlying database.
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | All five introspection requests       | Yes                 | Yes             | No                                      | No                                         | No         |
 
-`T.string({ length })` renders `VARCHAR(length)` everywhere, and unlike TEXT it can have
-defaults and be a key on MySQL. PostgreSQL and MySQL enforce the length; **DuckDB and
-SQLite accept longer values**. The limit is 16383 on MySQL and 10485760 elsewhere, and
-a default longer than the length is rejected.
 `T.string()` renders VARCHAR in DuckDB and TEXT in PostgreSQL/SQLite/MySQL;
 `T.float64()` renders DOUBLE, DOUBLE PRECISION, REAL, and DOUBLE respectively.
 MySQL timestamps render DATETIME, without automatic initialization. SQLite uses
@@ -392,11 +352,7 @@ Support is checked against the documented syntax for
 [SQLite CREATE](https://www.sqlite.org/lang_createtable.html),
 [SQLite ALTER](https://www.sqlite.org/lang_altertable.html),
 [MySQL CREATE](https://dev.mysql.com/doc/refman/8.4/en/create-table.html),
-[MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html),
-[DuckDB indexes](https://duckdb.org/docs/2.0/sql/statements/create_index),
-[PostgreSQL indexes](https://www.postgresql.org/docs/current/sql-createindex.html),
-[SQLite indexes](https://www.sqlite.org/lang_createindex.html),
-[MySQL indexes](https://dev.mysql.com/doc/refman/8.4/en/create-index.html), and
+[MySQL ALTER](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html), and
 [MySQL defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html).
 Generated SQL is unit-tested for every supported flavor. DuckDB and PostgreSQL
 also have in-memory execution tests, and index and key SQL is executed on SQLite
@@ -429,11 +385,7 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_database()`. Tables/columns also use the supplied schema or
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
-ShowIndexes reads `duckdb_indexes()` or `pg_catalog`, because information_schema has
-no index view. It returns one row per index, ordered by name: `index_name`,
-`is_unique`, `is_primary`, and `definition` (the dialect's CREATE INDEX text).
-PostgreSQL includes the indexes that back primary keys and unique constraints;
-DuckDB lists only indexes made with CREATE INDEX.
+ShowIndexes reads the database's own catalog and returns one row per index.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
