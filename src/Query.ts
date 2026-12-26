@@ -12,6 +12,7 @@ import {
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowPrimaryKey,
   ShowIndexes,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
@@ -698,6 +699,8 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return DescribeTable.fromJSON(parsed);
       case OperationType.SHOW_COLUMNS:
         return ShowColumns.fromJSON(parsed);
+      case OperationType.SHOW_PRIMARY_KEY:
+        return ShowPrimaryKey.fromJSON(parsed);
       case OperationType.CREATE_INDEX:
         return CreateIndex.fromJSON(parsed);
       case OperationType.DROP_INDEX:
@@ -789,6 +792,7 @@ export const Query = {
   showTables: (options?: { schema?: string }) => new ShowTables(options),
   describeTable: (name: string) => new DescribeTable(name),
   showColumns: (name: string) => new ShowColumns(name),
+  showPrimaryKey: (name: string) => new ShowPrimaryKey(name),
   showIndexes: (name: string) => new ShowIndexes(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {

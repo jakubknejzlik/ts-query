@@ -374,6 +374,7 @@ const schemas = Q.showSchemas();
 const tables = Q.showTables({ schema: "main" }); // schema is optional
 const description = Q.describeTable("main.events");
 const columns = Q.showColumns("main.events");
+const primaryKey = Q.showPrimaryKey("main.events");
 const indexes = Q.showIndexes("main.events");
 
 columns.toJSON(); // { type: "show_columns", tableName: "main.events" }
@@ -397,12 +398,18 @@ condition of a partial index in `predicate`. It also supports SQLite and MySQL.
 See [DuckDB information_schema](https://duckdb.org/docs/2.0/sql/meta/information_schema)
 and [PostgreSQL columns](https://www.postgresql.org/docs/current/infoschema-columns.html).
 
+`ShowPrimaryKey` returns one row per key column with `column_name` and the
+1-based `ordinal_position` within the key, in key order, so composite keys keep
+their declared order. A table without a primary key returns no rows. It renders
+for DuckDB, PostgreSQL, MySQL and SQLite (3.16+). Without a schema, MySQL uses
+the current database and SQLite its usual lookup across attached databases.
+
 **ts-query does not execute SQL or contact a registry.** A consumer can inspect
 `instanceof ShowColumns` or the JSON `type` and answer from its own logical
 registry without rendering SQL at all. Authorization, name resolution, execution,
 and the response format belong to that consumer. Introspection is not a promise
 that a physical table exists. `DescribeTable` describes columns, not indexes or
-all constraints.
+constraints.
 
 ### Allowlisting untrusted schema requests
 
@@ -425,7 +432,8 @@ Q.deserialize(ddl, { allowedNodes: ["create_table"], allowRaw: false });
 kinds** at every query edge: `SelectQuery`, `InsertMutation`, `UpdateMutation`,
 `DeleteMutation`, existing `ctas`/`cvas`, and the exported `schemaNodeKinds`
 (`create_table`, `drop_table`, `alter_table`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `create_index`, `drop_index`, `show_indexes`). These snake_case values also identify the new
+`describe_table`, `show_columns`, `show_primary_key`, `create_index`, `drop_index`,
+`show_indexes`). These snake_case values also identify the new
 `MetadataOperationType` members returned by `getOperationType()` and `summarize().kind`.
 Conditions, expressions and tables continue to use
 the existing `allowRaw`, `functions`, identifier, and depth guards. An empty
