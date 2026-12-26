@@ -57,6 +57,7 @@ const positions: [string, (value: string) => any][] = [
   ["Q.values", (v) => Q.values([{ a: v }, { a: v }])],
   ["Fn.substring", (v) => base.addField(Fn.substring("a", v, 1))],
   ["Fn.dateDiff", (v) => base.addField(Fn.dateDiff("month", Q.value(v), "b"))],
+  ["Fn.dateDiff hour", (v) => base.addField(Fn.dateDiff("hour", Q.value(v), "b"))],
   ["update", (v) => Q.update("t").set({ a: v })],
   ["insert", (v) => Q.insert("t").values([{ a: v }])],
 ];

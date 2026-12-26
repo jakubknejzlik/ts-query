@@ -93,8 +93,8 @@ rowid.
 
 - Placeholders are `$1`, `$2` and so on. JavaScript dates render as `TIMESTAMP` literals
   in the flavor's [timezone](?path=/docs/4-dates-and-timezones--docs).
-- `Fn.year`, `Fn.month`, `Fn.if`, `Fn.ifnull` and `Fn.dateAdd` are translated.
-  `Fn.dateAdd` requires a whole number.
+- `Fn.year`, `Fn.month`, `Fn.if`, `Fn.ifnull`, `Fn.dateDiff` and `Fn.dateAdd` are
+  translated. `Fn.dateAdd` requires a whole number.
 - Use `Q.column(name)` when a name must always be quoted as a column. Plain strings are
   parsed as expressions first.
 
@@ -141,7 +141,17 @@ Database references:
 
 ### 0.17.0
 
-These changes affect TypeScript types only.
+These changes affect results:
+
+- `Fn.dateDiff(unit, start, end)` now returns the time from the first date to the second for
+  every unit. Before, `day` and `year` had the opposite sign. If you use them, swap the two
+  dates to keep your results. `hour`, `minute` and `second` returned a difference in years
+  and now return the correct unit.
+- `Q.insert(...).values(rows)` matches values to columns by name. Before, a row with its keys
+  in a different order was stored in the wrong columns. A row with missing or extra columns
+  now throws an error.
+
+These changes affect TypeScript types only:
 
 - `MetadataOperationType` has the new members `create_index`, `drop_index` and
   `show_indexes`. Handle them in exhaustive `switch` statements.

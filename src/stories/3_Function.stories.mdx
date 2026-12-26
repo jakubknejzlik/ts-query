@@ -98,10 +98,13 @@ Manipulate and format date values:
 
 **DateDiff**
 
-<QueryPreview code={`Fn.dateDiff('day', 'finished_at', 'started_at');`} />
+<QueryPreview code={`Fn.dateDiff('day', Q.S('2022-01-01'), Q.S('2022-01-31'));`} />
+<QueryPreview code={`Fn.dateDiff('hour', 'started_at', 'finished_at');`} />
 
-`day` and `month` render functions that work on MySQL only. Any other unit, including
-`hour`, `minute` and `second`, currently subtracts just the years of the two dates.
+The result is the time from the first date to the second, so the first example returns 30.
+It is negative when the second date is earlier.
+`year` and `day` compare calendar years and days. `month`, `hour`, `minute` and `second` count
+whole elapsed units, so 90 minutes is 1 hour.
 
 **DateAdd**
 
@@ -160,6 +163,5 @@ Amazon Timestream was not checked.
 | `Fn.year`, `Fn.month` | SQLite returns text, such as `'01'`, so comparing it with a number does not match. It also converts the date from UTC to the local timezone first |
 | `Fn.dateAdd` with months or years | When the day does not exist, SQLite moves into the next month: January 31 plus one month is March 3, not February 28 |
 | `Fn.substring` with a start below 1 | Start `0` returns an empty text on MySQL. A negative start counts from the end, except on PostgreSQL |
-| `Fn.dateDiff` | See [DateDiff](#date-functions) |
 
 `Fn.concat` on SQLite needs version 3.44 or newer.

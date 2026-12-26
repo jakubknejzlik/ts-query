@@ -25,6 +25,45 @@ describe("Mutation builder SQL", () => {
     );
   });
 
+  it("should match insert values to columns by key, not by key order", () => {
+    const insert = Q.insert("t").values([
+      { id: 10, n: 1 },
+      { n: 11, id: 2000 },
+    ]);
+    const sql = "INSERT INTO `t` (`id`, `n`) VALUES (10, 1), (2000, 11)";
+    expect(insert.toSQL()).toEqual(sql);
+    expect(Q.deserialize(insert.serialize()).toSQL(Q.flavors.mysql)).toEqual(
+      sql
+    );
+    expect(insert.toSQLWithBindings(Q.flavors.postgres)).toEqual({
+      sql: 'INSERT INTO "t" ("id", "n") VALUES ($1, $2), ($3, $4)',
+      bindings: [10, 1, 2000, 11],
+    });
+  });
+
+  it("should match rows added by separate values() calls", () => {
+    expect(
+      Q.insert("t")
+        .values([{ id: 1, n: 2 }])
+        .values([{ n: 4, id: 3 }])
+        .toSQL()
+    ).toEqual("INSERT INTO `t` (`id`, `n`) VALUES (1, 2), (3, 4)");
+  });
+
+  it.each([
+    [{ id: 2 }, "missing n"],
+    [{ id: 2, n: 3, x: 4 }, "unexpected x"],
+    [{ id: 2, x: 4 }, "missing n; unexpected x"],
+  ])("should reject an insert row with other columns: %j", (row, details) => {
+    expect(() =>
+      Q.insert("t")
+        .values([{ id: 1, n: 1 }, row])
+        .toSQL()
+    ).toThrow(
+      `Insert row 1 must have the same columns as the first row: ${details}`
+    );
+  });
+
   it("should generate SQL for insert select", () => {
     expect(
       Q.insert("users_backup").select(Q.select().from("users")).toSQL()

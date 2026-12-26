@@ -225,7 +225,7 @@ export class QueryBase implements ISequelizable, IMetadata {
   fullJoin(table: Table, condition: Condition): this {
     return this.join(table, condition, "FULL");
   }
-  crossJoin(table: Table, condition: Condition): this {
+  crossJoin(table: Table, condition?: Condition): this {
     return this.join(table, condition, "CROSS");
   }
 
