@@ -3,15 +3,21 @@
  * procedure and is not part of the published package.
  */
 import { createHash } from "node:crypto";
+import type { Q } from "../../src/index";
 
-/** One committed SQL file. The file name is the key of the migration. */
+export type Flavor = (typeof Q.flavors)[keyof typeof Q.flavors];
+
+/** Anything built with ts-query, or a string with SQL that it cannot describe. */
+export type Statement = string | { toSQL(flavor: Flavor): string; toJSON(): unknown };
+
 export interface Migration {
-  filename: string;
-  sql: string;
+  /** Unique, starts with a UTC time: yyyymmddhhmmss_what_changes */
+  key: string;
+  statements: readonly Statement[];
 }
 
 export interface LedgerRow {
-  filename: string;
+  name: string;
   checksum: string;
   /** NULL only on MySQL: the migration started and nobody knows how it ended. */
   applied_at: string | null;
@@ -19,79 +25,82 @@ export interface LedgerRow {
 
 /** What the runner needs from a database. */
 export interface Target {
+  flavor: Flavor;
   createLedger(): Promise<void>;
   readLedger(): Promise<LedgerRow[]>;
   /**
    * Runs the statements and records the migration. When it fails, neither the
    * statements nor the ledger row may stay, except for MySQL (see databases.ts).
    */
-  apply(row: { filename: string; checksum: string }, statements: string[]): Promise<void>;
+  apply(row: { name: string; checksum: string }, statements: string[]): Promise<void>;
   /** Keeps other runners out while `run` works, where the database can do it. */
   exclusively<T>(run: () => Promise<T>): Promise<T>;
 }
 
 export class MigrationError extends Error {
   constructor(
-    readonly code: "invalid_filename" | "changed" | "missing" | "unfinished" | "failed",
-    readonly filename: string,
+    readonly code: "duplicate" | "changed" | "missing" | "unfinished" | "failed",
+    readonly key: string,
     options?: ErrorOptions
   ) {
     const cause = options?.cause instanceof Error ? `: ${options.cause.message}` : "";
-    super(`Migration ${filename} ${code}${cause}`, options);
+    super(`Migration ${key} ${code}${cause}`, options);
   }
 }
 
-export const BREAKPOINT = "--> statement-breakpoint";
-// New files start with a UTC time (yyyymmddhhmmss). Shorter numbers of older projects sort before it.
-const FILENAME = /^\d{4,14}_[a-zA-Z0-9_-]+\.sql$/;
+export function migration(key: string, statements: readonly Statement[]): Migration {
+  if (!/^\d{14}_[a-z0-9_]+$/.test(key)) throw new Error(`Invalid migration key ${key}`);
+  return { key, statements };
+}
 
-export const checksum = (sql: string) => createHash("sha256").update(sql).digest("hex");
+/**
+ * Covers the definition, not the SQL. A new version of ts-query may render the
+ * same definition differently, and that must not look like an edited migration.
+ */
+export const checksum = ({ statements }: Migration) =>
+  createHash("sha256").update(JSON.stringify(statements)).digest("hex");
 
-/** Splits on an explicit marker, so nothing here has to parse SQL. */
-export const splitStatements = (sql: string) =>
-  sql
-    .split(BREAKPOINT)
-    .map((statement) => statement.trim())
-    .filter(Boolean);
+/** The SQL that a migration runs, for example to show it in a review. */
+export const render = ({ statements }: Migration, flavor: Flavor) =>
+  statements.map((statement) => (typeof statement === "string" ? statement : statement.toSQL(flavor)));
 
-const byFilename = (a: { filename: string }, b: { filename: string }) =>
-  a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0;
-
-/** Returns the file names applied by this run, in the order they ran. */
-export async function migrate(target: Target, files: readonly Migration[]): Promise<string[]> {
-  const migrations = [...files].sort(byFilename);
-  for (const { filename } of migrations)
-    if (!FILENAME.test(filename)) throw new MigrationError("invalid_filename", filename);
+/** Returns the keys applied by this run, in the order they ran. */
+export async function migrate(target: Target, list: readonly Migration[]): Promise<string[]> {
+  const migrations = [...list].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const known = new Map(migrations.map((m) => [m.key, m]));
+  if (known.size !== migrations.length)
+    throw new MigrationError("duplicate", migrations.find((m) => known.get(m.key) !== m)!.key);
 
   await target.createLedger();
-  return target.exclusively(async () => {
+  return target.exclusively(async (): Promise<string[]> => {
     // Check the whole history first: a run that must stop changes nothing.
     const ledger = await target.readLedger();
-    const known = new Map(migrations.map((m) => [m.filename, m]));
     for (const row of ledger) {
-      const migration = known.get(row.filename);
-      if (row.applied_at === null) throw new MigrationError("unfinished", row.filename);
-      if (!migration) throw new MigrationError("missing", row.filename);
-      if (checksum(migration.sql) !== row.checksum) throw new MigrationError("changed", row.filename);
+      const found = known.get(row.name);
+      if (row.applied_at === null) throw new MigrationError("unfinished", row.name);
+      if (!found) throw new MigrationError("missing", row.name);
+      if (checksum(found) !== row.checksum) throw new MigrationError("changed", row.name);
     }
 
-    // Membership decides, not position: a file older than the newest applied one still runs.
-    const done = new Set(ledger.map((row) => row.filename));
+    // Membership decides, not position: a migration older than the newest applied one still runs.
+    const done = new Set(ledger.map((row) => row.name));
+    // Render everything first, so that an invalid definition stops the run before any change too.
+    const pending = migrations
+      .filter((m) => !done.has(m.key))
+      .map((m) => ({ key: m.key, row: { name: m.key, checksum: checksum(m) }, sql: render(m, target.flavor) }));
     const applied: string[] = [];
-    for (const { filename, sql } of migrations) {
-      if (done.has(filename)) continue;
-      const row = { filename, checksum: checksum(sql) };
+    for (const { key, row, sql } of pending) {
       try {
-        await target.apply(row, splitStatements(sql));
-        applied.push(filename);
+        await target.apply(row, sql);
+        applied.push(key);
       } catch (cause) {
         // Without a lock (SQLite, D1) another runner may have been faster.
         const other = await target
           .readLedger()
-          .then((rows) => rows.find((r) => r.filename === filename))
+          .then((rows) => rows.find((r) => r.name === key))
           .catch(() => undefined);
         if (other?.applied_at && other.checksum === row.checksum) continue;
-        throw new MigrationError("failed", filename, { cause });
+        throw new MigrationError("failed", key, { cause });
       }
     }
     return applied;

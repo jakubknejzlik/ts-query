@@ -8,7 +8,7 @@ import { Miniflare } from "miniflare";
 import mysql from "mysql2/promise";
 import pg from "pg";
 import { Q } from "../../src/index";
-import type { LedgerRow, Target } from "./migrate";
+import type { Flavor, LedgerRow, Target } from "./migrate";
 
 export type Row = Record<string, unknown>;
 
@@ -23,7 +23,7 @@ export interface Database {
 
 export interface Server {
   name: "SQLite" | "D1" | "PostgreSQL" | "MySQL";
-  flavor: (typeof Q.flavors)[keyof typeof Q.flavors];
+  flavor: Flavor;
   /** Lists columns and indexes, sorted, so that two databases can be compared. */
   schemaSQL: string;
   create(): Promise<Database>;
@@ -31,10 +31,10 @@ export interface Server {
 }
 
 const now = () => new Date().toISOString();
-const READ = "SELECT filename, checksum, applied_at FROM _migrations ORDER BY filename";
+const READ = "SELECT name, checksum, applied_at FROM _migrations ORDER BY name";
 const LEDGER =
-  "CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)";
-const RECORD = "INSERT INTO _migrations (filename, checksum, applied_at) VALUES (?, ?, ?)";
+  "CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL)";
+const RECORD = "INSERT INTO _migrations (name, checksum, applied_at) VALUES (?, ?, ?)";
 const withoutLock = <T>(run: () => Promise<T>) => run();
 
 const sqliteSchema = `
@@ -58,15 +58,16 @@ export const sqlite: Server = {
         open.push(db);
         const query = async (sql: string) => db.prepare(sql).all() as Row[];
         return {
+          flavor: Q.flavors.sqlite,
           query,
           createLedger: async () => db.exec(LEDGER),
           readLedger: async () => (await query(READ)) as unknown as LedgerRow[],
           exclusively: withoutLock,
-          async apply({ filename, checksum }, statements) {
+          async apply({ name, checksum }, statements) {
             db.exec("BEGIN IMMEDIATE");
             try {
               // First, so that the slower of two runners fails before it changes anything.
-              db.prepare(RECORD).run(filename, checksum, now());
+              db.prepare(RECORD).run(name, checksum, now());
               for (const statement of statements) db.exec(statement);
               db.exec("COMMIT");
             } catch (error) {
@@ -112,14 +113,15 @@ export function d1(): Server {
           const db = await miniflare.getD1Database(name);
           const query = async (sql: string) => (await db.prepare(sql).all<Row>()).results;
           return {
+            flavor: Q.flavors.sqlite,
             query,
             createLedger: async () => void (await db.prepare(LEDGER).run()),
             readLedger: async () => (await query(READ)) as unknown as LedgerRow[],
             exclusively: withoutLock,
             // D1 refuses BEGIN and COMMIT. A batch is its only transaction.
-            apply: async ({ filename, checksum }, statements) =>
+            apply: async ({ name, checksum }, statements) =>
               void (await db.batch([
-                db.prepare(RECORD).bind(filename, checksum, now()),
+                db.prepare(RECORD).bind(name, checksum, now()),
                 ...statements.map((statement) => db.prepare(statement)),
               ])),
           };
@@ -154,6 +156,7 @@ export function postgres(url = "postgres://postgres:migrations@127.0.0.1:55433")
           await db.connect();
           open.push(db);
           return {
+            flavor: Q.flavors.postgres,
             query: async (sql) => (await db.query(sql)).rows,
             // Two runners creating the same table at once can fail even with IF NOT EXISTS.
             createLedger: async () => {
@@ -165,11 +168,11 @@ export function postgres(url = "postgres://postgres:migrations@127.0.0.1:55433")
               await db.query("SELECT pg_advisory_lock(hashtext('_migrations'))");
               return run().finally(() => db.query("SELECT pg_advisory_unlock(hashtext('_migrations'))"));
             },
-            async apply({ filename, checksum }, statements) {
+            async apply({ name, checksum }, statements) {
               await db.query("BEGIN");
               try {
-                await db.query("INSERT INTO _migrations (filename, checksum, applied_at) VALUES ($1, $2, $3)", [
-                  filename,
+                await db.query("INSERT INTO _migrations (name, checksum, applied_at) VALUES ($1, $2, $3)", [
+                  name,
                   checksum,
                   now(),
                 ]);
@@ -218,10 +221,11 @@ export function mysqlServer(options = { host: "127.0.0.1", port: 53307, user: "r
           open.push(db);
           const query = async (sql: string) => (await db.query(sql))[0] as Row[];
           return {
+            flavor: Q.flavors.mysql,
             query,
             createLedger: async () =>
               void (await db.query(
-                "CREATE TABLE IF NOT EXISTS _migrations (filename VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at VARCHAR(30) NULL)"
+                "CREATE TABLE IF NOT EXISTS _migrations (name VARCHAR(255) COLLATE utf8mb4_bin PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at VARCHAR(30) NULL)"
               )),
             readLedger: async () => (await query(READ)) as unknown as LedgerRow[],
             async exclusively(run) {
@@ -230,8 +234,8 @@ export function mysqlServer(options = { host: "127.0.0.1", port: 53307, user: "r
               if (locked !== 1) throw new Error("Another migration run holds the lock");
               return run().finally(() => query(`SELECT RELEASE_LOCK('${name}')`).catch(() => {}));
             },
-            async apply({ filename, checksum }, statements) {
-              const record = (at: string | null) => db.execute(RECORD, [filename, checksum, at]);
+            async apply({ name, checksum }, statements) {
+              const record = (at: string | null) => db.execute(RECORD, [name, checksum, at]);
               if (statements.every((statement) => DATA_ONLY.test(statement))) {
                 await db.beginTransaction();
                 try {
@@ -254,10 +258,10 @@ export function mysqlServer(options = { host: "127.0.0.1", port: 53307, user: "r
               } catch (error) {
                 // The server refused the statement, so nothing changed and it can run again.
                 // After a lost connection this delete fails too and the row stays unfinished.
-                await db.execute("DELETE FROM _migrations WHERE filename = ?", [filename]).catch(() => {});
+                await db.execute("DELETE FROM _migrations WHERE name = ?", [name]).catch(() => {});
                 throw error;
               }
-              await db.execute("UPDATE _migrations SET applied_at = ? WHERE filename = ?", [now(), filename]);
+              await db.execute("UPDATE _migrations SET applied_at = ? WHERE name = ?", [now(), name]);
             },
           };
         },
