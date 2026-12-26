@@ -153,6 +153,9 @@ These changes affect results:
 - `Q.insert(...).values(rows)` matches values to columns by name. Before, a row with its keys
   in a different order was stored in the wrong columns. A row with missing or extra columns
   now throws an error.
+- `Q.deserialize` with `allowRaw: false` accepts `NULL` as a value, including an empty
+  `Cond.in` or `Cond.notIn`. Before, it threw `raw_not_allowed`. Other raw SQL is still
+  rejected.
 
 These changes affect TypeScript types only:
 

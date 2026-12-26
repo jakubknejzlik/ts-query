@@ -77,6 +77,69 @@ describe("Guarded deserialization", () => {
   ])("rejects raw SQL at every executable location (%#)", (query) =>
     fails(query.serialize(), "raw_not_allowed")
   );
+  it.each([
+    [
+      Q.update("users").set({ x: null }).where(Cond.equal("id", 1)),
+      "UPDATE `users` SET `x` = NULL WHERE `id` = 1",
+    ],
+    [Q.update("users").set({ x: Q.null() }), "UPDATE `users` SET `x` = NULL"],
+    [
+      Q.update("users").set({ x: Q.value(null) }),
+      "UPDATE `users` SET `x` = NULL",
+    ],
+    [
+      Q.insert("users").values([{ id: 1, x: null }]),
+      "INSERT INTO `users` (`id`, `x`) VALUES (1, NULL)",
+    ],
+    [Q.select().field(Q.null(), "x"), "SELECT NULL AS `x` "],
+    [
+      Q.select().from("users").where(Cond.in("id", [])),
+      "SELECT * FROM `users` WHERE `id` IN (NULL)",
+    ],
+    [
+      Q.select().from("users").where(Cond.notIn("id", [])),
+      "SELECT * FROM `users` WHERE `id` NOT IN (NULL)",
+    ],
+  ])("accepts NULL as a value without allowing raw SQL (%#)", (query, sql) => {
+    expect(checked(query, { allowRaw: false, functions: [] }).toSQL()).toBe(
+      sql
+    );
+  });
+  it("binds NULL from a guarded UPDATE", () => {
+    const query = checked(
+      Q.update("users").set({ x: null }).where(Cond.equal("id", 1))
+    ) as any;
+    expect(query.toSQLWithBindings(Q.flavors.postgres)).toEqual({
+      sql: 'UPDATE "users" SET "x" = $1 WHERE "id" = $2',
+      bindings: [null, 1],
+    });
+  });
+  it.each(["null", "NULL ", "NULL, y = 1", "NULL--", "(NULL)", "NOT NULL"])(
+    "still rejects raw SQL that is not exactly NULL: %j",
+    (sql) => {
+      fails(
+        Q.update("users")
+          .set({ x: Q.raw(sql) })
+          .serialize(),
+        "raw_not_allowed"
+      );
+      fails(
+        Q.select()
+          .where(Cond.equal("x", Q.raw(sql)))
+          .serialize(),
+        "raw_not_allowed"
+      );
+    }
+  );
+  it("still rejects column names that are not plain identifiers", () => {
+    for (const name of ["příjmení", "first name"])
+      fails(
+        Q.update("users")
+          .set({ [name]: null })
+          .serialize(),
+        "invalid_node"
+      );
+  });
   it("does not interpret INSERT string values or LIKE patterns as encoded expressions", () => {
     expect(
       checked(Q.insert("users").values([{ text: '!!"NOW()"!!' }])).toSQL()

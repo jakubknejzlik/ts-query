@@ -296,10 +296,10 @@ validation but do not check `allowedNodes`, so use `Q.deserialize` for untrusted
 All options are optional, and leaving one out applies no limit. The exception is schema
 requests, which always need `allowedNodes`.
 
-- `allowRaw`: `false` rejects raw SQL, including `Q.raw()`, `Q.null()` and expressions
-  written as text, such as `"COUNT(id)"`. Use `Fn.count('id')` and `Q.value(null)`
-  instead. An empty `Cond.in` or `Cond.notIn` is also rejected, because it is stored as
-  raw `NULL`.
+- `allowRaw`: `false` rejects raw SQL, including `Q.raw()` and expressions written as
+  text, such as `"COUNT(id)"`. Use `Fn.count('id')` instead. `NULL` is accepted as a value
+  since version 0.17: `Q.null()`, `Q.update('users').set({ nickname: null })` and an empty
+  `Cond.in` or `Cond.notIn`. Earlier versions reject these and accept only `Q.value(null)`.
 - `functions`: allowed function names, in any letter case. `[]` allows none. It cannot see
   functions inside raw SQL, so combine it with `allowRaw: false`.
 - `maxDepth`: how deep queries can be nested. The root is 0, and each subquery, union part
