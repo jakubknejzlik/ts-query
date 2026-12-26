@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import remarkGfm from "remark-gfm";
 
 /** @type { import('@storybook/react-vite').StorybookConfig } */
 const config = {
@@ -11,6 +12,15 @@ const config = {
   addons: [
     "@storybook/addon-links",
     "@storybook/addon-essentials",
+    {
+      // Markdown tables in MDX need the GFM plugin.
+      name: "@storybook/addon-docs",
+      options: {
+        mdxPluginOptions: {
+          mdxCompileOptions: { remarkPlugins: [remarkGfm] },
+        },
+      },
+    },
     "@storybook/addon-onboarding",
     "@storybook/addon-interactions",
   ],

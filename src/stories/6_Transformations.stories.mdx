@@ -3,13 +3,13 @@ import { CodePreview } from "./CodePreview";
 
 <Meta title="6. Transformations" />
 
-# 6. Transformations
+# Transformations
 
 Transformations let you intercept and modify query structures at SQL generation time. This is useful for enforcing ACL rules, dynamic table routing, default filters, or modifying mutations without altering each query manually.
 
 ## Usage
 
-When calling `toSQL`, provide transformation functions:
+Pass transformation functions to `toSQL` or `toSQLWithBindings`:
 - `transformTable`: Alters table references.
 - `transformSelectQuery`: Modifies `SELECT` queries.
 - `transformInsertMutation`: Adjusts `INSERT` statements.
@@ -94,6 +94,46 @@ return deleteQuery.toSQL(Q.flavors.mysql, {
 });
 `}/>
 
+## What transformations reach
+
+`transformTable` and `transformSelectQuery` reach every nested SELECT: subqueries in
+conditions and functions, joins, `HAVING`, `GROUP BY`, `ORDER BY`, unions,
+`INSERT ... SELECT`, and tables or views created from a query. Two things to know:
+
+- The table that a mutation writes to is not passed to `transformTable`. Use
+  `transformInsertMutation`, `transformUpdateMutation` or `transformDeleteMutation`.
+- The replacement returned by `transformTable` is trusted. The callback does not run on
+  tables inside it, which prevents endless wrapping. If you add other tables there, filter
+  them there too.
+
+### Aliases and correlated subqueries
+
+A replaced table keeps its alias, and column references are not rewritten. Without an
+alias, the replacement is called `t`, so references such as `users.id` stop working. Give
+tables an alias when a query refers to their columns, and make sure that the replacement
+returns those columns:
+
+<CodePreview
+  code={`const patients = Q.select()
+  .field('p.id')
+  .from('patients', 'p')
+  .where(Cond.columnEqual('p.id', 'j.patient_id'));
+const jobs = Q.select()
+  .field('j.id')
+  .from('jobs', 'j')
+  .where(Cond.exists(patients));
+return jobs.toSQLWithBindings(Q.flavors.sqlite, {
+  transformTable: (name) =>
+    Q.select().from(name).where(Cond.equal('organization_id', 'org-1')),
+});`}
+/>
+
+### Custom flavors
+
+If a custom flavor overrides `escapeFunction(fn, options)` or
+`escapeOperation(fn, options)`, pass `options` on to the arguments' `toSQL` calls.
+Otherwise transformations do not reach queries inside them.
+
 ## Common Use Cases
 
 1. **ACL Enforcement**  
@@ -104,8 +144,5 @@ return deleteQuery.toSQL(Q.flavors.mysql, {
 
 3. **Data Auditing**  
    Add fields like `createdAt` to `INSERT` statements automatically.
-
-4. **Soft Deletes**  
-   Transform `DELETE` into an `UPDATE` setting a `deletedAt` timestamp.
 
 By applying these transformations, query logic remains centralized and adaptable without needing individual query modifications.
