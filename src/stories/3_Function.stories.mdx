@@ -9,9 +9,16 @@ The Function Builder is a comprehensive utility designed to construct various SQ
 
 ## Basic Usage
 
-The `Function` object is your starting point for creating SQL function expressions:
+Use `Fn` to create SQL function expressions:
 
 <QueryPreview code={`Fn.sum('amount');`} />
+
+### Columns and values
+
+A plain string argument is a **column name**. Wrap text in `Q.S(...)`, and numbers or other
+values in `Q.value(...)`:
+
+<QueryPreview code={`Fn.concat('first_name', Q.S(' '), 'last_name');`} />
 
 ## Function Types
 
@@ -59,13 +66,23 @@ Compute a single result from a set of input values:
 
 <QueryPreview code={`Fn.count('column');`} />
 
+### Numeric Functions
+
+**Abs**
+
+<QueryPreview code={`Fn.abs('balance');`} />
+
 ### String Functions
 
-Manipulate and format date values:
+Manipulate text values:
 
 **Substring**
 
 <QueryPreview code={`Fn.substring('created_at',1,4);`} />
+
+**Concat**
+
+<QueryPreview code={`Fn.concat('city', Q.S(', '), 'country');`} />
 
 ### Date Functions
 
@@ -81,7 +98,16 @@ Manipulate and format date values:
 
 **DateDiff**
 
-<QueryPreview code={`Fn.dateDiff('day', '2022-01-01', '2022-01-31');`} />
+<QueryPreview code={`Fn.dateDiff('day', Q.S('2022-01-01'), Q.S('2022-01-31'));`} />
+<QueryPreview code={`Fn.dateDiff('hour', 'started_at', 'finished_at');`} />
+
+The result is the time from the first date to the second, so the first example returns 30.
+It is negative when the second date is earlier.
+`year` and `day` compare calendar years and days. `month`, `hour`, `minute` and `second` count
+whole elapsed units, so 90 minutes is 1 hour.
+
+This applies since version 0.17. Earlier versions
+[return different results](?path=/docs/9-database-support--docs#0170).
 
 **DateAdd**
 
@@ -94,11 +120,11 @@ Execute logic based on conditions:
 
 **IfNull**
 
-<QueryPreview code={`Fn.ifnull('column', 'default_value');`} />
+<QueryPreview code={`Fn.ifnull('nickname', Q.S('unknown'));`} />
 
 **If**
 
-<QueryPreview code={`Fn.if(Cond.equal('status', 'active'), 'Yes', 'No');`} />
+<QueryPreview code={`Fn.if(Cond.equal('status', 'active'), Q.S('Yes'), Q.S('No'));`} />
 
 ### Advanced functions
 
@@ -112,8 +138,33 @@ Execute logic based on conditions:
 
 Combining functions to create complex expressions:
 
-<QueryPreview code={`Fn.sum(Fn.ifnull('revenue', 0));`} />
+<QueryPreview code={`Fn.sum(Fn.ifnull('revenue', Q.value(0)));`} />
 
-## Conclusion
+## Same meaning on every database
 
-The Function Builder greatly simplifies the construction of SQL functions, making your queries more readable and easier to maintain. It covers a wide range of functionalities, from simple arithmetic operations to complex conditional and aggregate expressions.
+Functions in `Fn` are meant to be one interface for all databases:
+
+- A function has one described meaning and returns the same result on every database that
+  supports it.
+- If a database cannot do it, ts-query should throw a clear error instead of returning a
+  different result.
+- To use the behavior of one database, write it with `Q.raw()`.
+
+This is the goal, and not every function meets it yet.
+
+### Known differences
+
+These were found by running the functions on MySQL 8.4, PostgreSQL, DuckDB and SQLite.
+Amazon Timestream was not checked.
+
+| Function | Difference |
+| --- | --- |
+| `Fn.divide` with two integers | `7 / 2` is `3.5` on MySQL and DuckDB, but `3` on PostgreSQL and SQLite |
+| `Fn.divide` by zero | `NULL` on MySQL and SQLite, infinity on DuckDB, an error on PostgreSQL |
+| `Fn.priceCurrentAndPreviousDiffField` with integers | Loses the decimal part on PostgreSQL and SQLite, like `Fn.divide` |
+| `Fn.concat` with a `NULL` | The result is `NULL` on MySQL; the other databases skip the `NULL` |
+| `Fn.year`, `Fn.month` | SQLite returns text, such as `'01'`, so comparing it with a number does not match. It also converts the date from UTC to the local timezone first |
+| `Fn.dateAdd` with months or years | When the day does not exist, SQLite moves into the next month: January 31 plus one month is March 3, not February 28 |
+| `Fn.substring` with a start below 1 | Start `0` returns an empty text on MySQL. A negative start counts from the end, except on PostgreSQL |
+
+`Fn.concat` on SQLite needs version 3.44 or newer.

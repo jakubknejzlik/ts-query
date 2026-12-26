@@ -7,6 +7,12 @@ import {
   OperationExpression,
   ValueExpression,
 } from "../Expression";
+import {
+  DATE_DIFF_SECONDS,
+  DateDiffArguments,
+  isDateLiteral,
+  parseDateDiff,
+} from "../date-diff";
 import { DefaultFlavor } from "./default";
 
 export class PostgresFlavor extends DefaultFlavor {
@@ -139,6 +145,9 @@ export class PostgresFlavor extends DefaultFlavor {
       return `(${date} + INTERVAL '${interval} ${intervalType}')`;
     }
 
+    const dateDiff = parseDateDiff(fn);
+    if (dateDiff) return this.escapeDateDiff(dateDiff, options);
+
     if (name === "YEAR") {
       return `EXTRACT(YEAR FROM ${renderArgs().join(", ")})`;
     }
@@ -164,6 +173,38 @@ export class PostgresFlavor extends DefaultFlavor {
     }
 
     return `${fn.name}(${renderArgs().join(",")})`;
+  }
+
+  /** Untyped literals would not resolve to a date function or operator. */
+  private escapeDate(
+    date: ExpressionValue,
+    options?: ISequelizableOptions
+  ): string {
+    const sql = ExpressionBase.deserialize(date).toSQL(this, options);
+    return isDateLiteral(date) ? `CAST(${sql} AS TIMESTAMP)` : sql;
+  }
+
+  protected escapeDateDiff(
+    { date1, date2, unit }: DateDiffArguments,
+    options?: ISequelizableOptions
+  ): string {
+    if (unit === "day") {
+      const [a, b] = [date1, date2].map((date) => date.toSQL(this, options));
+      return `(CAST(${a} AS DATE) - CAST(${b} AS DATE))`;
+    }
+    const [a, b] = [date1, date2].map((date) => this.escapeDate(date, options));
+    if (unit === "year") {
+      return `(EXTRACT(YEAR FROM ${a}) - EXTRACT(YEAR FROM ${b}))`;
+    }
+    if (unit === "month") {
+      const age = `AGE(CAST(${a} AS TIMESTAMP), CAST(${b} AS TIMESTAMP))`;
+      return `CAST(EXTRACT(YEAR FROM ${age}) * 12 + EXTRACT(MONTH FROM ${age}) AS INTEGER)`;
+    }
+    // Adding an interval turns DATE into a timestamp, while TIMESTAMPTZ keeps
+    // its zone, so daylight saving changes do not distort the elapsed time.
+    return `CAST(TRUNC(EXTRACT(EPOCH FROM (${a} + INTERVAL '0 seconds' - ${b})) / ${
+      DATE_DIFF_SECONDS[unit]
+    }) AS BIGINT)`;
   }
 
   escapeLikeCondition(

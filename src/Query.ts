@@ -1,9 +1,19 @@
-import { CreateTable, DropTable, AlterTable } from "./DDL";
+import {
+  CreateTable,
+  DropTable,
+  AlterTable,
+  CreateIndex,
+  CreateIndexOptions,
+  DropIndex,
+  DropIndexOptions,
+} from "./DDL";
 import {
   ShowSchemas,
   ShowTables,
   DescribeTable,
   ShowColumns,
+  ShowPrimaryKey,
+  ShowIndexes,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
 import { isSchemaNodeKind } from "./schema-validation";
@@ -216,7 +226,7 @@ export class QueryBase implements ISequelizable, IMetadata {
   fullJoin(table: Table, condition: Condition): this {
     return this.join(table, condition, "FULL");
   }
-  crossJoin(table: Table, condition: Condition): this {
+  crossJoin(table: Table, condition?: Condition): this {
     return this.join(table, condition, "CROSS");
   }
 
@@ -689,6 +699,14 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return DescribeTable.fromJSON(parsed);
       case OperationType.SHOW_COLUMNS:
         return ShowColumns.fromJSON(parsed);
+      case OperationType.SHOW_PRIMARY_KEY:
+        return ShowPrimaryKey.fromJSON(parsed);
+      case OperationType.CREATE_INDEX:
+        return CreateIndex.fromJSON(parsed);
+      case OperationType.DROP_INDEX:
+        return DropIndex.fromJSON(parsed);
+      case OperationType.SHOW_INDEXES:
+        return ShowIndexes.fromJSON(parsed);
       case OperationType.SELECT:
         return SelectQuery.fromJSON(parsed);
       case OperationType.DELETE:
@@ -737,7 +755,7 @@ const values = (data: Record<string, any>[]): SelectQuery => {
     result = result.addField(
       val === null || val === undefined
         ? new RawExpression("NULL")
-        : ExpressionBase.deserializeValue(val),
+        : ExpressionBase.fromValue(val),
       col
     );
   }
@@ -750,7 +768,7 @@ const values = (data: Record<string, any>[]): SelectQuery => {
       rowQuery = rowQuery.addField(
         val === null || val === undefined
           ? new RawExpression("NULL")
-          : ExpressionBase.deserializeValue(val)
+          : ExpressionBase.fromValue(val)
       );
     }
     result = result.union(rowQuery, UnionType.UNION_ALL);
@@ -766,10 +784,16 @@ export const Query = {
     new DropTable(name, options),
   alterTable: (name: string, options?: { ifExists?: boolean }) =>
     new AlterTable(name, options),
+  createIndex: (name: string, options?: CreateIndexOptions) =>
+    new CreateIndex(name, options),
+  dropIndex: (name: string, options?: DropIndexOptions) =>
+    new DropIndex(name, options),
   showSchemas: () => new ShowSchemas(),
   showTables: (options?: { schema?: string }) => new ShowTables(options),
   describeTable: (name: string) => new DescribeTable(name),
   showColumns: (name: string) => new ShowColumns(name),
+  showPrimaryKey: (name: string) => new ShowPrimaryKey(name),
+  showIndexes: (name: string) => new ShowIndexes(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {
     return new SelectQuery();
@@ -797,9 +821,9 @@ export const Query = {
   expr: (val: InputValue) =>
     ExpressionBase.deserialize(inputValueToExpressionValue(val)),
   exprValue: (val: InputValue) =>
-    ExpressionBase.deserializeValue(inputValueToExpressionValue(val)),
+    ExpressionBase.fromValue(inputValueToExpressionValue(val)),
   value: (val: InputValue) =>
-    ExpressionBase.deserializeValue(inputValueToExpressionValue(val)),
+    ExpressionBase.fromValue(inputValueToExpressionValue(val)),
   column: (col: ExpressionRawValue) => Expression.escapeColumn(col),
   S: (literals: string | readonly string[]) => {
     return Fn.string(`${literals}`);
