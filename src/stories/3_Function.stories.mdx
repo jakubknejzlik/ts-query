@@ -106,6 +106,9 @@ It is negative when the second date is earlier.
 `year` and `day` compare calendar years and days. `month`, `hour`, `minute` and `second` count
 whole elapsed units, so 90 minutes is 1 hour.
 
+This applies since version 0.17. Earlier versions
+[return different results](?path=/docs/9-database-support--docs#0170).
+
 **DateAdd**
 
 <QueryPreview code={`Fn.dateAdd('tax_date',14,'day');`} />

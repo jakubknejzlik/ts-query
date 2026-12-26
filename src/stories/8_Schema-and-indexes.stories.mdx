@@ -12,6 +12,8 @@ If a database does not support an operation, type or option, rendering throws an
 `UnsupportedOperationError`. Nothing is silently left out. See
 [Database support](?path=/docs/9-database-support--docs) for the full matrix.
 
+Parts marked “since version 0.17” are not available in earlier versions.
+
 ## Create a table
 
 <CodePreview
@@ -45,7 +47,7 @@ return {
 | `T.float64()`                 | Double-precision number                                             |
 | `T.decimal(precision, scale)` | Exact number; precision 1–38, scale from 0 to precision (MySQL ≤30) |
 | `T.string()`                  | Text without a length limit                                         |
-| `T.string({ length })`        | `VARCHAR(length)`, in characters                                    |
+| `T.string({ length })`        | `VARCHAR(length)`, in characters; since version 0.17                |
 | `T.date()`                    | Date                                                                |
 | `T.timestamp()`               | Timestamp without a timezone                                        |
 | `T.timestamptz()`             | Timestamp with a timezone                                           |
@@ -55,6 +57,8 @@ Not every database supports every type. See
 [how types are rendered](?path=/docs/9-database-support--docs#column-types).
 
 ### Strings with a length
+
+_Since version 0.17._
 
 Use `T.string({ length })` for a text column that is part of a key or has a default on
 MySQL, because MySQL does not allow either on `TEXT`.
@@ -78,6 +82,8 @@ A default can only be a literal: `L.null()`, `L.boolean(value)`, `L.number(value
   depends on `sql_mode`.
 
 ## Primary keys and unique constraints
+
+_Since version 0.17. The `primaryKey` column option works in earlier versions too._
 
 <CodePreview
   code={`const table = Q.createTable('members')
@@ -119,6 +125,8 @@ Each `alterTable` builder makes exactly one change. Use another builder for the 
 />
 
 ## Create an index
+
+_Since version 0.17._
 
 <CodePreview
   code={`const unique = Q.createIndex('users_email_uq')
@@ -176,6 +184,8 @@ string, number or boolean literals:
 
 ## Drop an index
 
+_Since version 0.17._
+
 <CodePreview
   code={`const drop = Q.dropIndex('users_email_uq', { on: 'app.users' });
 return {
@@ -198,7 +208,8 @@ accept these requests from a client,
 ## Inspect a schema
 
 These builders describe a question about the schema. PostgreSQL and DuckDB can render
-all of them as SQL. SQLite and MySQL can render `showIndexes` only.
+all of them as SQL. SQLite and MySQL can render `showIndexes` only. `showIndexes` is
+available since version 0.17.
 
 <CodePreview
   code={`return {

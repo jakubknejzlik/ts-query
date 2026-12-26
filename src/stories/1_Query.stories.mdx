@@ -206,6 +206,8 @@ Q.select()
 `}
 />
 
+Before version 0.17, the TypeScript type of `crossJoin` also requires a condition.
+
 ### Join Conditions
 
 The join condition is specified using `Cond`. This condition determines how the tables are joined.
@@ -429,8 +431,9 @@ Q.insert('table').values([{foo:'blah'}]);
 `}
 />
 
-When you insert several rows, each must have the same columns as the first one. Their order
-does not matter.
+When you insert several rows, each must have the same columns as the first one. Since version
+0.17 their order does not matter. In earlier versions, also keep the same order, or values end
+up in the wrong columns.
 
 ### Insert select
 

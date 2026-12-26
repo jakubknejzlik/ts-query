@@ -52,10 +52,11 @@ Q.delete("users").where(Cond.equal("id", 1));
 import { Q, T } from "@jakub.knejzlik/ts-query";
 
 Q.createTable("members")
-  .column("tenant_id", T.int64())
-  .column("email", T.string({ length: 191 }))
-  .primaryKey(["tenant_id", "email"]);
-Q.createIndex("members_email_uq").on("members").column("email").unique();
+  .column("id", T.int64(), { primaryKey: true })
+  .column("tenant_id", T.int64(), { nullable: false });
+
+// Since version 0.17
+Q.createIndex("members_tenant").on("members").column("tenant_id");
 ```
 
 ### Accept queries from a client
@@ -87,7 +88,7 @@ table, so apply your own policy before you run it. See
 | DuckDB            | `Q.flavors.duckdb`        | Yes                   | Yes            | Yes           |
 | Amazon Timestream | `Q.flavors.awsTimestream` | Yes                   | No             | No            |
 
-Databases differ in types and options. See the
+Indexes are supported since version 0.17. Databases differ in types and options. See the
 [full support matrix](https://jakubknejzlik.github.io/ts-query/?path=/docs/9-database-support--docs).
 
 ## Documentation

@@ -272,7 +272,7 @@ try {
 Allowing a kind of request does not decide who may use it on which table. Check
 `getTableNames()` against your own policy.
 
-**Dropping an index needs one more check.** Only MySQL verifies that the index belongs to
+**Dropping an index (since version 0.17) needs one more check.** Only MySQL verifies that the index belongs to
 the table in `on`; other databases use just its schema. Without `on`, `getTableNames()` is
 empty. Authorize `getIndexName()` too:
 
@@ -311,7 +311,8 @@ requests, which always need `allowedNodes`.
 
 The schema kinds are exported as `schemaNodeKinds`: `create_table`, `drop_table`,
 `alter_table`, `create_index`, `drop_index`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns` and `show_indexes`.
+`describe_table`, `show_columns` and `show_indexes`. The index kinds are available since
+version 0.17.
 
 ### Error codes
 

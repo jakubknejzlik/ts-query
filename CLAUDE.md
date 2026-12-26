@@ -27,7 +27,7 @@ npm run storybook  # Start Storybook dev server on port 6006
 npm run build-storybook  # Build static Storybook site
 ```
 
-User documentation lives in `src/stories/*.stories.mdx` and is published to GitHub Pages from `main`. The README is a short introduction that links to it; put reference details in the stories.
+User documentation lives in `src/stories/*.stories.mdx` and is published to GitHub Pages from `main`. The README is a short introduction that links to it and must stay short. When you add or change a feature, document it in the matching story, not in the README. Mark features that are not on npm yet with "since version X" and add behavior changes to the upgrade notes in `src/stories/9_Database-support.stories.mdx`.
 
 ## Architecture Overview
 
