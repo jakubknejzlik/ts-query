@@ -187,6 +187,7 @@ export const flavorCapabilities = Object.freeze({
     operations: [
       ...ddl,
       ...tableIntrospection,
+      "show_indexes",
       "show_foreign_keys",
       "show_primary_key",
     ],

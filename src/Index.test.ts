@@ -125,7 +125,7 @@ describe("Index management", () => {
       );
     expect(Q.dropIndex("primary").toSQL(postgres)).toBe('DROP INDEX "primary"');
   });
-  it("renders SHOW INDEXES for DuckDB, PostgreSQL and SQLite", () => {
+  it("renders SHOW INDEXES for every flavor except Timestream", () => {
     const node = Q.showIndexes("app.items");
     expect(node.toSQL(duckdb)).toBe(
       "SELECT index_name, is_unique, is_primary, sql AS definition, CAST(NULL AS VARCHAR) AS predicate FROM duckdb_indexes() WHERE database_name = current_database() AND schema_name = 'app' AND table_name = 'items' ORDER BY index_name"
@@ -146,8 +146,14 @@ describe("Index management", () => {
       "FROM pragma_index_list('items', 'app') l LEFT JOIN `app`.`sqlite_master` m"
     );
     expect(node.toSQLWithBindings(sqlite).bindings).toEqual(["items", "app"]);
-    for (const flavor of [mysql, awsTimestream])
-      unsupported(() => node.toSQL(flavor), "show_indexes");
+    expect(node.toSQL(mysql)).toContain(
+      'WHERE table_schema = "app" AND table_name = "items" GROUP BY'
+    );
+    expect(Q.showIndexes("items").toSQL(mysql)).toContain(
+      "table_schema = DATABASE()"
+    );
+    expect(node.toSQLWithBindings(mysql).bindings).toEqual(["app", "items"]);
+    unsupported(() => node.toSQL(awsTimestream), "show_indexes");
   });
   it("refuses every operation without capabilities", () => {
     for (const flavor of [awsTimestream, new DefaultFlavor()]) {

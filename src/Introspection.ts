@@ -207,6 +207,22 @@ export class ShowIndexes extends TableIntrospection {
           schemaOrCurrent() +
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
         );
+      case "mysql":
+        // MySQL has no definition text, so it is assembled from one row per
+        // column. The hint prevents GROUP_CONCAT from cutting it at 1024 bytes.
+        return (
+          "SELECT /*+ SET_VAR(group_concat_max_len = 65535) */ index_name AS index_name, non_unique = 0 AS is_unique, index_name = 'PRIMARY' AS is_primary, " +
+          "CONCAT('CREATE ', CASE WHEN index_type IN ('FULLTEXT', 'SPATIAL') THEN CONCAT(index_type, ' ') WHEN non_unique = 0 THEN 'UNIQUE ' ELSE '' END, " +
+          "'INDEX `', REPLACE(index_name, '`', '``'), '` ON `', REPLACE(table_schema, '`', '``'), '`.`', REPLACE(table_name, '`', '``'), '` (', " +
+          "GROUP_CONCAT(CASE WHEN column_name IS NULL THEN CONCAT('(', expression, ')') ELSE CONCAT('`', REPLACE(column_name, '`', '``'), '`', " +
+          "CASE WHEN sub_part IS NULL OR index_type = 'SPATIAL' THEN '' ELSE CONCAT('(', sub_part, ')') END) END, " +
+          "CASE WHEN collation = 'D' THEN ' DESC' ELSE '' END ORDER BY seq_in_index SEPARATOR ', '), ')', " +
+          "CASE WHEN is_visible = 'NO' THEN ' INVISIBLE' ELSE '' END) AS definition, NULL AS predicate " +
+          `FROM information_schema.statistics WHERE table_schema = ${
+            schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)
+          } AND table_name = ${flavor.escapeValue(name)} ` +
+          "GROUP BY table_schema, table_name, index_name, non_unique, index_type, is_visible ORDER BY index_name"
+        );
       case "sqlite": {
         // SQLite keeps the condition only inside the CREATE INDEX text. Newlines
         // and tabs become spaces, one for one, just to find where it starts.

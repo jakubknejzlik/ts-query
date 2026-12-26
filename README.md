@@ -374,7 +374,7 @@ feature of the underlying database.
 | Index IF NOT EXISTS / IF EXISTS       | Yes                 | Yes             | Yes                                     | No                                         | No         |
 | List schemas                          | Yes                 | Yes             | No                                      | No                                         | No         |
 | List tables / columns                 | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
-| List indexes                          | Yes                 | Yes             | Yes                                     | No                                         | No         |
+| List indexes                          | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 | List foreign keys                     | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 | List primary key                      | Yes                 | Yes             | Yes                                     | Yes                                        | No         |
 
@@ -432,7 +432,7 @@ ordered by column position. Schema, table, and column listings are restricted to
 `current_schema()`; schema listing covers visible schemas in that catalog.
 Catalog contents and permissions determine the results.
 ShowIndexes reads the database's own catalog and returns one row per index, with the
-condition of a partial index in `predicate`. It also supports SQLite.
+condition of a partial index in `predicate`. It also supports SQLite and MySQL.
 ShowForeignKeys also works on MySQL (8.0+) and SQLite. It returns one row per key column:
 `constraint_index` (the same for all columns of one key), `constraint_name`,
 `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`,
