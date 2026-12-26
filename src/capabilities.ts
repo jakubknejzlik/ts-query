@@ -17,7 +17,8 @@ export type IntrospectionOperation =
   | "describe_table"
   | "show_columns"
   | "show_indexes"
-  | "show_foreign_keys";
+  | "show_foreign_keys"
+  | "show_primary_key";
 export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
 export type ColumnOptionName = "nullable" | "primaryKey" | "default";
 export interface FlavorCapabilities {
@@ -93,6 +94,7 @@ const introspection: IntrospectionOperation[] = [
   "show_columns",
   "show_indexes",
   "show_foreign_keys",
+  "show_primary_key",
 ];
 const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
@@ -163,6 +165,7 @@ export const flavorCapabilities = Object.freeze({
       ...ddlWithoutForeignKeyAlter,
       "show_indexes",
       "show_foreign_keys",
+      "show_primary_key",
     ],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
@@ -175,7 +178,7 @@ export const flavorCapabilities = Object.freeze({
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_foreign_keys"],
+    operations: [...ddl, "show_foreign_keys", "show_primary_key"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",

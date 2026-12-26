@@ -14,6 +14,7 @@ import {
   ShowColumns,
   ShowIndexes,
   ShowForeignKeys,
+  ShowPrimaryKey,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
 import { isSchemaNodeKind } from "./schema-validation";
@@ -707,6 +708,8 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return ShowIndexes.fromJSON(parsed);
       case OperationType.SHOW_FOREIGN_KEYS:
         return ShowForeignKeys.fromJSON(parsed);
+      case OperationType.SHOW_PRIMARY_KEY:
+        return ShowPrimaryKey.fromJSON(parsed);
       case OperationType.SELECT:
         return SelectQuery.fromJSON(parsed);
       case OperationType.DELETE:
@@ -794,6 +797,7 @@ export const Query = {
   showColumns: (name: string) => new ShowColumns(name),
   showIndexes: (name: string) => new ShowIndexes(name),
   showForeignKeys: (name: string) => new ShowForeignKeys(name),
+  showPrimaryKey: (name: string) => new ShowPrimaryKey(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {
     return new SelectQuery();
