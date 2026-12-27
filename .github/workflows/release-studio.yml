@@ -1,16 +1,43 @@
 name: Release Studio
 
-# Tags that start with "v" release ts-query itself, see main.yml.
+# Merging a new version of packages/studio into main publishes it.
 on:
   push:
-    tags:
-      - studio-v*
+    branches:
+      - main
+    paths:
+      - packages/studio/package.json
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      is-new: ${{ steps.check.outputs.is-new }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for the version on npm
+        id: check
+        run: |
+          version=$(jq -r .version packages/studio/package.json)
+          status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
+            "https://registry.npmjs.org/@jakub.knejzlik%2fts-query-studio/$version")
+          case "$status" in
+            200) is_new=false ;;
+            404) is_new=true ;;
+            *) echo "npm answered with $status" >&2; exit 1 ;;
+          esac
+          echo "$version is new: $is_new"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "is-new=$is_new" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: version
+    if: needs.version.outputs.is-new == 'true'
     uses: ./.github/workflows/studio.yml
 
   publish-npm:
@@ -27,8 +54,6 @@ jobs:
         with:
           node-version: 24.x
           registry-url: https://registry.npmjs.org
-      - name: Compare the tag with the version
-        run: test "$GITHUB_REF_NAME" = "studio-v$(node -p 'require("./packages/studio/package.json").version')"
       - run: npm ci
       - run: npm run build
       - run: npm ci
@@ -39,3 +64,16 @@ jobs:
         working-directory: packages/studio
       - run: npm publish --access public --provenance
         working-directory: packages/studio
+
+  tag:
+    needs: [version, publish-npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Mark the released commit
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/studio-v$VERSION" -f sha="$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}

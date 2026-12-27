@@ -30,22 +30,13 @@ npm run test:databases                        # MySQL and PostgreSQL, needs Dock
 
 ## Release
 
-The package has its own version and its own tags. A tag must start with `studio-v`: every tag that starts with `v` releases ts-query itself.
+The package has its own version. To release it, change `version` in `package.json` and `package-lock.json` in a pull request (`npm version 0.2.0 --no-git-tag-version`). **Merging that pull request publishes the version.**
 
-1. Change `version` in `package.json` and `package-lock.json` in a pull request and merge it.
-2. Push the tag from main, for example `git tag studio-v0.2.0 && git push origin studio-v0.2.0`.
+[release-studio.yml](https://github.com/jakubknejzlik/ts-query/blob/main/.github/workflows/release-studio.yml) sees a version that is not on npm yet, runs all tests, installs the package next to ts-query from npm, checks its types, renders it, publishes it and tags the commit as `studio-v0.2.0`. If a step fails, run the failed jobs again in GitHub Actions.
 
-[release-studio.yml](https://github.com/jakubknejzlik/ts-query/blob/main/.github/workflows/release-studio.yml) then compares the tag with the version, runs all tests, installs the package next to ts-query from npm, checks its types, renders it and publishes it.
-
-npm accepts a release from GitHub only for a package that already exists, so the first version is published by hand, after ts-query 0.17 is on npm:
+npm accepts the release because this workflow is a trusted publisher of the package. A new trusted publisher expires unless it publishes successfully within 2 days. If it has expired, remove it (`npx npm@latest trust list` shows its id) and add it again shortly before a release:
 
 ```sh
-npm ci && npm run build   # in the root, on main
-cd packages/studio
-npm ci && npm run build
-node test/package.mjs
-npm login
-npm publish --access public
 npx npm@latest trust github @jakub.knejzlik/ts-query-studio \
   --file release-studio.yml --repo jakubknejzlik/ts-query --allow-publish
 ```
