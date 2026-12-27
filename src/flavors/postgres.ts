@@ -35,6 +35,7 @@ export class PostgresFlavor extends DefaultFlavor {
 
   protected columnQuotes = '"';
   protected stringQuotes = "'";
+  protected integerDivision = true;
 
   private escapeTypedLiteral(
     expression: ExpressionBase,
@@ -100,9 +101,10 @@ export class PostgresFlavor extends DefaultFlavor {
     fn: OperationExpression,
     options?: ISequelizableOptions
   ): string {
-    return `(${this.renderArguments(fn.value, options).join(
-      ` ${fn.operation} `
-    )})`;
+    return this.joinOperands(
+      fn.operation,
+      this.renderArguments(fn.value, options)
+    );
   }
 
   escapeFunction(
@@ -148,12 +150,10 @@ export class PostgresFlavor extends DefaultFlavor {
     const dateDiff = parseDateDiff(fn);
     if (dateDiff) return this.escapeDateDiff(dateDiff, options);
 
-    if (name === "YEAR") {
-      return `EXTRACT(YEAR FROM ${renderArgs().join(", ")})`;
-    }
-
-    if (name === "MONTH") {
-      return `EXTRACT(MONTH FROM ${renderArgs().join(", ")})`;
+    if (name === "YEAR" || name === "MONTH") {
+      // EXTRACT returns NUMERIC, which drivers return as a string.
+      const date = this.escapeDate(fn.value[0], options);
+      return `CAST(EXTRACT(${name} FROM ${date}) AS INTEGER)`;
     }
 
     if (name === "IF") {

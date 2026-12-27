@@ -28,6 +28,8 @@ export class DefaultFlavor implements ISQLFlavor {
   protected stringQuotes = `"`;
   /** Whether the database treats a backslash in a string literal as an escape. */
   protected backslashEscapes = false;
+  /** Whether the database drops the decimal part when it divides integers. */
+  protected integerDivision = false;
 
   constructor(public options?: FlavorOptions) {
     this.options = options;
@@ -207,13 +209,17 @@ export class DefaultFlavor implements ISQLFlavor {
     fn: OperationExpression,
     options?: ISequelizableOptions
   ): string {
-    return (
-      "(" +
-      fn.value
-        .map((x) => Expression.deserialize(x).toSQL(this, options))
-        .join(` ${fn.operation} `) +
-      ")"
+    return this.joinOperands(
+      fn.operation,
+      fn.value.map((x) => Expression.deserialize(x).toSQL(this, options))
     );
+  }
+  protected joinOperands(operation: string, operands: string[]): string {
+    if (operation === "/" && this.integerDivision && operands.length > 1) {
+      // Unlike a cast, this keeps the precision of decimal operands.
+      operands = [`${operands[0]} * 1.0`, ...operands.slice(1)];
+    }
+    return `(${operands.join(` ${operation} `)})`;
   }
   escapeUnion(unionType: UnionType, leftSQL: string, rightSQL: string): string {
     return `(${leftSQL}) ${unionType} (${rightSQL})`;

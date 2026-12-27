@@ -122,6 +122,12 @@ describe("AWSTimestreamFlavor", () => {
     });
   });
 
+  it("keeps the decimal part when dividing integers", () => {
+    expect(Fn.divide("a", "b", "c").toSQL(flavor)).toEqual(
+      '("a" * 1.0 / "b" / "c")'
+    );
+  });
+
   describe("YEAR function", () => {
     it("should output YEAR syntax", () => {
       const result = Fn.year("created_at").toSQL(flavor);

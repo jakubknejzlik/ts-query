@@ -36,10 +36,10 @@ describe("Fn.dateDiff SQL", () => {
       second: `DATE_SUB('second', "start", "end")`,
     },
     sqlite: {
-      year: "(strftime('%Y', `end`, 'localtime') - strftime('%Y', `start`, 'localtime'))",
+      year: "(strftime('%Y', `end`) - strftime('%Y', `start`))",
       month:
         "(strftime('%Y', `end`) * 12 + strftime('%m', `end`) - (strftime('%Y', `start`) * 12 + strftime('%m', `start`)) - CASE WHEN julianday(`end`) >= julianday(`start`) THEN strftime('%d %H:%M:%f', `end`) < strftime('%d %H:%M:%f', `start`) ELSE -(strftime('%d %H:%M:%f', `end`) > strftime('%d %H:%M:%f', `start`)) END)",
-      day: "CAST(julianday(date(`end`, 'localtime')) - julianday(date(`start`, 'localtime')) AS INTEGER)",
+      day: "CAST(julianday(date(`end`)) - julianday(date(`start`)) AS INTEGER)",
       hour: "(CAST(ROUND((julianday(`end`) - julianday(`start`)) * 86400000) AS INTEGER) / 3600000)",
       minute:
         "(CAST(ROUND((julianday(`end`) - julianday(`start`)) * 86400000) AS INTEGER) / 60000)",
@@ -246,19 +246,11 @@ const sqlite = (() => {
 })();
 
 (sqlite ? describe : describe.skip)("Fn.dateDiff on SQLite", () => {
-  // YEAR and day differences use local time, as stored dates are UTC. Fix the
-  // zone so that the expected calendar days do not depend on the machine.
-  const zone = process.env.TZ;
   let db: any;
   beforeAll(() => {
-    process.env.TZ = "UTC";
     db = new sqlite.DatabaseSync(":memory:");
   });
-  afterAll(() => {
-    db?.close();
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
-  });
+  afterAll(() => db?.close());
   describeExecution(flavors.sqlite, "TEXT", async (sql, bindings = []) =>
     db
       .prepare(sql)

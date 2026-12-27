@@ -9,6 +9,7 @@ export class SQLiteFlavor extends MySQLFlavor {
   // protected columnQuotes: string = "'"
   protected stringQuotes: string = "'";
   protected backslashEscapes = false;
+  protected integerDivision = true;
   escapeFunction(
     fn: FunctionExpression,
     options?: ISequelizableOptions
@@ -19,10 +20,10 @@ export class SQLiteFlavor extends MySQLFlavor {
         ExpressionBase.deserialize(arg).toSQL(this, options)
       );
     if (name === "MONTH") {
-      return `strftime('%m', ${renderArgs().join(", ")}, 'localtime')`;
+      return `CAST(strftime('%m', ${renderArgs().join(", ")}) AS INTEGER)`;
     }
     if (name === "YEAR") {
-      return `strftime('%Y', ${renderArgs().join(", ")}, 'localtime')`;
+      return `CAST(strftime('%Y', ${renderArgs().join(", ")}) AS INTEGER)`;
     }
     if (name === "IF") {
       return `IIF(${renderArgs().join(", ")})`;
@@ -72,11 +73,10 @@ export class SQLiteFlavor extends MySQLFlavor {
   ): string {
     const [a, b] = [date1, date2].map((date) => date.toSQL(this, options));
     if (unit === "year") {
-      return `(strftime('%Y', ${a}, 'localtime') - strftime('%Y', ${b}, 'localtime'))`;
+      return `(strftime('%Y', ${a}) - strftime('%Y', ${b}))`;
     }
     if (unit === "day") {
-      // Calendar days in local time, like YEAR and MONTH.
-      return `CAST(julianday(date(${a}, 'localtime')) - julianday(date(${b}, 'localtime')) AS INTEGER)`;
+      return `CAST(julianday(date(${a})) - julianday(date(${b})) AS INTEGER)`;
     }
     if (unit === "month") {
       const months = (date: string) =>
