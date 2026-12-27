@@ -4,6 +4,9 @@
   "description": "TypeScript implementation of SQL builder",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "test": "jest",
     "test:watch": "jest --watch",

@@ -1,0 +1,38 @@
+name: Migrations
+
+# A separate workflow next to the build, so it does not add to its time.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+      # The images download while the packages are being installed.
+      - run: docker compose -f packages/migrations/test/compose.yaml pull --quiet > /dev/null 2>&1 &
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/migrations/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: packages/migrations
+      - run: npm run typecheck
+        working-directory: packages/migrations
+      - run: npm run build
+        working-directory: packages/migrations
+      - run: npm run test:databases
+        working-directory: packages/migrations
