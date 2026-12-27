@@ -1,42 +1,77 @@
 # ts-query Studio
 
-A React component for browsing a SQL database, built on [ts-query](https://github.com/jakubknejzlik/ts-query): a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be added, deleted, and edited in a cell or in a form, and tables, columns, indexes and foreign keys can be created, changed and dropped. It is only a frontend: it sends ts-query statements to your API.
+A React component for browsing and editing a SQL database: tables, rows, filters, search, CSV export, and changes of the structure. It works with PostgreSQL, MySQL, SQLite and DuckDB.
 
-It needs ts-query 0.17 or newer. See the [documentation](https://jakubknejzlik.github.io/ts-query/?path=/docs/ts-query-studio-overview--docs) and the [live demo](https://jakubknejzlik.github.io/ts-query/?path=/story/ts-query-studio-demo--playground).
+It is only a frontend. Everything the user does becomes a [ts-query](https://github.com/jakubknejzlik/ts-query) statement, which Studio hands to your API, and your API decides what is allowed.
+
+**[Live demo](https://jakubknejzlik.github.io/ts-query/?path=/story/ts-query-studio-demo--playground)** · **[Documentation](https://jakubknejzlik.github.io/ts-query/?path=/docs/ts-query-studio-overview--docs)**
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-studio
 ```
 
+It needs React 18 or 19, and ts-query 0.17 or newer, also in the API.
+
+## In your React app
+
+```tsx
+import { DataStudio, type DataAdapter } from "@jakub.knejzlik/ts-query-studio";
+import "@jakub.knejzlik/ts-query-studio/styles.css";
+
+// Outside the component: a new adapter loads everything again.
+const adapter: DataAdapter = {
+  dialect: "postgres",
+  execute: async (query, { signal }) => {
+    const response = await fetch("/api/query", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: query.serialize() }),
+      signal,
+    });
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  },
+};
+
+// Studio fills its parent, so the parent needs a height.
+export const Database = () => (
+  <div style={{ height: "100vh" }}>
+    <DataStudio adapter={adapter} readOnly />
+  </div>
+);
+```
+
+## In your API
+
+The API turns the statement into SQL and runs it. This one, with [pg](https://node-postgres.com), only lets the user read:
+
+```ts
+import { Q } from "@jakub.knejzlik/ts-query";
+import { Pool } from "pg";
+
+const db = new Pool();
+
+export async function runQuery(body: { query: string }) {
+  const query = Q.deserialize(body.query, {
+    allowRaw: false,
+    allowedNodes: [
+      "SelectQuery",
+      "show_tables",
+      "describe_table",
+      "show_primary_key",
+      "show_indexes",
+      "show_foreign_keys",
+    ],
+  });
+  // Check here who the user is and which tables they may read.
+  const { sql, bindings } = query.toSQLWithBindings(Q.flavors.postgres);
+  const { rows, rowCount } = await db.query(sql, bindings);
+  return { rows, affectedRows: rowCount };
+}
+```
+
+To let users edit rows, remove `readOnly` and allow `InsertMutation`, `UpdateMutation` and `DeleteMutation` too. Read [Adapter](https://jakubknejzlik.github.io/ts-query/?path=/docs/ts-query-studio-overview--docs#adapter) in the documentation first: it says what to check, and how to send dates and large numbers so that they can be saved back.
+
 ## Development
 
-Studio has its own lockfile. Its type check reads the build of ts-query, so build the root first.
-
-```sh
-npm ci && npm run build   # in the root
-cd packages/studio
-npm ci
-npm run typecheck
-npm test
-npm run test:databases                        # MySQL and PostgreSQL, needs Docker
-(cd ../.. && npm run build-storybook) && npm run test:browser   # needs Chrome
-```
-
-`test:databases` leaves its containers running, so the next run is quick. Stop them with `docker compose -f test/databases/compose.yaml down`. To use another Chromium for `test:browser`, set `CHROMIUM_PATH`.
-
-- `src/core` has no React: it turns what the user does into ts-query statements (`source.ts`, and `structure.ts` for tables, columns, indexes and foreign keys).
-- `src/react` is the component. Its styles are in `src/styles.css`.
-- `stories/demo` is the SQLite database of the demo. The tests use it too.
-
-## Release
-
-The package has its own version. To release it, change `version` in `package.json` and `package-lock.json` in a pull request (`npm version 0.2.0 --no-git-tag-version`). **Merging that pull request publishes the version.**
-
-[release-studio.yml](https://github.com/jakubknejzlik/ts-query/blob/main/.github/workflows/release-studio.yml) sees a version that is not on npm yet, runs all tests, installs the package next to ts-query from npm, checks its types, renders it, publishes it and tags the commit as `studio-v0.2.0`. If a step fails, run the failed jobs again in GitHub Actions.
-
-npm accepts the release because this workflow is a trusted publisher of the package. A new trusted publisher expires unless it publishes successfully within 2 days. If it has expired, remove it (`npx npm@latest trust list` shows its id) and add it again shortly before a release:
-
-```sh
-npx npm@latest trust github @jakub.knejzlik/ts-query-studio \
-  --file release-studio.yml --repo jakubknejzlik/ts-query --allow-publish
-```
+See [CONTRIBUTING.md](https://github.com/jakubknejzlik/ts-query/blob/main/packages/studio/CONTRIBUTING.md).
