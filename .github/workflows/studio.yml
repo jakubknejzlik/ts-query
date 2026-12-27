@@ -1,0 +1,54 @@
+name: Studio
+
+# Called for every pull request by main.yml and before a release by release-studio.yml.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/studio/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: packages/studio
+      - run: npm run typecheck
+        working-directory: packages/studio
+      - run: npm test
+        working-directory: packages/studio
+      - run: npm run build
+        working-directory: packages/studio
+      - run: npm run build-storybook
+      - run: npm run test:browser
+        working-directory: packages/studio
+
+  databases:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      # The images download while the packages are being installed.
+      - run: docker compose -f packages/studio/test/databases/compose.yaml pull --quiet > /dev/null 2>&1 &
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: packages/studio/package-lock.json
+      # The tests read the query builder from its source, which needs pako.
+      - run: npm ci --omit=dev --ignore-scripts
+      - run: npm ci
+        working-directory: packages/studio
+      - run: npm run test:databases
+        working-directory: packages/studio
