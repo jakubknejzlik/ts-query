@@ -39,15 +39,9 @@ The package has its own version and its own tags. A tag must start with `migrati
 
 [release-migrations.yml](https://github.com/jakubknejzlik/ts-query/blob/main/.github/workflows/release-migrations.yml) then compares the tag with the version, runs all tests, installs the package next to ts-query from npm, runs a migration with it and publishes it.
 
-npm accepts a release from GitHub only for a package that already exists, so the first version is published by hand, after ts-query 0.17 is on npm:
+npm accepts the release because this workflow is a trusted publisher of the package. A new trusted publisher expires unless it publishes successfully within 2 days. If it has expired, remove it (`npx npm@latest trust list` shows its id) and add it again shortly before a release:
 
 ```sh
-npm ci && npm run build   # in the root, on main
-cd packages/migrations
-npm ci
-node test/package.mjs
-npm login
-npm publish --access public
 npx npm@latest trust github @jakub.knejzlik/ts-query-migrations \
   --file release-migrations.yml --repo jakubknejzlik/ts-query --allow-publish
 ```
