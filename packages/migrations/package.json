@@ -1,7 +1,6 @@
 {
   "name": "@jakub.knejzlik/ts-query-migrations",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Database migrations written with ts-query",
   "license": "MIT",
   "author": "Jakub Knejzlik",
@@ -43,11 +42,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc --noEmit",
+    "prepublishOnly": "npm run build",
     "test": "vitest run",
     "test:databases": "docker compose -f test/compose.yaml up -d --wait && DATABASES=1 vitest run"
   },
   "peerDependencies": {
-    "@jakub.knejzlik/ts-query": ">=0.16.1"
+    "@jakub.knejzlik/ts-query": ">=0.17.0"
   },
   "devDependencies": {
     "@jakub.knejzlik/ts-query": "file:../..",
