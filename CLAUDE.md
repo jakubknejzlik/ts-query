@@ -26,8 +26,19 @@ jest src/Query.test.ts  # Run a specific test file
 npm run storybook  # Start Storybook dev server on port 6006
 npm run build-storybook  # Build static Storybook site
 ```
+The Storybook includes ts-query Studio, so install its dependencies first: `npm ci --prefix packages/studio`.
 
 User documentation lives in `src/stories/*.stories.mdx` and is published to GitHub Pages from `main`. The README is a short introduction that links to it and must stay short. When you add or change a feature, document it in the matching story, not in the README. Mark features that are not on npm yet with "since version X" and add behavior changes to the upgrade notes in `src/stories/9_Database-support.stories.mdx`.
+
+### ts-query Studio (`packages/studio`)
+A separate React package with its own lockfile. It is not an npm workspace, so the root install stays small.
+```bash
+npm run build                # In the root first: Studio's type check reads dist/
+cd packages/studio && npm ci
+npm run typecheck && npm test
+npm run test:databases       # Against MySQL and PostgreSQL in Docker
+npm run test:browser         # Clicks through the built Storybook (npm run build-storybook in the root)
+```
 
 ## Architecture Overview
 

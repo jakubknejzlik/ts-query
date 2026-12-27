@@ -373,34 +373,54 @@ class NullCondition extends Condition {
   }
 }
 
+// Characters with no other meaning in a pattern, a string literal or a prepared
+// statement. A letter would not survive the LOWER() of a case-insensitive match.
+const LIKE_ESCAPES = ["!", "#", "^", "~", "|"] as const;
+export type LikeEscape = (typeof LIKE_ESCAPES)[number];
+
+export interface LikeOptions {
+  caseInsensitive?: boolean;
+  /** Character before a `%` or `_` in the pattern that stands for itself. */
+  escape?: LikeEscape;
+}
+
 class LikeCondition extends Condition {
   key: ExpressionBase;
   pattern: string;
   isLike: boolean;
   caseInsensitive: boolean;
+  escape?: LikeEscape;
 
   constructor(
     key: ConditionValue,
     pattern: string,
     isLike: boolean,
-    caseInsensitive: boolean = false
+    caseInsensitive: boolean = false,
+    escape?: LikeEscape
   ) {
     super();
+    // It becomes part of the SQL text, also when it comes from JSON.
+    if (escape !== undefined && !LIKE_ESCAPES.includes(escape))
+      throw new Error(
+        `LIKE can only be escaped with one of ${LIKE_ESCAPES.join(" ")}`
+      );
     this.key = Q.expr(key);
     this.pattern = pattern;
     this.isLike = isLike;
     this.caseInsensitive = caseInsensitive;
+    this.escape = escape;
   }
 
   toSQL(flavor: ISQLFlavor, options?: ISequelizableOptions): string {
     const escapedColumn = this.key.toSQL(flavor, options);
     const escapedPattern = flavor.escapeValue(this.pattern);
-    return flavor.escapeLikeCondition(
+    const sql = flavor.escapeLikeCondition(
       escapedColumn,
       escapedPattern,
       this.isLike,
       this.caseInsensitive
     );
+    return this.escape ? `${sql} ESCAPE '${this.escape}'` : sql;
   }
 
   // serialization
@@ -411,6 +431,7 @@ class LikeCondition extends Condition {
       pattern: this.pattern,
       isLike: this.isLike,
       caseInsensitive: this.caseInsensitive,
+      ...(this.escape ? { escape: this.escape } : {}),
     };
   }
 
@@ -419,7 +440,8 @@ class LikeCondition extends Condition {
       ExpressionBase.deserialize(json.key),
       json.pattern,
       json.isLike,
-      json.caseInsensitive ?? false
+      json.caseInsensitive ?? false,
+      json.escape ?? undefined
     );
   }
 }
@@ -569,20 +591,32 @@ export const Conditions = {
   null: (key: ConditionValue) => new NullCondition(key, true),
   // Deprecated: use isNotNull instead
   notNull: (key: ConditionValue) => new NullCondition(key, false),
-  like: (
+  like: (key: ConditionValue, pattern: string, opts?: LikeOptions) =>
+    new LikeCondition(
+      key,
+      pattern,
+      true,
+      opts?.caseInsensitive ?? false,
+      opts?.escape
+    ),
+  notLike: (key: ConditionValue, pattern: string, opts?: LikeOptions) =>
+    new LikeCondition(
+      key,
+      pattern,
+      false,
+      opts?.caseInsensitive ?? false,
+      opts?.escape
+    ),
+  ilike: (
     key: ConditionValue,
     pattern: string,
-    opts?: { caseInsensitive?: boolean }
-  ) => new LikeCondition(key, pattern, true, opts?.caseInsensitive ?? false),
-  notLike: (
+    opts?: Pick<LikeOptions, "escape">
+  ) => new LikeCondition(key, pattern, true, true, opts?.escape),
+  notIlike: (
     key: ConditionValue,
     pattern: string,
-    opts?: { caseInsensitive?: boolean }
-  ) => new LikeCondition(key, pattern, false, opts?.caseInsensitive ?? false),
-  ilike: (key: ConditionValue, pattern: string) =>
-    new LikeCondition(key, pattern, true, true),
-  notIlike: (key: ConditionValue, pattern: string) =>
-    new LikeCondition(key, pattern, false, true),
+    opts?: Pick<LikeOptions, "escape">
+  ) => new LikeCondition(key, pattern, false, true, opts?.escape),
   columnEqual: (leftKey: ConditionValue, rightKey: ConditionValue) =>
     new ColumnComparisonCondition(leftKey, rightKey, "="),
   columnNotEqual: (leftKey: ConditionValue, rightKey: ConditionValue) =>
