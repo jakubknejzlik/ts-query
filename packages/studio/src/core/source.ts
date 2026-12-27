@@ -1,11 +1,16 @@
 import { Q } from "@jakub.knejzlik/ts-query";
-import { toUpdateMutation } from "./edit.js";
+import {
+  toDeleteMutation,
+  toInsertMutation,
+  toUpdateMutation,
+} from "./edit.js";
 import { toSelectQuery } from "./request.js";
 import { ManyRowsChangedError } from "./types.js";
 import type {
   DataAdapter,
   RequestOptions,
   RowsRequest,
+  RowDelete,
   RowUpdate,
   StructureQuery,
   StudioColumn,
@@ -31,6 +36,9 @@ export interface Source {
    * the update has reached more than one.
    */
   updateRow(update: RowUpdate): Promise<boolean>;
+  /** Answers like `updateRow`. */
+  deleteRow(row: RowDelete): Promise<boolean>;
+  insertRow(table: string, values: StudioRow): Promise<void>;
   listIndexes(table: string, options: RequestOptions): Promise<StudioIndex[]>;
   listForeignKeys(
     table: string,
@@ -75,6 +83,20 @@ export function createSource(adapter: DataAdapter): Source {
     return rows;
   };
 
+  // A change that was sent must not be cancelled half way.
+  const write = (query: Parameters<typeof read>[0]) =>
+    read(query, { signal: new AbortController().signal });
+  const writeOne = async (
+    query: Parameters<typeof read>[0],
+    done: "changed" | "deleted"
+  ) => {
+    const { affectedRows } = await write(query);
+    if (affectedRows === undefined)
+      throw new Error(`the data source did not say whether the row was ${done}.`);
+    if (affectedRows > 1) throw new ManyRowsChangedError(affectedRows, done);
+    return affectedRows === 1;
+  };
+
   return {
     maxLimit: adapter.maxLimit,
     dialect: adapter.dialect,
@@ -101,21 +123,16 @@ export function createSource(adapter: DataAdapter): Source {
         nullable: isTrue(row.is_nullable),
         primaryKey: keys.has(row.column_name),
         default: text(row.column_default),
+        autoIncrement: isTrue(row.is_auto_increment),
       }));
     },
 
     selectRows: (request, options) => rowsOf(toSelectQuery(request), options),
 
-    async updateRow(update) {
-      // A change that was sent must not be cancelled half way.
-      const { signal } = new AbortController();
-      const { affectedRows } = await read(toUpdateMutation(update), { signal });
-      if (affectedRows === undefined)
-        throw new Error(
-          "the data source did not say whether the row was changed."
-        );
-      if (affectedRows > 1) throw new ManyRowsChangedError(affectedRows);
-      return affectedRows === 1;
+    updateRow: async (update) => writeOne(toUpdateMutation(update), "changed"),
+    deleteRow: async (row) => writeOne(toDeleteMutation(row), "deleted"),
+    async insertRow(table, values) {
+      await write(toInsertMutation(table, values));
     },
 
     async listIndexes(table, options) {
@@ -152,7 +169,7 @@ export function createSource(adapter: DataAdapter): Source {
     },
 
     async changeStructure(query) {
-      await read(query, { signal: new AbortController().signal });
+      await write(query);
     },
   };
 }

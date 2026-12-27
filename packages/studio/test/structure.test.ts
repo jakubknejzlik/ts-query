@@ -254,7 +254,9 @@ describe("against SQLite", () => {
       nullable: false,
       primaryKey: false,
       default: "'new'",
+      autoIncrement: false,
     });
+    expect(orders[0]!.autoIncrement).toBe(true);
     expect(await source.listIndexes("orders", { signal })).toEqual([
       {
         name: "orders_created_at_idx",

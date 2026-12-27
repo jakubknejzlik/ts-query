@@ -2,9 +2,11 @@ import type {
   AlterTable,
   CreateIndex,
   CreateTable,
+  DeleteMutation,
   DescribeTable,
   DropIndex,
   DropTable,
+  InsertMutation,
   SelectQuery,
   ShowForeignKeys,
   ShowIndexes,
@@ -38,6 +40,8 @@ export interface StudioColumn {
   primaryKey?: boolean;
   /** The default as the database prints it. */
   default?: string;
+  /** The database numbers new rows by itself. */
+  autoIncrement?: boolean;
   /** The column cannot be edited, for example because it is generated. */
   readOnly?: boolean;
 }
@@ -136,6 +140,9 @@ export interface RowUpdate {
   expected: StudioRow;
 }
 
+/** The row to delete, before it becomes a ts-query DELETE. */
+export type RowDelete = Omit<RowUpdate, "set">;
+
 export interface RequestOptions {
   signal: AbortSignal;
 }
@@ -151,7 +158,9 @@ export type StructureQuery =
 /** Every ts-query statement Studio sends. */
 export type StudioQuery =
   | SelectQuery
+  | InsertMutation
   | UpdateMutation
+  | DeleteMutation
   | ShowTables
   | DescribeTable
   | ShowPrimaryKey
@@ -166,7 +175,10 @@ export interface QueryResult {
    * the database prints.
    */
   rows?: StudioRow[];
-  /** Number of rows an `UPDATE` matched. Studio needs it to see conflicts. */
+  /**
+   * Number of rows an `UPDATE` matched or a `DELETE` removed. Studio needs it to
+   * see conflicts.
+   */
   affectedRows?: number;
 }
 
@@ -210,8 +222,8 @@ export class AccessDeniedError extends Error {
 
 /** The change was written, but not only to the row it was meant for. */
 export class ManyRowsChangedError extends Error {
-  constructor(count: number) {
-    super(`${count} rows were changed instead of one.`);
+  constructor(count: number, done: "changed" | "deleted" = "changed") {
+    super(`${count} rows were ${done} instead of one.`);
     this.name = "ManyRowsChangedError";
   }
 }

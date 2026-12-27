@@ -2,6 +2,8 @@ import {
   Cond,
   Q,
   type Condition,
+  type DeleteMutation,
+  type InsertMutation,
   type UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
 import {
@@ -12,7 +14,12 @@ import {
   isUuid,
   isWhole,
 } from "./columns.js";
-import type { RowUpdate, StudioColumn, StudioRow } from "./types.js";
+import type {
+  RowDelete,
+  RowUpdate,
+  StudioColumn,
+  StudioRow,
+} from "./types.js";
 
 const isMissing = (value: unknown): value is null | undefined =>
   value === null || value === undefined;
@@ -148,6 +155,32 @@ const pick = (columns: StudioColumn[], row: StudioRow): StudioRow =>
     columns.map(({ name }) => [name, isMissing(row[name]) ? null : row[name]])
   );
 
+/** Documents are sent as text. */
+const toStored = (value: unknown) =>
+  typeof value === "object" && value !== null && !(value instanceof Date)
+    ? JSON.stringify(value)
+    : value ?? null;
+
+/** What identifies the row: its key, and the `seen` columns as they were read. */
+function identify(
+  columns: StudioColumn[],
+  row: StudioRow,
+  seen: StudioColumn[]
+): Pick<RowUpdate, "key" | "expected"> {
+  const problem = rowProblem(columns, row);
+  if (problem) throw new Error(problem);
+  return {
+    key: pick(
+      columns.filter((column) => column.primaryKey),
+      row
+    ),
+    expected: pick(
+      seen.filter((column) => isComparable(column, row[column.name])),
+      row
+    ),
+  };
+}
+
 /** Describes a change of `row`, as it was read, to the values in `set`. */
 export function buildRowUpdate(
   table: string,
@@ -155,48 +188,75 @@ export function buildRowUpdate(
   row: StudioRow,
   set: StudioRow
 ): RowUpdate {
-  const problem = rowProblem(columns, row);
-  if (problem) throw new Error(problem);
   const changed = columns.filter((column) => column.name in set);
   return {
     table,
-    key: pick(
-      columns.filter((column) => column.primaryKey),
-      row
-    ),
+    ...identify(columns, row, changed),
     set: Object.fromEntries(
-      changed.map(({ name }) => {
-        const value = set[name];
-        const isDocument =
-          typeof value === "object" &&
-          value !== null &&
-          !(value instanceof Date);
-        return [name, isDocument ? JSON.stringify(value) : value ?? null];
-      })
-    ),
-    expected: pick(
-      changed.filter((column) => isComparable(column, row[column.name])),
-      row
+      changed.map(({ name }) => [name, toStored(set[name])])
     ),
   };
 }
+
+/**
+ * Describes the deletion of `row`, as it was read. A row that somebody has
+ * changed since then stays.
+ */
+export const buildRowDelete = (
+  table: string,
+  columns: StudioColumn[],
+  row: StudioRow
+): RowDelete => ({
+  table,
+  ...identify(
+    columns,
+    row,
+    columns.filter((column) => !column.primaryKey)
+  ),
+});
 
 const matches = ([column, value]: [string, unknown]): Condition =>
   isMissing(value)
     ? Cond.isNull(column)
     : Cond.equal(column, value as string | number | boolean);
 
+/** The conditions that find one row, unless it is gone or has changed. */
+function conditions({ key, expected }: RowDelete): Condition[] {
+  const keys = Object.entries(key);
+  // Without a key the statement would reach every row.
+  if (keys.length === 0) throw new Error("The row needs a primary key");
+  return [...keys, ...Object.entries(expected)].map(matches);
+}
+
 /**
  * Builds the ts-query UPDATE for one row. It changes nothing when the row is
  * gone or when a changed column no longer has the value the user saw.
  */
 export function toUpdateMutation(update: RowUpdate): UpdateMutation {
-  const key = Object.entries(update.key);
-  if (key.length === 0) throw new Error("An update needs a primary key");
   if (Object.keys(update.set).length === 0)
     throw new Error("An update needs at least one value");
   let query = Q.update(update.table).set(update.set as Record<string, string>);
-  for (const entry of [...key, ...Object.entries(update.expected)])
-    query = query.where(matches(entry));
+  for (const condition of conditions(update)) query = query.where(condition);
   return query;
+}
+
+/** Builds the ts-query DELETE for one row. */
+export function toDeleteMutation(row: RowDelete): DeleteMutation {
+  let query = Q.delete(row.table);
+  for (const condition of conditions(row)) query = query.where(condition);
+  return query;
+}
+
+/** Builds the ts-query INSERT for one row. Other columns get their default. */
+export function toInsertMutation(
+  table: string,
+  values: StudioRow
+): InsertMutation {
+  if (Object.keys(values).length === 0)
+    throw new Error("A new row needs at least one value");
+  return Q.insert(table).values([
+    Object.fromEntries(
+      Object.entries(values).map(([name, value]) => [name, toStored(value)])
+    ),
+  ]);
 }

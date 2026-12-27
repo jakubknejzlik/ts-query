@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from "react";
 import {
   checkStructure,
   dropColumn,
@@ -9,6 +8,7 @@ import {
   type Dialect,
   type StructureQuery,
 } from "../core/index.js";
+import { ConfirmDialog } from "./ConfirmDialog.js";
 
 export type DropTarget =
   | { kind: "table" }
@@ -70,90 +70,20 @@ function describe({ target, table, rowCount }: DropDialogProps) {
 }
 
 export function DropDialog(props: DropDialogProps) {
-  const { onDrop, onClose } = props;
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [typed, setTyped] = useState("");
-  const [running, setRunning] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  // The browser keeps the focus inside and gives it back afterwards.
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-
   const { what, name, text, build } = describe(props);
   const { query, error } = checkStructure<StructureQuery>(build, props.dialect);
-  const isTable = props.target.kind === "table";
-  const ready = query && !running && (!isTable || typed === name);
-  const problem = failure ?? error;
-
   return (
-    <dialog
-      ref={dialog}
-      className="tsqs-dialog"
-      role="alertdialog"
-      aria-label={`Drop ${what} ${name}?`}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!running) onClose();
-      }}
-    >
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!ready) return;
-          setRunning(true);
-          const failed = await onDrop(query);
-          // Without an error the dialog is gone by now.
-          if (failed === null) return;
-          setRunning(false);
-          setFailure(`Not dropped: ${failed}`);
-        }}
-      >
-        <h2>
-          Drop {what} {name}?
-        </h2>
-        <p>{text}</p>
-        {isTable && (
-          <label className="tsqs-field">
-            <span>
-              Type <strong>{name}</strong> to confirm
-            </span>
-            <input
-              className="tsqs-input"
-              value={typed}
-              autoComplete="off"
-              autoFocus
-              onChange={(event) => setTyped(event.target.value)}
-            />
-          </label>
-        )}
-        {query && <pre className="tsqs-code">{toCode(query)}</pre>}
-        {problem && (
-          <p className="tsqs-error" role="alert">
-            {problem}
-          </p>
-        )}
-        <div className="tsqs-form-actions">
-          <button
-            type="button"
-            className="tsqs-button"
-            disabled={running}
-            onClick={onClose}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="tsqs-button tsqs-danger"
-            disabled={!ready}
-          >
-            {running ? "Dropping…" : `Drop ${what}`}
-          </button>
-        </div>
-      </form>
-    </dialog>
+    <ConfirmDialog
+      title={`Drop ${what} ${name}?`}
+      text={text}
+      action={`Drop ${what}`}
+      running="Dropping…"
+      failed="Not dropped"
+      typeToConfirm={props.target.kind === "table" ? name : undefined}
+      code={query && toCode(query)}
+      problem={error}
+      onConfirm={query && (() => props.onDrop(query))}
+      onClose={props.onClose}
+    />
   );
 }

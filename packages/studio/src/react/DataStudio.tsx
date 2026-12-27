@@ -27,10 +27,12 @@ import {
   type StudioRow,
   type StudioSort,
 } from "../core/index.js";
+import { ConfirmDialog } from "./ConfirmDialog.js";
 import { DropDialog, type DropTarget } from "./DropDialog.js";
 import { FilterForm } from "./FilterForm.js";
 import { Icon } from "./icons.js";
 import { filterLabel } from "./labels.js";
+import { NewRowPanel } from "./NewRowPanel.js";
 import { RowPanel } from "./RowPanel.js";
 import { RowsGrid, rowKey } from "./RowsGrid.js";
 import {
@@ -103,6 +105,8 @@ function Studio(props: DataStudioProps) {
   const search = useDebounced(searchInput, SEARCH_DELAY);
   // The row as it was opened. It stays when the rows behind it load again.
   const [openRow, setOpenRow] = useState<StudioRow | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<StudioRow | null>(null);
   const [opened, setOpened] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [leaving, setLeaving] = useState<{ then: () => void } | null>(null);
@@ -167,9 +171,14 @@ function Studio(props: DataStudioProps) {
   const hasNext = (loaded?.length ?? 0) > size;
 
   /** Opens a form in the side panel, or closes it. */
-  const showPanel = (row: StudioRow | null, form: StructureTask | null) => {
+  const showPanel = (
+    row: StudioRow | null,
+    form: StructureTask | null,
+    newRow = false
+  ) => {
     setOpenRow(row);
     setTask(form);
+    setAdding(newRow);
     setOpened((count) => count + 1);
     setDirty(false);
     setLeaving(null);
@@ -177,6 +186,7 @@ function Studio(props: DataStudioProps) {
   const showRow = (row: StudioRow | null) => showPanel(row, null);
   const showTask = (form: StructureTask) =>
     guard(() => showPanel(null, form));
+  const showNewRow = () => guard(() => showPanel(null, null, true));
   /** Asks first when the side panel holds changes that were not saved. */
   const guard = (then: () => void) => (dirty ? setLeaving({ then }) : then());
   // What is on the screen when an answer arrives, maybe long after the click.
@@ -192,15 +202,15 @@ function Studio(props: DataStudioProps) {
     return leaving !== null;
   };
 
-  const writes = useRowWrites(source, (update, written) => {
-    if (answer.data?.table !== update.table || !columns) return;
+  const writes = useRowWrites(source, (changed, written) => {
+    if (answer.data?.table !== changed || !columns) return;
     // Shows the new values at once; the answer then brings what was stored.
     if (written)
       answer.patch((data) => ({
         ...data,
         rows: data.rows.map((item) =>
-          rowKey(columns, item) === rowKey(columns, update.key)
-            ? { ...item, ...update.set }
+          rowKey(columns, item) === rowKey(columns, written.key)
+            ? { ...item, ...written.set }
             : item
         ),
       }));
@@ -277,6 +287,27 @@ function Studio(props: DataStudioProps) {
       return error;
     });
 
+  const recount = () => {
+    if (tables.data?.some((item) => item.rowCount !== undefined))
+      tables.reload();
+  };
+  const addRow = async (values: StudioRow) => {
+    const error = await writes.add(table!, values);
+    const here = now.current.opened === opened;
+    if (error) {
+      if (!here) writes.warn(`Not added to ${table}: ${error}`);
+      return error;
+    }
+    if (here) finishPanel();
+    recount();
+    writes.notify(
+      narrowed || hasNext || view.page > 0
+        ? "Row added. It may be on another page or hidden by a filter."
+        : "Row added"
+    );
+    return null;
+  };
+
   // Until something is typed, the panel follows the rows behind it.
   const openKey = openRow && columns && rowKey(columns, openRow);
   const panelRow =
@@ -341,7 +372,7 @@ function Studio(props: DataStudioProps) {
   const error = schemaFailed || answer.error;
 
   const treePane = !narrow || (!task && (showTables || table === null));
-  const rowsPane = !narrow || (!treePane && !openRow && !task);
+  const rowsPane = !narrow || (!treePane && !openRow && !task && !adding);
   const structure = mode === "structure";
   const reload = () => {
     if (schemaFailed) loadColumns(table!, true);
@@ -412,6 +443,8 @@ function Studio(props: DataStudioProps) {
         <Message
           title="This table is empty"
           text={`${table} has ${columns!.length} columns and no rows yet.`}
+          action={canWrite ? "Add row" : undefined}
+          onAction={showNewRow}
         />
       );
   } else {
@@ -518,7 +551,7 @@ function Studio(props: DataStudioProps) {
               ))}
             </div>
             {!structure && canWrite && columns && !hasKey && (
-              <span className="tsqs-badge">Read only: no primary key</span>
+              <span className="tsqs-badge">No primary key: rows cannot be edited</span>
             )}
             <div className="tsqs-actions">
               <button
@@ -532,6 +565,18 @@ function Studio(props: DataStudioProps) {
               </button>
               {!structure && (
                 <>
+              {canWrite && (
+                <button
+                  type="button"
+                  className="tsqs-button"
+                  aria-label="Add row"
+                  disabled={!columns}
+                  onClick={showNewRow}
+                >
+                  <Icon name="plus" />
+                  {!narrow && "Add row"}
+                </button>
+              )}
               <ColumnsMenu
                 container={root}
                 columns={columns ?? []}
@@ -788,7 +833,49 @@ function Studio(props: DataStudioProps) {
           }}
           onClose={() => guard(() => showRow(null))}
           onSave={problem ? undefined : savePanel}
+          onDelete={
+            save && !problem ? () => setDeleting(panelRow) : undefined
+          }
           problem={problem}
+        />
+      )}
+
+      {adding && columns && (
+        <NewRowPanel
+          key={opened}
+          table={table!}
+          columns={columns}
+          leaving={leaving !== null}
+          onLeave={() => {
+            showRow(null);
+            leaving?.then();
+          }}
+          onStay={() => setLeaving(null)}
+          onDirtyChange={setDirty}
+          onClose={() => guard(() => showRow(null))}
+          onAdd={addRow}
+        />
+      )}
+
+      {deleting && columns && (
+        <ConfirmDialog
+          title={`Delete ${table} ${columns
+            .filter((column) => column.primaryKey)
+            .map(({ name }) => formatValue(deleting[name]))
+            .join(", ")}?`}
+          text="This deletes the row. A foreign key may delete or change rows of other tables with it. It cannot be undone."
+          action="Delete row"
+          running="Deleting…"
+          failed="Not deleted"
+          onConfirm={async () => {
+            const failed = await writes.remove(table!, columns, deleting);
+            if (failed !== null) return failed;
+            setDeleting(null);
+            showRow(null);
+            recount();
+            return null;
+          }}
+          onClose={() => setDeleting(null)}
         />
       )}
 

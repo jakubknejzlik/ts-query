@@ -26,6 +26,8 @@ export interface RowPanelProps {
   onClose: () => void;
   /** Absent when the row cannot be edited. The panel is closed after a save. */
   onSave?: SaveRow;
+  /** Absent when the row cannot be deleted. */
+  onDelete?: () => void;
   /** Why the row cannot be edited, when the others can. */
   problem?: string | null;
 }
@@ -213,6 +215,18 @@ export function RowPanel(props: RowPanelProps) {
         <h2>
           {table} {title}
         </h2>
+        {props.onDelete && (
+          <button
+            type="button"
+            className="tsqs-button tsqs-ghost tsqs-icon"
+            aria-label="Delete row"
+            title="Delete row"
+            disabled={saving}
+            onClick={props.onDelete}
+          >
+            <Icon name="trash" />
+          </button>
+        )}
         <button
           type="button"
           className="tsqs-button tsqs-ghost tsqs-icon"
