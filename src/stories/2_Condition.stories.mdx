@@ -265,6 +265,16 @@ Cond.like('foo', 'He_lo wor%');
 `}
 />
 
+`%` stands for any text and `_` for one character. To match them as they are, put an escape
+character in front of them and name it, since version 0.17.0. It is one of `!`, `#`, `^`, `~`
+and `|`:
+
+<QueryPreview
+  code={`
+Cond.like('discount', '100!%', { escape: '!' });
+`}
+/>
+
 ### NOT LIKE
 
 To check if a column's value does not match a pattern:
