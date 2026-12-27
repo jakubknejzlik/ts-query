@@ -12,6 +12,10 @@ import {
 describe("Declarative introspection", () => {
   for (const name of ["duckdb", "postgres"] as const) {
     const flavor = Q.flavors[name];
+    const dataType =
+      name === "duckdb"
+        ? "data_type"
+        : "COALESCE((SELECT 'enum(' || string_agg('''' || replace(e.enumlabel, '''', '''''') || '''', ', ' ORDER BY e.enumsortorder) || ')' FROM pg_catalog.pg_enum e JOIN pg_catalog.pg_type t ON t.oid = e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE columns.data_type = 'USER-DEFINED' AND n.nspname = columns.udt_schema AND t.typname = columns.udt_name), data_type) AS data_type";
     it(`renders every introspection request for ${name}`, () => {
       expect(Q.showSchemas().toSQL(flavor)).toBe(
         "SELECT schema_name FROM information_schema.schemata WHERE catalog_name = current_database() ORDER BY schema_name"
@@ -23,7 +27,7 @@ describe("Declarative introspection", () => {
         "table_schema = 'app'"
       );
       const columns =
-        "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position";
+        `SELECT column_name, ${dataType}, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position`;
       expect(Q.describeTable("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("items").toSQL(flavor)).toContain(

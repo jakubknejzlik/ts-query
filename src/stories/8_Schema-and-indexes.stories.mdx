@@ -412,6 +412,8 @@ on every database, and `showCollations` on all except DuckDB.
   is `main`. `showTables` fails there if the schema is not attached.
 - `data_type` on MySQL is the full type, such as `tinyint(1)` or `bigint unsigned`. On
   SQLite it is the type as it was declared.
+- `data_type` of an enum lists its values, such as `enum('new', 'paid')`. On PostgreSQL since
+  version 0.18; before, it was `USER-DEFINED`, as it still is for other types of your own.
 - `column_default` is SQL text, such as `'new'` with its quotes. MySQL returns the bare
   value, `new`.
 - `is_nullable` on SQLite is `YES` for most primary keys, because SQLite accepts `NULL` in

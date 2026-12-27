@@ -96,6 +96,15 @@ export class ShowTables extends IntrospectionNode {
     return new ShowTables({ schema: node.schema });
   }
 }
+/**
+ * PostgreSQL only says USER-DEFINED for an enum. This prints it as DuckDB does.
+ * An enum without values, and any other type, keeps its data_type.
+ */
+const POSTGRES_DATA_TYPE =
+  "COALESCE((SELECT 'enum(' || string_agg('''' || replace(e.enumlabel, '''', '''''') || '''', ', ' ORDER BY e.enumsortorder) || ')' " +
+  "FROM pg_catalog.pg_enum e JOIN pg_catalog.pg_type t ON t.oid = e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace " +
+  "WHERE columns.data_type = 'USER-DEFINED' AND n.nspname = columns.udt_schema AND t.typname = columns.udt_name), data_type) AS data_type";
+
 abstract class TableIntrospection extends IntrospectionNode {
   constructor(private readonly tableName: string) {
     super();
@@ -140,7 +149,8 @@ abstract class TableIntrospection extends IntrospectionNode {
     }
     return (
       // The nextval default covers PostgreSQL serial and DuckDB sequences.
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
+      `SELECT column_name, ${dialect === "postgres" ? POSTGRES_DATA_TYPE : "data_type"}, ` +
+      "is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
       ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
     );

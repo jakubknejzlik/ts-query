@@ -140,3 +140,38 @@ it("keeps typed defaults opaque with PostgreSQL standard_conforming_strings on a
     await db.close();
   }
 }, 30000);
+
+it("lists the values of a PostgreSQL enum in its data type", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE SCHEMA other;
+      CREATE TYPE status AS ENUM ('new', 'it''s', 'a\\b', '');
+      CREATE TYPE other.status AS ENUM ('elsewhere');
+      CREATE TYPE nothing AS ENUM ();
+      CREATE TYPE pair AS (a int, b int);
+      CREATE DOMAIN known AS status;
+      ALTER TYPE status ADD VALUE 'first' BEFORE 'new';
+      CREATE TABLE enums (
+        a status, b other.status, c nothing, d pair, e known, f status[], g text
+      );
+      CREATE ROLE reader; GRANT SELECT ON enums TO reader; SET ROLE reader;
+    `);
+    const status = "enum('first', 'new', 'it''s', 'a\\b', '')";
+    for (const node of [Q.describeTable("public.enums"), Q.showColumns("enums")]) {
+      const { sql, bindings } = node.toSQLWithBindings(Q.flavors.postgres);
+      const { rows } = await db.query<{ data_type: string }>(sql, bindings);
+      expect(rows.map((row) => row.data_type)).toEqual([
+        status,
+        "enum('elsewhere')",
+        "USER-DEFINED",
+        "USER-DEFINED",
+        status,
+        "ARRAY",
+        "text",
+      ]);
+    }
+  } finally {
+    await db.close();
+  }
+});

@@ -107,8 +107,8 @@ const adapter: DataAdapter = {
 - **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise Studio loads columns when a table is opened.
 - **Leave out `rowCount` when counting is slow.** Paging does not need it: Studio asks for one row more than it shows.
 - **Set `kind: "boolean"` for a column that stores 1 and 0 in an integer.** SQLite and MySQL cannot tell it from a number, unless it is declared as `BOOLEAN` or `tinyint(1)`.
-- **Set `values` for a column with a fixed list**, such as `values: ["new", "paid"]`. Studio then offers them in cells, forms and filters. It reads the list of an `ENUM` in MySQL and DuckDB by itself. PostgreSQL does not tell it, so an enum there cannot be edited without `values`.
-- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. Both can still be filtered by an exact value, an enum once it has `values`. `%` and `_` stand for themselves.
+- **Set `values` for a column with a fixed list**, such as `values: ["new", "paid"]`. Studio then offers them in cells, forms and filters. It reads the list of an `ENUM` by itself, in PostgreSQL when the API uses ts-query 0.18 or newer. With an older one, a PostgreSQL enum cannot be edited without `values`.
+- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. Both can still be filtered by an exact value, an enum once its values are known. `%` and `_` stand for themselves.
 
 ## Editing
 
