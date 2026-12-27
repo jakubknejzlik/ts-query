@@ -227,6 +227,16 @@ test("adds a row, finds it and deletes it", async ({ page }) => {
   await expect(page.getByRole("complementary")).toHaveCount(0);
 });
 
+test("shows a value in full only where it is cut off", async ({ page }) => {
+  await page.goto(story("playground"));
+  const total = await cell(page, 1, "total");
+  await total.hover();
+  await expect(total).not.toHaveAttribute("title");
+  const metadata = await cell(page, 1, "metadata");
+  await metadata.hover();
+  await expect(metadata).toHaveAttribute("title", /^{.+}$/);
+});
+
 test("deletes the selected rows", async ({ page }) => {
   await page.goto(story("playground"));
   await page.getByLabel("Select row 2", { exact: true }).check();

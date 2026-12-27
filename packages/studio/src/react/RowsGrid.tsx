@@ -248,7 +248,16 @@ export function RowsGrid(props: RowsGridProps) {
                     data-null={
                       value === null || value === undefined || undefined
                     }
-                    title={text}
+                    // Only a value that is cut off needs to be shown in full.
+                    onMouseEnter={({ currentTarget: cell }) => {
+                      const shown = cell.firstElementChild!;
+                      if (
+                        text.length > 300 ||
+                        shown.scrollWidth > shown.clientWidth
+                      )
+                        cell.title = text;
+                      else cell.removeAttribute("title");
+                    }}
                     onDoubleClick={() =>
                       onSave &&
                       key !== null &&
