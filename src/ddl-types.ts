@@ -40,6 +40,14 @@ export interface ColumnOptions {
   /** Omitted means the default of the database, which ignores case on MySQL. */
   collation?: ColumnCollation;
 }
+/** The complete new definition of an existing column. */
+export interface AlterColumnOptions
+  extends Omit<ColumnOptions, "nullable" | "primaryKey"> {
+  /** Required, because an omitted value would remove NOT NULL. */
+  nullable: boolean;
+  /** Keeps the automatic IDs of a column that already has them. */
+  autoIncrement?: boolean;
+}
 export interface ColumnDefinition {
   readonly name: string;
   readonly dataType: ColumnType;
@@ -234,6 +242,29 @@ export function columnDefinition(
         : { default: Object.freeze({ ...options.default }) }),
     }),
   });
+}
+export function alteredColumnDefinition(
+  name: string,
+  dataType: ColumnType,
+  options: AlterColumnOptions
+): ColumnDefinition {
+  ddlObject(options, ["nullable", "autoIncrement", "default", "collation"]);
+  // Omitting it would silently remove NOT NULL.
+  if (typeof options.nullable !== "boolean")
+    invalidDdl("alterColumn requires nullable to be true or false");
+  if (options.autoIncrement) {
+    if (options.nullable)
+      invalidDdl("An autoIncrement column cannot be nullable");
+    // The column already is the primary key; apply the remaining rules for one.
+    columnDefinition(name, dataType, { ...options, primaryKey: true });
+    const { autoIncrement, ...rest } = options;
+    const column = columnDefinition(name, dataType, rest);
+    return Object.freeze({
+      ...column,
+      options: Object.freeze({ ...column.options, autoIncrement }),
+    });
+  }
+  return columnDefinition(name, dataType, options);
 }
 export function indexColumn(
   name: string,

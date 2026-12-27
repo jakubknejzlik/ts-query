@@ -215,6 +215,8 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         if (action?.kind === "addColumn") {
           column(action.column.name);
           if (action.references) column(action.references.column);
+        } else if (action?.kind === "alterColumn") {
+          column(action.column.name);
         } else if (action?.kind === "addForeignKey") {
           action.foreignKey.columns.forEach(column);
           action.foreignKey.references.columns.forEach(column);

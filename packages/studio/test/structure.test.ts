@@ -95,6 +95,17 @@ const STATEMENTS: Record<string, () => StructureQuery> = {
         references: reference({ onDelete: "CASCADE" }),
       })
     ),
+  "a changed column": () =>
+    Q.alterTable("orders").alterColumn("note", T.string({ length: 200 }), {
+      nullable: false,
+      collation: "caseInsensitive",
+      default: L.string("none"),
+    }),
+  "automatic IDs with a longer type": () =>
+    Q.alterTable("orders").alterColumn("id", T.int64(), {
+      nullable: false,
+      autoIncrement: true,
+    }),
   "a renamed column": () => renameColumn("orders", "note", "remark"),
   "a dropped column": () => dropColumn("orders", "note"),
   "an index": () =>
