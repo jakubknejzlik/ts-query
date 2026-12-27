@@ -86,12 +86,14 @@ export {
   ShowPrimaryKey,
   ShowIndexes,
   ShowForeignKeys,
+  ShowCollations,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
   ColumnType,
   ColumnTypeName,
   ColumnOptions,
+  ColumnCollation,
   ColumnDefinition,
   DdlLiteral,
   IndexColumn,

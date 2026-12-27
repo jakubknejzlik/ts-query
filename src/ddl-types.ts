@@ -29,10 +29,16 @@ export type DdlLiteral =
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "string"; readonly value: string };
+/** How a string column compares text, including in its unique keys and indexes. */
+export type ColumnCollation = "caseInsensitive" | "caseSensitive";
 export interface ColumnOptions {
   nullable?: boolean;
   primaryKey?: boolean;
+  /** The database assigns the ID when an insert leaves the column out. */
+  autoIncrement?: boolean;
   default?: DdlLiteral;
+  /** Omitted means the default of the database, which ignores case on MySQL. */
+  collation?: ColumnCollation;
 }
 export interface ColumnDefinition {
   readonly name: string;
@@ -174,11 +180,27 @@ export function columnDefinition(
 ): ColumnDefinition {
   ddlIdentifier(name);
   validateColumnType(dataType);
-  ddlObject(options, ["nullable", "primaryKey", "default"]);
-  for (const flag of [options.nullable, options.primaryKey])
+  ddlObject(options, [
+    "nullable",
+    "primaryKey",
+    "autoIncrement",
+    "default",
+    "collation",
+  ]);
+  for (const flag of [
+    options.nullable,
+    options.primaryKey,
+    options.autoIncrement,
+  ])
     if (flag !== undefined && typeof flag !== "boolean")
       invalidDdl("Column flags must be booleans");
   if (options.default !== undefined) validateLiteral(options.default);
+  if (options.collation !== undefined) {
+    if (!["caseInsensitive", "caseSensitive"].includes(options.collation))
+      invalidDdl("Collation must be caseInsensitive or caseSensitive");
+    if (dataType.kind !== "string")
+      invalidDdl("Collation requires a string column");
+  }
   // Not every database checks this, and PostgreSQL does so only on insert.
   if (
     dataType.kind === "string" &&
@@ -194,6 +216,14 @@ export function columnDefinition(
     options.default?.kind === "null"
   )
     invalidDdl("A non-null column cannot default to NULL");
+  if (options.autoIncrement) {
+    if (!options.primaryKey)
+      invalidDdl("autoIncrement requires primaryKey: true on the same column");
+    if (dataType.kind !== "int32" && dataType.kind !== "int64")
+      invalidDdl("autoIncrement requires an int32 or int64 column");
+    if (options.default !== undefined)
+      invalidDdl("An autoIncrement column cannot have a default");
+  }
   return Object.freeze({
     name,
     dataType: Object.freeze({ ...dataType }),
