@@ -74,7 +74,7 @@ export class DuckDBFlavor extends DefaultFlavor {
     const dateDiff = parseDateDiff(fn);
     if (dateDiff) return this.escapeDateDiff(dateDiff, options);
     if (name === "YEAR" || name === "MONTH")
-      return `EXTRACT(${name} FROM ${args().join(", ")})`;
+      return `EXTRACT(${name} FROM ${this.escapeDate(fn.value[0], options)})`;
     if (name === "IF") {
       const [condition, thenValue, elseValue] = args();
       return `CASE WHEN ${condition} THEN ${thenValue} ELSE ${elseValue} END`;

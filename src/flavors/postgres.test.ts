@@ -278,24 +278,24 @@ describe("PostgresFlavor", () => {
   describe("YEAR function", () => {
     it("should convert YEAR to EXTRACT syntax", () => {
       const result = Fn.year("created_at").toSQL(flavor);
-      expect(result).toEqual('EXTRACT(YEAR FROM "created_at")');
+      expect(result).toEqual('CAST(EXTRACT(YEAR FROM "created_at") AS INTEGER)');
     });
 
     it("should work with nested expressions", () => {
       const result = Fn.sum(Fn.year("date")).toSQL(flavor);
-      expect(result).toEqual('SUM(EXTRACT(YEAR FROM "date"))');
+      expect(result).toEqual('SUM(CAST(EXTRACT(YEAR FROM "date") AS INTEGER))');
     });
   });
 
   describe("MONTH function", () => {
     it("should convert MONTH to EXTRACT syntax", () => {
       const result = Fn.month("created_at").toSQL(flavor);
-      expect(result).toEqual('EXTRACT(MONTH FROM "created_at")');
+      expect(result).toEqual('CAST(EXTRACT(MONTH FROM "created_at") AS INTEGER)');
     });
 
     it("should work with nested expressions", () => {
       const result = Fn.sum(Fn.month("date")).toSQL(flavor);
-      expect(result).toEqual('SUM(EXTRACT(MONTH FROM "date"))');
+      expect(result).toEqual('SUM(CAST(EXTRACT(MONTH FROM "date") AS INTEGER))');
     });
   });
 
@@ -370,7 +370,7 @@ describe("PostgresFlavor", () => {
         Q.S`N/A`
       ).toSQL(flavor);
       expect(result).toEqual(
-        `COALESCE(CONCAT(EXTRACT(YEAR FROM "date"),'-',EXTRACT(MONTH FROM "date")),'N/A')`
+        `COALESCE(CONCAT(CAST(EXTRACT(YEAR FROM "date") AS INTEGER),'-',CAST(EXTRACT(MONTH FROM "date") AS INTEGER)),'N/A')`
       );
     });
 
@@ -435,7 +435,7 @@ describe("PostgresFlavor", () => {
         .groupBy("year");
 
       const sql = query.toSQL(flavor);
-      expect(sql).toContain('EXTRACT(YEAR FROM "created_at")');
+      expect(sql).toContain('CAST(EXTRACT(YEAR FROM "created_at") AS INTEGER)');
       expect(sql).toContain('SUM("amount")');
     });
   });

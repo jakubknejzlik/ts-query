@@ -56,9 +56,9 @@ describe("PostgreSQL case-insensitive built-in functions (#29)", () => {
           .field(new FunctionExpression(name, "created_at"), "value")
           .orderBy("ordinal");
       const expected = [
-        { value: "2023" },
-        { value: "2024" },
-        { value: "2025" },
+        { value: 2023 },
+        { value: 2024 },
+        { value: 2025 },
       ];
       await expectEquivalent(query("year"), expected);
       await expectEquivalent(query("YeAr"), expected);
@@ -70,7 +70,7 @@ describe("PostgreSQL case-insensitive built-in functions (#29)", () => {
           .from("t")
           .field(new FunctionExpression(name, "created_at"), "value")
           .orderBy("ordinal");
-      const expected = [{ value: "12" }, { value: "1" }, { value: "2" }];
+      const expected = [{ value: 12 }, { value: 1 }, { value: 2 }];
       await expectEquivalent(query("month"), expected);
       await expectEquivalent(query("MoNtH"), expected);
     });

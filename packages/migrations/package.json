@@ -1,0 +1,62 @@
+{
+  "name": "@jakub.knejzlik/ts-query-migrations",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Database migrations written with ts-query",
+  "license": "MIT",
+  "author": "Jakub Knejzlik",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/jakubknejzlik/ts-query.git",
+    "directory": "packages/migrations"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./d1": {
+      "types": "./dist/targets/d1.d.ts",
+      "import": "./dist/targets/d1.js"
+    },
+    "./sqlite": {
+      "types": "./dist/targets/sqlite.d.ts",
+      "import": "./dist/targets/sqlite.js"
+    },
+    "./postgres": {
+      "types": "./dist/targets/postgres.d.ts",
+      "import": "./dist/targets/postgres.js"
+    },
+    "./mysql": {
+      "types": "./dist/targets/mysql.d.ts",
+      "import": "./dist/targets/mysql.js"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc --noEmit",
+    "test": "vitest run",
+    "test:databases": "docker compose -f test/compose.yaml up -d --wait && DATABASES=1 vitest run"
+  },
+  "peerDependencies": {
+    "@jakub.knejzlik/ts-query": ">=0.16.1"
+  },
+  "devDependencies": {
+    "@jakub.knejzlik/ts-query": "file:../..",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "miniflare": "^5.20261217.1",
+    "mysql2": "^3.27.0",
+    "pg": "^8.23.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
