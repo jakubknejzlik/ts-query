@@ -18,6 +18,7 @@ import {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   filterOperators,
   isEditable,
   needsValue,
@@ -665,6 +666,12 @@ describe.each([
     ]);
     // The database has the last word, and its reason reaches the user.
     await expect(run(() => dropTable("people"))).rejects.toThrow(/people|notes/);
+    // Emptying a table follows its foreign keys.
+    await source.insertRow("people", { id: 1, name: "Ann" });
+    await source.insertRow("notes", { id: 1, person: 1 });
+    await run(() => emptyTable("people"));
+    for (const table of ["people", "notes"])
+      expect((await db.run(`SELECT * FROM ${table}`, [])).rows).toEqual([]);
     await run(() => dropForeignKey("notes", "notes_person_fk"));
     expect(await source.listForeignKeys("notes", { signal })).toEqual([]);
     await run(() => dropColumn("notes", "status"));

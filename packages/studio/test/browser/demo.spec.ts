@@ -306,6 +306,22 @@ test("builds a table, changes it and drops it again", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^refunds/ })).toHaveCount(0);
 });
 
+test("empties a table", async ({ page }) => {
+  await page.goto(story("playground"));
+  await page.getByRole("button", { name: /^audit_log/ }).click();
+  await expect(await cell(page, 1, "actor")).not.toBeEmpty();
+  await page.getByRole("button", { name: "Structure" }).click();
+  await page.getByRole("button", { name: "Empty table" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    'Q.delete("audit_log")'
+  );
+  await page.keyboard.type("audit_log");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Emptied table audit_log")).toBeVisible();
+  await page.getByRole("button", { name: "Rows", exact: true }).click();
+  await expect(page.getByText("This table is empty")).toBeVisible();
+});
+
 test("shows a renamed column among the rows", async ({ page }) => {
   await page.goto(story("playground"));
   await page.getByRole("button", { name: /^total/ }).click();

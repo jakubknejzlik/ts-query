@@ -181,16 +181,26 @@ export function StructureView(props: StructureViewProps) {
       {!readOnly && (
         <div className="tsqs-structure-end">
           <span className="tsqs-muted">
-            Deletes the table with all its rows and indexes.
+            Empty deletes all rows and keeps the table. Drop deletes the table
+            too.
           </span>
-          <button
-            type="button"
-            className="tsqs-button tsqs-error"
-            onClick={() => onDrop({ kind: "table" })}
-          >
-            <Icon name="trash" />
-            Drop table
-          </button>
+          <span className="tsqs-structure-end-actions">
+            <button
+              type="button"
+              className="tsqs-button tsqs-error"
+              onClick={() => onDrop({ kind: "rows" })}
+            >
+              Empty table
+            </button>
+            <button
+              type="button"
+              className="tsqs-button tsqs-error"
+              onClick={() => onDrop({ kind: "table" })}
+            >
+              <Icon name="trash" />
+              Drop table
+            </button>
+          </span>
         </div>
       )}
     </div>

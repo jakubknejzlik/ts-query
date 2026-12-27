@@ -13,6 +13,7 @@ import {
   type CreateTable,
   type DdlLiteral,
   type DdlOperation,
+  type DeleteMutation,
   type DropIndex,
   type DropTable,
   type FlavorCapabilities,
@@ -261,6 +262,8 @@ export const dropForeignKey = (table: string, name: string) =>
 export const dropIndex = (table: string, name: string): DropIndex =>
   Q.dropIndex(name, { on: table });
 export const dropTable = (table: string): DropTable => Q.dropTable(table);
+/** A `DELETE`, not a `TRUNCATE`: it gives the same result in every database. */
+export const emptyTable = (table: string): DeleteMutation => Q.delete(table);
 
 const TEXT_NEEDS_LENGTH = "Set the longest text first";
 const REASONS: [RegExp, string][] = [
@@ -468,6 +471,9 @@ export function toCode(query: StructureQuery): string {
         object({ on: maybe(index.getTableName()) })
       )
     );
+  } else if (kind === "DeleteMutation") {
+    const [table] = (query as DeleteMutation).getTableNames();
+    lines.push(call("Q.delete", quote(table)));
   } else {
     lines.push(call("Q.dropTable", quote((query as DropTable).getTableName())));
   }

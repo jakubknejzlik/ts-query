@@ -295,6 +295,20 @@ you leave out is removed. `nullable` is required.
   code={`return Q.dropTable('events', { ifExists: true }).toSQL(Q.flavors.postgres);`}
 />
 
+## Empty a table
+
+`Q.delete` without a condition deletes all rows and keeps the table.
+
+<CodePreview code={`return Q.delete('events').toSQL(Q.flavors.postgres);`} />
+
+- **Automatic IDs** continue after the last one. In SQLite, a table created without
+  `autoIncrement` starts from 1 again.
+- **Foreign keys** apply: `ON DELETE CASCADE` deletes rows of other tables too, and a row that
+  is still referenced otherwise stops the whole statement.
+- **ts-query has no `TRUNCATE`.** It is faster on very large tables, but SQLite does not have
+  it, PostgreSQL and MySQL refuse it for a table with a foreign key to it, and MySQL cannot
+  roll it back.
+
 ## Create an index
 
 _Since version 0.17._

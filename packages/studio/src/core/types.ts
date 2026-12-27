@@ -147,13 +147,14 @@ export interface RequestOptions {
   signal: AbortSignal;
 }
 
-/** Statements that change the structure of the database. */
+/** Statements that change the structure of the database, or empty a table. */
 export type StructureQuery =
   | CreateTable
   | DropTable
   | AlterTable
   | CreateIndex
-  | DropIndex;
+  | DropIndex
+  | DeleteMutation;
 
 /** Every ts-query statement Studio sends. */
 export type StudioQuery =

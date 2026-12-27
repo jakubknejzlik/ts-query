@@ -1401,6 +1401,29 @@ describe("structure", () => {
     expect(onTableChange).toHaveBeenLastCalledWith(null);
   });
 
+  it("empties a table and shows it empty", async () => {
+    let emptied = false;
+    const { user, changeStructure } = await setup({
+      selectRows: async () => (emptied ? [] : [{ id: 1, name: "Person 1" }]),
+    });
+    changeStructure.mockImplementation(async () => void (emptied = true));
+    await user.click(button("Empty table"));
+    const dialog = within(screen.getByRole("alertdialog"));
+    const empty = dialog.getByRole<HTMLButtonElement>("button", {
+      name: "Empty table",
+    });
+    expect(empty.disabled).toBe(true);
+    await user.type(dialog.getByRole("textbox"), "people");
+    await user.click(empty);
+    await screen.findByText("Emptied table people");
+    expect(sent(changeStructure)).toMatchObject({
+      type: "DeleteMutation",
+      where: [],
+    });
+    await user.click(button("Rows"));
+    await screen.findByText("This table is empty");
+  });
+
   it("names the indexes that a column takes with it", async () => {
     const { user, changeStructure } = await setup();
     await user.click(button("Drop name"));

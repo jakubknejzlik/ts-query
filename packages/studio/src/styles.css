@@ -1019,6 +1019,10 @@
   padding-top: 18px;
   border-top: 1px solid var(--tsqs-line);
 }
+.tsqs .tsqs-structure-end-actions {
+  display: flex;
+  gap: 8px;
+}
 .tsqs .tsqs-tree-title .tsqs-button {
   height: 28px;
   margin-left: auto;

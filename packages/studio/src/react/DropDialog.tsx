@@ -4,6 +4,7 @@ import {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   toCode,
   type Dialect,
   type StructureQuery,
@@ -12,6 +13,8 @@ import { ConfirmDialog } from "./ConfirmDialog.js";
 
 export type DropTarget =
   | { kind: "table" }
+  /** All rows. The table stays. */
+  | { kind: "rows" }
   | { kind: "column"; name: string; indexes: string[] }
   | { kind: "index"; name: string }
   | { kind: "foreignKey"; name: string };
@@ -40,6 +43,13 @@ function describe({ target, table, rowCount }: DropDialogProps) {
         name: table,
         text: `This deletes the table with ${rows} and indexes. It cannot be undone.`,
         build: () => dropTable(table),
+      };
+    case "rows":
+      return {
+        what: "table",
+        name: table,
+        text: `This deletes ${rows}. Its columns and indexes stay. Foreign keys can delete rows of other tables with them. It cannot be undone.`,
+        build: () => emptyTable(table),
       };
     case "column":
       return {
@@ -72,14 +82,19 @@ function describe({ target, table, rowCount }: DropDialogProps) {
 export function DropDialog(props: DropDialogProps) {
   const { what, name, text, build } = describe(props);
   const { query, error } = checkStructure<StructureQuery>(build, props.dialect);
+  const { kind } = props.target;
+  const [verb, running, failed] =
+    kind === "rows"
+      ? ["Empty", "Emptying…", "Not emptied"]
+      : ["Drop", "Dropping…", "Not dropped"];
   return (
     <ConfirmDialog
-      title={`Drop ${what} ${name}?`}
+      title={`${verb} ${what} ${name}?`}
       text={text}
-      action={`Drop ${what}`}
-      running="Dropping…"
-      failed="Not dropped"
-      typeToConfirm={props.target.kind === "table" ? name : undefined}
+      action={`${verb} ${what}`}
+      running={running}
+      failed={failed}
+      typeToConfirm={kind === "table" || kind === "rows" ? name : undefined}
       code={query && toCode(query)}
       problem={error}
       onConfirm={query && (() => props.onDrop(query))}

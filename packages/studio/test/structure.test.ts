@@ -12,6 +12,7 @@ import {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   newType,
   renameColumn,
   structureOptions,
@@ -141,6 +142,7 @@ const STATEMENTS: Record<string, () => StructureQuery> = {
     }),
   "a dropped foreign key": () => dropForeignKey("orders", "orders_customer_fk"),
   "a dropped table": () => dropTable("orders"),
+  "an emptied table": () => emptyTable("orders"),
 };
 
 describe("toCode", () => {
@@ -367,6 +369,10 @@ describe("against SQLite", () => {
         expect.objectContaining({ columns: ["customer_id"] }),
       ])
     );
+    db.exec("INSERT INTO refunds (id, customer_id) VALUES (1, 1), (2, 1)");
+    await run(() => emptyTable("refunds"));
+    expect(db.selectValue("SELECT COUNT(*) FROM refunds")).toBe(0);
+    expect(await names("refunds")).toEqual(["id", "customer_id", "order_id"]);
     await run(() => dropTable("refunds"));
     expect(await names("refunds")).toEqual([]);
   });
