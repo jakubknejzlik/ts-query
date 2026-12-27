@@ -23,7 +23,7 @@ describe("Declarative introspection", () => {
         "table_schema = 'app'"
       );
       const columns =
-        "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position";
+        "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = 'app' AND table_name = 'items' ORDER BY ordinal_position";
       expect(Q.describeTable("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("app.items").toSQL(flavor)).toBe(columns);
       expect(Q.showColumns("items").toSQL(flavor)).toContain(
@@ -53,18 +53,65 @@ describe("Declarative introspection", () => {
           }
     });
   }
+  it("renders table and column listings for mysql", () => {
+    const flavor = Q.flavors.mysql;
+    const tables =
+      "SELECT table_schema AS table_schema, table_name AS table_name, table_type AS table_type FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name";
+    expect(Q.showTables().toSQL(flavor)).toBe(tables);
+    expect(Q.showTables({ schema: "app" }).toSQLWithBindings(flavor)).toEqual({
+      sql: tables.replace("DATABASE()", "?"),
+      bindings: ["app"],
+    });
+    const columns =
+      "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position";
+    for (const name of ["describeTable", "showColumns"] as const) {
+      expect(Q[name]("items").toSQLWithBindings(flavor)).toEqual({
+        sql: columns,
+        bindings: ["items"],
+      });
+      expect(Q[name]("app.items").toSQLWithBindings(flavor)).toEqual({
+        sql: columns.replace("DATABASE()", "?"),
+        bindings: ["app", "items"],
+      });
+    }
+  });
+  it("renders table and column listings for sqlite", () => {
+    const flavor = Q.flavors.sqlite;
+    expect(Q.showTables().toSQL(flavor)).toBe(
+      "SELECT 'main' AS table_schema, name AS table_name, CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS table_type FROM `main`.`sqlite_master` WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
+    );
+    expect(
+      Q.showTables({ schema: "app" }).toSQLWithBindings(flavor)
+    ).toMatchObject({
+      sql: expect.stringContaining("FROM `app`.`sqlite_master`"),
+      bindings: ["app"],
+    });
+    for (const name of ["describeTable", "showColumns"] as const) {
+      expect(Q[name]("items").toSQL(flavor)).toContain(
+        "FROM pragma_table_xinfo('items', 'main') WHERE hidden <> 1 ORDER BY cid"
+      );
+      expect(Q[name]("app.items").toSQLWithBindings(flavor)).toMatchObject({
+        sql: expect.stringContaining("FROM pragma_table_xinfo(?, ?)"),
+        bindings: ["items", "app", "items", "app"],
+      });
+    }
+  });
   it("throws typed errors for every unsupported introspection flavor and operation", () => {
-    for (const flavor of [
-      Q.flavors.mysql,
-      Q.flavors.sqlite,
-      Q.flavors.awsTimestream,
-    ])
-      for (const node of [
-        Q.showSchemas(),
-        Q.showTables(),
-        Q.describeTable("items"),
-        Q.showColumns("items"),
-      ]) {
+    const unsupported = [
+      [Q.flavors.mysql, [Q.showSchemas()]],
+      [Q.flavors.sqlite, [Q.showSchemas()]],
+      [
+        Q.flavors.awsTimestream,
+        [
+          Q.showSchemas(),
+          Q.showTables(),
+          Q.describeTable("items"),
+          Q.showColumns("items"),
+        ],
+      ],
+    ] as const;
+    for (const [flavor, nodes] of unsupported)
+      for (const node of nodes) {
         expect(() => node.toSQL(flavor)).toThrow(UnsupportedOperationError);
         try {
           node.toSQL(flavor);

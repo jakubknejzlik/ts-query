@@ -29,10 +29,16 @@ export type DdlLiteral =
   | { readonly kind: "boolean"; readonly value: boolean }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "string"; readonly value: string };
+/** How a string column compares text, including in its unique keys and indexes. */
+export type ColumnCollation = "caseInsensitive" | "caseSensitive";
 export interface ColumnOptions {
   nullable?: boolean;
   primaryKey?: boolean;
+  /** The database assigns the ID when an insert leaves the column out. */
+  autoIncrement?: boolean;
   default?: DdlLiteral;
+  /** Omitted means the default of the database, which ignores case on MySQL. */
+  collation?: ColumnCollation;
 }
 export interface ColumnDefinition {
   readonly name: string;
@@ -44,9 +50,38 @@ export interface IndexColumn {
   readonly name: string;
   readonly direction: IndexDirection;
 }
+export const referentialActions = Object.freeze([
+  "NO ACTION",
+  "RESTRICT",
+  "CASCADE",
+  "SET NULL",
+  "SET DEFAULT",
+] as const);
+export type ReferentialAction = (typeof referentialActions)[number];
+interface ForeignKeyOptions {
+  /** Constraint name; needed later to drop the foreign key. */
+  readonly name?: string;
+  /** Referenced table, as `name` or `schema.name`. */
+  readonly table: string;
+  readonly onDelete?: ReferentialAction;
+  readonly onUpdate?: ReferentialAction;
+}
+export interface ForeignKeyReference extends ForeignKeyOptions {
+  /** Referenced columns, in the order of the referencing columns. */
+  readonly columns: readonly string[];
+}
+export interface ColumnReference extends ForeignKeyOptions {
+  /** Referenced column. */
+  readonly column: string;
+}
+export interface ForeignKeyDefinition {
+  readonly columns: readonly string[];
+  readonly references: ForeignKeyReference;
+}
 export interface TableConstraints {
   readonly primaryKey?: readonly string[];
   readonly unique?: readonly (readonly string[])[];
+  readonly foreignKeys?: readonly ForeignKeyDefinition[];
 }
 export const invalidDdl = (message: string): never => {
   throw new DeserializeError("invalid_node", message);
@@ -145,11 +180,27 @@ export function columnDefinition(
 ): ColumnDefinition {
   ddlIdentifier(name);
   validateColumnType(dataType);
-  ddlObject(options, ["nullable", "primaryKey", "default"]);
-  for (const flag of [options.nullable, options.primaryKey])
+  ddlObject(options, [
+    "nullable",
+    "primaryKey",
+    "autoIncrement",
+    "default",
+    "collation",
+  ]);
+  for (const flag of [
+    options.nullable,
+    options.primaryKey,
+    options.autoIncrement,
+  ])
     if (flag !== undefined && typeof flag !== "boolean")
       invalidDdl("Column flags must be booleans");
   if (options.default !== undefined) validateLiteral(options.default);
+  if (options.collation !== undefined) {
+    if (!["caseInsensitive", "caseSensitive"].includes(options.collation))
+      invalidDdl("Collation must be caseInsensitive or caseSensitive");
+    if (dataType.kind !== "string")
+      invalidDdl("Collation requires a string column");
+  }
   // Not every database checks this, and PostgreSQL does so only on insert.
   if (
     dataType.kind === "string" &&
@@ -165,6 +216,14 @@ export function columnDefinition(
     options.default?.kind === "null"
   )
     invalidDdl("A non-null column cannot default to NULL");
+  if (options.autoIncrement) {
+    if (!options.primaryKey)
+      invalidDdl("autoIncrement requires primaryKey: true on the same column");
+    if (dataType.kind !== "int32" && dataType.kind !== "int64")
+      invalidDdl("autoIncrement requires an int32 or int64 column");
+    if (options.default !== undefined)
+      invalidDdl("An autoIncrement column cannot have a default");
+  }
   return Object.freeze({
     name,
     dataType: Object.freeze({ ...dataType }),
@@ -198,6 +257,50 @@ export function columnNames(value: unknown): readonly string[] {
   });
   if (hasDuplicateNames(names)) invalidDdl("Duplicate column name in key");
   return Object.freeze(names);
+}
+function foreignKeyOptions(value: any): ForeignKeyOptions {
+  const { name, table, onDelete, onUpdate } = value;
+  if (name !== undefined) ddlIdentifier(name);
+  ddlIdentifier(table, true);
+  for (const action of [onDelete, onUpdate])
+    if (action !== undefined && !referentialActions.includes(action))
+      invalidDdl("Unknown referential action");
+  return {
+    ...(name === undefined ? {} : { name }),
+    table,
+    ...(onDelete === undefined ? {} : { onDelete }),
+    ...(onUpdate === undefined ? {} : { onUpdate }),
+  };
+}
+export function foreignKeyDefinition(
+  columns: readonly string[],
+  references: ForeignKeyReference
+): ForeignKeyDefinition {
+  ddlObject(references, ["name", "table", "columns", "onDelete", "onUpdate"]);
+  const names = columnNames(columns);
+  const referenced = columnNames(references.columns);
+  if (names.length !== referenced.length)
+    invalidDdl("A foreign key must reference as many columns as it has");
+  return Object.freeze({
+    columns: names,
+    references: Object.freeze({
+      ...foreignKeyOptions(references),
+      columns: referenced,
+    }),
+  });
+}
+export function columnReference(value: ColumnReference): ColumnReference {
+  ddlObject(value, ["name", "table", "column", "onDelete", "onUpdate"]);
+  ddlIdentifier(value.column);
+  return Object.freeze({ ...foreignKeyOptions(value), column: value.column });
+}
+/** SET NULL on a non-null column could only ever fail. */
+export function requireNullableForSetNull(
+  { onDelete, onUpdate }: ForeignKeyOptions,
+  nonNull: boolean
+): void {
+  if (nonNull && [onDelete, onUpdate].includes("SET NULL"))
+    invalidDdl("SET NULL requires nullable foreign key columns");
 }
 function type(kind: Exclude<ColumnTypeName, "decimal" | "string">): ColumnType {
   return Object.freeze({ kind });

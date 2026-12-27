@@ -62,7 +62,25 @@ export class ShowTables extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, "show_tables");
+    const { dialect } = requireCapability(flavor, "show_tables");
+    if (dialect === "mysql")
+      return (
+        // MySQL 8 returns upper-case names unless every column has an alias.
+        "SELECT table_schema AS table_schema, table_name AS table_name, table_type AS table_type FROM information_schema.tables WHERE table_schema = " +
+        (this.schema === undefined
+          ? "DATABASE()"
+          : flavor.escapeValue(this.schema)) +
+        " ORDER BY table_name"
+      );
+    if (dialect === "sqlite") {
+      const schema = this.schema ?? "main";
+      return (
+        `SELECT ${flavor.escapeValue(schema)} AS table_schema, name AS table_name, ` +
+        "CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS table_type " +
+        `FROM ${flavor.escapeColumn(`${schema}.sqlite_master`)} ` +
+        "WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
+      );
+    }
     return (
       "SELECT table_schema, table_name, table_type FROM information_schema.tables WHERE table_catalog = current_database() AND table_schema = " +
       (this.schema === undefined
@@ -91,12 +109,38 @@ abstract class TableIntrospection extends IntrospectionNode {
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
-    requireCapability(flavor, this.toJSON().type);
+    const { dialect } = requireCapability(flavor, this.toJSON().type);
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
+    if (dialect === "mysql")
+      return (
+        // column_type keeps what data_type drops: length, unsigned, enum values.
+        "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_schema = " +
+        (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+        ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+      );
+    if (dialect === "sqlite") {
+      // Called once per use, so that every placeholder gets its own binding.
+      const source = () =>
+        `${flavor.escapeValue(name)}, ${flavor.escapeValue(schema ?? "main")}`;
+      return (
+        // Only a single INTEGER primary key refuses NULL without NOT NULL.
+        // table_xinfo also lists generated columns; hidden = 1 marks the
+        // internal columns of virtual tables.
+        "SELECT name AS column_name, type AS data_type, " +
+        "CASE WHEN `notnull` OR (pk AND MAX(pk) OVER () = 1 AND UPPER(type) = 'INTEGER') THEN 'NO' ELSE 'YES' END AS is_nullable, " +
+        "dflt_value AS column_default, cid + 1 AS ordinal_position, " +
+        // SQLite assigns the ID only when the key is the rowid itself; every
+        // other primary key has its own index.
+        `CASE WHEN pk AND NOT EXISTS (SELECT 1 FROM pragma_index_list(${source()}) WHERE origin = 'pk') THEN 'YES' ELSE 'NO' END AS is_auto_increment ` +
+        `FROM pragma_table_xinfo(${source()}) ` +
+        "WHERE hidden <> 1 ORDER BY cid"
+      );
+    }
     return (
-      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
+      // The nextval default covers PostgreSQL serial and DuckDB sequences.
+      "SELECT column_name, data_type, is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
       ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
     );
@@ -272,5 +316,193 @@ export class ShowIndexes extends TableIntrospection {
     if (node.type !== OperationType.SHOW_INDEXES)
       invalidDdl("Expected ShowIndexes");
     return new ShowIndexes(node.tableName);
+  }
+}
+/**
+ * One row per key column, ordered by foreign key and by position in it. Rows with
+ * the same constraint_index belong to one foreign key.
+ */
+export class ShowForeignKeys extends TableIntrospection {
+  clone(): ShowForeignKeys {
+    return new ShowForeignKeys(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_FOREIGN_KEYS;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_FOREIGN_KEYS,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_foreign_keys");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
+    const order = " ORDER BY constraint_index, ordinal_position";
+    switch (dialect) {
+      case "duckdb":
+        // DuckDB has no other referential action and no cross-schema foreign keys.
+        return (
+          "SELECT CAST(dense_rank() OVER (ORDER BY constraint_index) AS INTEGER) AS constraint_index, constraint_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position, unnest(constraint_column_names) AS column_name, schema_name AS referenced_table_schema, referenced_table AS referenced_table_name, unnest(referenced_column_names) AS referenced_column_name, 'NO ACTION' AS on_delete, 'NO ACTION' AS on_update FROM duckdb_constraints() WHERE constraint_type = 'FOREIGN KEY' AND database_name = current_database() AND schema_name = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(name)}` +
+          order
+        );
+      case "postgres": {
+        const action = (column: string) =>
+          `CASE ${column} WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END`;
+        return (
+          `SELECT CAST(dense_rank() OVER (ORDER BY c.conname) AS integer) AS constraint_index, c.conname AS constraint_name, CAST(k.ord AS integer) AS ordinal_position, a.attname AS column_name, rn.nspname AS referenced_table_schema, r.relname AS referenced_table_name, ra.attname AS referenced_column_name, ${action(
+            "c.confdeltype"
+          )} AS on_delete, ${action("c.confupdtype")} AS on_update ` +
+          "FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace JOIN pg_catalog.pg_class r ON r.oid = c.confrelid JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace " +
+          "CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, refnum, ord) JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum JOIN pg_catalog.pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.refnum " +
+          // A reference to a partitioned table adds one internal copy per partition.
+          "WHERE c.contype = 'f' AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint p WHERE p.oid = c.conparentid AND p.conrelid = c.conrelid) AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)}` +
+          order
+        );
+      }
+      case "mysql":
+        // Without aliases MySQL 8 returns upper-case result column names.
+        return (
+          "SELECT DENSE_RANK() OVER (ORDER BY k.constraint_name) AS constraint_index, k.constraint_name AS constraint_name, k.ordinal_position AS ordinal_position, k.column_name AS column_name, k.referenced_table_schema AS referenced_table_schema, k.referenced_table_name AS referenced_table_name, k.referenced_column_name AS referenced_column_name, r.delete_rule AS on_delete, r.update_rule AS on_update FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name WHERE k.referenced_table_name IS NOT NULL AND k.table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND k.table_name = ${flavor.escapeValue(name)}` +
+          order
+        );
+      case "sqlite": {
+        // SQLite does not report constraint names. A foreign key declared without
+        // referenced columns uses the primary key of the referenced table.
+        const own = () => flavor.escapeValue(schema ?? "main");
+        return (
+          `SELECT f.id + 1 AS constraint_index, NULL AS constraint_name, f.seq + 1 AS ordinal_position, f.\`from\` AS column_name, ${own()} AS referenced_table_schema, f.\`table\` AS referenced_table_name, COALESCE(f.\`to\`, (SELECT p.name FROM pragma_table_info(f.\`table\`, ${own()}) p WHERE p.pk = f.seq + 1)) AS referenced_column_name, f.on_delete AS on_delete, f.on_update AS on_update ` +
+          `FROM pragma_foreign_key_list(${flavor.escapeValue(
+            name
+          )}, ${own()}) f` +
+          order
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_foreign_keys");
+    }
+  }
+  static fromJSON(node: any): ShowForeignKeys {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_FOREIGN_KEYS)
+      invalidDdl("Expected ShowForeignKeys");
+    return new ShowForeignKeys(node.tableName);
+  }
+}
+/**
+ * SQLite keeps a column's collation only in the CREATE TABLE text, so this reads
+ * it there: one row per top-level item of the definition, with its words separated
+ * by single or repeated spaces. Comments and nested parentheses are left out, and
+ * quoted text becomes one "word", so none of them can be mistaken for a COLLATE.
+ */
+function sqliteDefinitions(master: string, name: string): string {
+  const c = "SUBSTR(rest, 1, 1)";
+  const pair = "SUBSTR(rest, 1, 2)";
+  const comment = `${pair} IN ('--', '/*')`;
+  // `quote` is the character that ends the current quoted text or comment.
+  return (
+    "WITH RECURSIVE scan(rest, quote, depth, position, item) AS (" +
+    `SELECT sql, '', 0, 0, '' FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
+    "UNION ALL SELECT " +
+    `SUBSTR(rest, CASE WHEN (quote = '' AND ${comment}) OR (quote = '*' AND ${pair} = '*/') THEN 3 ELSE 2 END), ` +
+    `CASE WHEN quote = '' THEN CASE WHEN ${pair} = '--' THEN CHAR(10) WHEN ${pair} = '/*' THEN '*' WHEN ${c} IN ('''', '"', '\`') THEN ${c} WHEN ${c} = '[' THEN ']' ELSE '' END ` +
+    `WHEN quote = '*' THEN CASE WHEN ${pair} = '*/' THEN '' ELSE quote END WHEN ${c} = quote THEN '' ELSE quote END, ` +
+    `CASE WHEN quote <> '' THEN depth WHEN ${c} = '(' THEN depth + 1 WHEN ${c} = ')' THEN depth - 1 ELSE depth END, ` +
+    `position + (quote = '' AND depth = 1 AND ${c} = ','), ` +
+    `CASE WHEN quote = '' AND (depth = 0 OR (depth = 1 AND ${c} = ',')) THEN '' ` +
+    "WHEN depth > 1 OR quote IN ('*', CHAR(10)) THEN item " +
+    `WHEN quote = '' AND ${comment} THEN item || ' ' ` +
+    `WHEN quote = '' AND ${c} IN ('''', '"', '\`', '[') THEN item || ' "' ` +
+    `WHEN quote = ${c} THEN item || '" ' ` +
+    `WHEN quote <> '' THEN item || CASE WHEN ${c} <= ' ' THEN '_' ELSE ${c} END ` +
+    `WHEN ${c} <= ' ' OR ${c} = '(' THEN item || ' ' ELSE item || ${c} END ` +
+    `FROM scan WHERE rest <> '' AND NOT (quote = '' AND depth = 1 AND ${c} = ')')), ` +
+    `definitions(position, item) AS (SELECT position, ' ' || item || ' ' FROM scan WHERE quote = '' AND depth = 1 AND ${c} IN (',', ')')), ` +
+    // The text after COLLATE; NULL when the item has none.
+    "collations(position, rest) AS (SELECT position, LTRIM(SUBSTR(item, NULLIF(INSTR(UPPER(item), ' COLLATE '), 0) + 9)) FROM definitions) "
+  );
+}
+/** One row per text column, with the collation it compares by. */
+export class ShowCollations extends TableIntrospection {
+  clone(): ShowCollations {
+    return new ShowCollations(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_COLLATIONS;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_COLLATIONS,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_collations");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    switch (dialect) {
+      case "postgres":
+        // The locale column was renamed in PostgreSQL 15 and 17, and before 16 it
+        // keeps the older colStrength spelling. citext reports the
+        // default collation, but the type itself ignores case.
+        return (
+          "SELECT a.attname AS column_name, l.collname AS collation_name, " +
+          "(y.typname = 'citext' OR (NOT l.collisdeterministic AND COALESCE(to_jsonb(l)->>'colllocale', to_jsonb(l)->>'colliculocale', to_jsonb(l)->>'collcollate') ~* 'ks-level[12]|colStrength=(primary|secondary)')) AS is_case_insensitive " +
+          "FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace JOIN pg_catalog.pg_type y ON y.oid = a.atttypid JOIN pg_catalog.pg_collation l ON l.oid = a.attcollation " +
+          "WHERE a.attnum > 0 AND NOT a.attisdropped AND t.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname = " +
+          (schema === undefined
+            ? "current_schema()"
+            : flavor.escapeValue(schema)) +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
+        );
+      case "mysql":
+        // Without aliases MySQL 8 returns upper-case result column names.
+        return (
+          "SELECT column_name AS column_name, collation_name AS collation_name, RIGHT(collation_name, 3) = '_ci' AS is_case_insensitive FROM information_schema.columns WHERE collation_name IS NOT NULL AND table_schema = " +
+          (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
+        );
+      case "sqlite": {
+        // Definitions and table_xinfo list columns in the same order. Views and
+        // virtual tables have no definitions, so their collation stays NULL.
+        const table = flavor.escapeValue(name);
+        return (
+          sqliteDefinitions(
+            flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
+            table
+          ) +
+          "SELECT column_name, collation_name, collation_name = 'NOCASE' AS is_case_insensitive FROM (" +
+          "SELECT x.cid AS cid, x.name AS column_name, UPPER(x.type) AS type, c.rest IS NOT NULL AS declared, " +
+          `CASE WHEN c.position IS NOT NULL THEN COALESCE(UPPER(TRIM(SUBSTR(c.rest, 1, INSTR(c.rest, ' ') - 1), '"')), 'BINARY') END AS collation_name ` +
+          `FROM pragma_table_xinfo(${table}, ${flavor.escapeValue(
+            schema ?? "main"
+          )}) x LEFT JOIN collations c ON c.position = x.cid) ` +
+          "WHERE declared OR type LIKE '%CHAR%' OR type LIKE '%CLOB%' OR type LIKE '%TEXT%' ORDER BY cid"
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_collations");
+    }
+  }
+  static fromJSON(node: any): ShowCollations {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_COLLATIONS)
+      invalidDdl("Expected ShowCollations");
+    return new ShowCollations(node.tableName);
   }
 }

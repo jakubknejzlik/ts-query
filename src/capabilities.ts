@@ -1,5 +1,5 @@
 import type { ISQLFlavor } from "./Flavor";
-import type { ColumnTypeName } from "./ddl-types";
+import type { ColumnTypeName, ReferentialAction } from "./ddl-types";
 
 export type DdlOperation =
   | "create_table"
@@ -8,16 +8,25 @@ export type DdlOperation =
   | "dropColumn"
   | "renameColumn"
   | "create_index"
-  | "drop_index";
+  | "drop_index"
+  | "addForeignKey"
+  | "dropForeignKey";
 export type IntrospectionOperation =
   | "show_schemas"
   | "show_tables"
   | "describe_table"
   | "show_columns"
   | "show_primary_key"
-  | "show_indexes";
-export type TableConstraintName = "primaryKey" | "unique";
-export type ColumnOptionName = "nullable" | "primaryKey" | "default";
+  | "show_indexes"
+  | "show_foreign_keys"
+  | "show_collations";
+export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
+export type ColumnOptionName =
+  | "nullable"
+  | "primaryKey"
+  | "autoIncrement"
+  | "default"
+  | "collation";
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
@@ -50,6 +59,14 @@ export interface FlavorCapabilities {
   readonly dropIndexIfExists: boolean;
   /** Index names are scoped to a table, so DROP INDEX must name it. */
   readonly dropIndexRequiresTable: boolean;
+  /** ON DELETE / ON UPDATE actions the database accepts and performs. */
+  readonly referentialActions: readonly ReferentialAction[];
+  /** False where the database accepts a foreign key name but discards it. */
+  readonly foreignKeyNames: boolean;
+  /** ADD COLUMN can declare a foreign key on the new column. */
+  readonly addColumnReferences: boolean;
+  /** False where a key accepts values that its collation considers equal. */
+  readonly caseInsensitiveKeys: boolean;
 }
 const types: ColumnTypeName[] = [
   "boolean",
@@ -72,7 +89,12 @@ const ddl: DdlOperation[] = [
   "renameColumn",
   "create_index",
   "drop_index",
+  "addForeignKey",
+  "dropForeignKey",
 ];
+const ddlWithoutForeignKeyAlter = ddl.filter(
+  (operation) => operation !== "addForeignKey" && operation !== "dropForeignKey"
+);
 const introspection: IntrospectionOperation[] = [
   "show_schemas",
   "show_tables",
@@ -80,8 +102,18 @@ const introspection: IntrospectionOperation[] = [
   "show_columns",
   "show_primary_key",
   "show_indexes",
+  "show_foreign_keys",
 ];
-const options: ColumnOptionName[] = ["nullable", "primaryKey", "default"];
+const tableIntrospection = introspection.filter(
+  (operation) => operation !== "show_schemas"
+);
+const options: ColumnOptionName[] = [
+  "nullable",
+  "primaryKey",
+  "autoIncrement",
+  "default",
+  "collation",
+];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
   Object.values(value).forEach((v) => {
     if (Array.isArray(v)) Object.freeze(v);
@@ -97,7 +129,11 @@ const common = {
   dropIfExists: true,
   alterIfExists: true,
   notNullAddRequiresDefault: false,
-  tableConstraints: ["primaryKey", "unique"] as TableConstraintName[],
+  tableConstraints: [
+    "primaryKey",
+    "unique",
+    "foreignKey",
+  ] as TableConstraintName[],
   uniqueTypes: types,
   // PostgreSQL's VARCHAR limit; DuckDB and SQLite do not enforce lengths.
   maxStringLength: 10485760,
@@ -108,21 +144,37 @@ const common = {
   createIndexIfNotExists: true,
   dropIndexIfExists: true,
   dropIndexRequiresTable: false,
+  referentialActions: [
+    "NO ACTION",
+    "RESTRICT",
+    "CASCADE",
+    "SET NULL",
+    "SET DEFAULT",
+  ] as ReferentialAction[],
+  foreignKeyNames: true,
+  addColumnReferences: true,
+  caseInsensitiveKeys: true,
 };
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
     ...common,
     dialect: "duckdb",
-    operations: [...ddl, ...introspection],
-    addColumnOptions: ["nullable", "default"],
+    operations: [...ddlWithoutForeignKeyAlter, ...introspection],
+    // Only a sequence as a default generates IDs, and defaults are literals.
+    createColumnOptions: options.filter((o) => o !== "autoIncrement"),
+    addColumnOptions: ["nullable", "default", "collation"],
     // DuckDB parses DESC but stores the index without it.
     indexDescending: false,
+    referentialActions: ["NO ACTION", "RESTRICT"],
+    foreignKeyNames: false,
+    addColumnReferences: false,
+    caseInsensitiveKeys: false,
     partialIndex: false,
   }),
   postgres: capabilities({
     ...common,
     dialect: "postgres",
-    operations: [...ddl, ...introspection],
+    operations: [...ddl, ...introspection, "show_collations"],
     primaryKeyTypes: types.filter((t) => t !== "json"),
     uniqueTypes: types.filter((t) => t !== "json"),
     addColumnOptions: options,
@@ -130,19 +182,23 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [...ddl, "show_primary_key", "show_indexes"],
+    operations: [
+      ...ddlWithoutForeignKeyAlter,
+      ...tableIntrospection,
+      "show_collations",
+    ],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
     uniqueTypes: ["boolean", "int32", "int64", "float64", "string"],
-    addColumnOptions: ["nullable", "default"],
+    addColumnOptions: ["nullable", "default", "collation"],
     alterIfExists: false,
     notNullAddRequiresDefault: true,
   }),
   mysql: capabilities({
     ...common,
     dialect: "mysql",
-    operations: [...ddl, "show_primary_key", "show_indexes"],
+    operations: [...ddl, ...tableIntrospection, "show_collations"],
     types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
     primaryKeyTypes: [
       "boolean",
@@ -180,6 +236,8 @@ export const flavorCapabilities = Object.freeze({
     // utf8mb4 uses up to 4 bytes per character: 65535 per row, 3072 per key.
     maxStringLength: 16383,
     maxStringKeyLength: 768,
+    // InnoDB stores SET DEFAULT but then acts as NO ACTION.
+    referentialActions: ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"],
   }),
   awsTimestream: capabilities({
     dialect: "none",
@@ -203,12 +261,19 @@ export const flavorCapabilities = Object.freeze({
     createIndexIfNotExists: false,
     dropIndexIfExists: false,
     dropIndexRequiresTable: false,
+    referentialActions: [],
+    foreignKeyNames: false,
+    addColumnReferences: false,
+    caseInsensitiveKeys: false,
   }),
 });
 export class UnsupportedOperationError extends Error {
   readonly code = "unsupported_operation";
-  constructor(public readonly operation: string) {
-    super(`Unsupported operation, type or option: ${operation}`);
+  constructor(public readonly operation: string, hint?: string) {
+    super(
+      `Unsupported operation, type or option: ${operation}` +
+        (hint ? `. ${hint}` : "")
+    );
     this.name = "UnsupportedOperationError";
   }
 }

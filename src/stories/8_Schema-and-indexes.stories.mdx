@@ -36,7 +36,10 @@ return {
   database default.
 - `primaryKey`: makes a single column the primary key. For several columns, use
   [`.primaryKey([...])`](#primary-keys-and-unique-constraints).
+- `autoIncrement`: the database assigns the ID. Since version 0.17; see
+  [Automatic IDs](#automatic-ids).
 - `default`: a typed literal made with `L`.
+- `collation`: whether a text column [ignores case](#case-insensitive-text); since version 0.17.
 
 ### Column types
 
@@ -81,6 +84,48 @@ A default can only be a literal: `L.null()`, `L.boolean(value)`, `L.number(value
 - MySQL string defaults that contain a backslash are refused, because their meaning
   depends on `sql_mode`.
 
+### Case-insensitive text
+
+_Since version 0.17._
+
+Set `collation` to choose how a text column compares values. It applies to conditions,
+sorting, keys and indexes. This table refuses `Jakub@x.cz` next to `jakub@x.cz`:
+
+<CodePreview
+  code={`const table = Q.createTable('users')
+  .column('email', T.string({ length: 191 }), { collation: 'caseInsensitive' })
+  .column('token', T.string({ length: 64 }), { collation: 'caseSensitive' })
+  .unique(['email']);
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+  mysql: table.toSQL(Q.flavors.mysql),
+};`}
+/>
+
+Without it, the database decides. By default MySQL ignores both case and accents, the others
+neither. `caseInsensitive` ignores only case, so `a` and `á` stay different.
+
+- **SQLite and Cloudflare D1** ignore case only in A–Z. `É` and `é` stay different, also in a
+  unique key. If that matters, change the value to one case in your application before
+  saving it.
+- **PostgreSQL** needs a collation that is not built in. Create it once per database, before
+  the table; otherwise `CREATE TABLE` fails:
+
+  ```sql
+  CREATE COLLATION case_insensitive (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+  ```
+
+  PGlite accepts this locale but ignores it. Use `locale = '@colStrength=secondary'` there.
+- **PostgreSQL** refuses `ILIKE` on such a column, which is what a case-insensitive `Cond.like`
+  renders. It also refuses `LIKE` before version 18.
+- **MySQL** stores such a column as `utf8mb4`. Comparing it with a column that has another
+  collation can fail with "Illegal mix of collations".
+- **MySQL and PostgreSQL 18** need the same collation on both sides of a foreign key.
+- **DuckDB** ignores the collation in keys, so a `caseInsensitive` column in a primary, unique
+  or foreign key throws. `createIndex` does not know the column, so a unique index there
+  accepts both `a` and `A`.
+
 ## Primary keys and unique constraints
 
 _Since version 0.17. The `primaryKey` column option works in earlier versions too._
@@ -102,6 +147,91 @@ return {
 - Primary key columns are rendered `NOT NULL`. A column marked `nullable: true` or a
   second primary key is rejected.
 - Call `unique` again to add another constraint.
+
+## Automatic IDs
+
+_Since version 0.17._
+
+With `autoIncrement`, the database assigns the ID when an insert leaves it out.
+
+<CodePreview
+  code={`const table = Q.createTable('orders')
+  .column('id', T.int64(), { primaryKey: true, autoIncrement: true })
+  .column('note', T.string());
+return {
+  mysql: table.toSQL(Q.flavors.mysql),
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- The column must be `T.int32()` or `T.int64()`, have `primaryKey: true` itself, and have
+  no default.
+- You can still insert an explicit ID. MySQL and SQLite continue after the highest one.
+  **PostgreSQL does not**, so after importing rows with IDs, advance the sequence with
+  `setval`. Otherwise later inserts can fail on a duplicate key.
+- SQLite also assigns IDs to a plain integer primary key, but may reuse the ID of a deleted
+  last row. `autoIncrement` prevents that.
+- DuckDB has no automatic IDs and refuses the option.
+
+## Foreign keys
+
+_Since version 0.17._
+
+<CodePreview
+  code={`const table = Q.createTable('orders')
+  .column('tenant_id', T.int64())
+  .column('user_id', T.int64())
+  .foreignKey(['tenant_id', 'user_id'], {
+    name: 'orders_user_fk',
+    table: 'users',
+    columns: ['tenant_id', 'id'],
+    onDelete: 'CASCADE',
+  });
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- `name`, `onDelete` and `onUpdate` are optional. The actions are `NO ACTION`, `RESTRICT`,
+  `CASCADE`, `SET NULL` and `SET DEFAULT`. Set a `name` if you may want to drop the key later.
+- Define the columns first. List the referenced columns in the same order.
+- `SET NULL` on a column that cannot be null is rejected, because it could only fail.
+- Call `foreignKey` again to add another one.
+- `getTableNames` and `summarize` include the referenced tables.
+
+### Add or drop a foreign key
+
+<CodePreview
+  code={`const alter = Q.alterTable('orders');
+const added = alter.addForeignKey(['user_id'], {
+  name: 'orders_user_fk',
+  table: 'users',
+  columns: ['id'],
+});
+const dropped = alter.dropForeignKey('orders_user_fk');
+const newColumn = alter.addColumn('coupon_id', T.int64(), {
+  references: { table: 'coupons', column: 'id', onDelete: 'SET NULL' },
+});
+return {
+  postgres: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.postgres)),
+  mysql: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.mysql)),
+  sqlite: newColumn.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- **SQLite and Cloudflare D1** can add a foreign key only with a new column, which must
+  default to `NULL`. `addForeignKey` and `dropForeignKey` throw, because the table would
+  have to be rebuilt. The referenced table must be in the same schema.
+- **SQLite** enforces foreign keys only with `PRAGMA foreign_keys = ON`. D1 always does.
+- **MySQL** accepts `SET DEFAULT` but does not perform it, so ts-query refuses it there.
+- **DuckDB** supports foreign keys only in `createTable`, without a name and with
+  `NO ACTION` or `RESTRICT`.
+
+**Security:** PostgreSQL has no command only for foreign keys, so `dropForeignKey` drops
+any constraint with that name, including a primary key. If you accept these requests from
+a client, [authorize the name too](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).
 
 ## Change a table
 
@@ -207,17 +337,20 @@ accept these requests from a client,
 
 ## Inspect a schema
 
-These builders describe a question about the schema. PostgreSQL and DuckDB can render
-all of them as SQL. SQLite and MySQL can render `showPrimaryKey` and `showIndexes` only.
-These two are available since version 0.17.
+These builders describe a question about the schema. PostgreSQL can render all of them as
+SQL, and DuckDB all except `showCollations`. SQLite and MySQL can render all except `showSchemas`, since version
+0.17. `showPrimaryKey`, `showIndexes` and `showForeignKeys` are available since version 0.17
+on every database, and `showCollations` on all except DuckDB.
 
 <CodePreview
   code={`return {
   schemas: Q.showSchemas().toSQL(Q.flavors.postgres),
-  tables: Q.showTables({ schema: 'app' }).toSQL(Q.flavors.postgres),
+  tables: Q.showTables({ schema: 'app' }).toSQL(Q.flavors.mysql),
   columns: Q.showColumns('app.users').toSQL(Q.flavors.postgres),
   primaryKey: Q.showPrimaryKey('app.users').toSQL(Q.flavors.mysql),
   indexes: Q.showIndexes('app.users').toSQL(Q.flavors.duckdb),
+  foreignKeys: Q.showForeignKeys('app.orders').toSQL(Q.flavors.sqlite),
+  collations: Q.showCollations('app.users').toSQL(Q.flavors.mysql),
 };`}
 />
 
@@ -225,13 +358,27 @@ These two are available since version 0.17.
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `Q.showSchemas()`                  | `schema_name`                                                                                             |
 | `Q.showTables({ schema })`         | `table_schema`, `table_name`, `table_type`; includes views                                                |
-| `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`; ordered by position      |
+| `Q.showColumns(table)`             | `column_name`, `data_type`, `is_nullable`, `column_default`, `ordinal_position`, `is_auto_increment`; ordered by position |
 | `Q.describeTable(table)`           | The same as `showColumns`; it does not include indexes or constraints                                     |
 | `Q.showPrimaryKey(table)`          | `column_name`, `ordinal_position` (the position in the key, from 1); one row per key column, in key order |
 | `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
+| `Q.showForeignKeys(table)`         | `constraint_index`, `constraint_name`, `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`, `referenced_column_name`, `on_delete`, `on_update`; one row per key column |
+| `Q.showCollations(table)`          | `column_name`, `collation_name`, `is_case_insensitive`; one row per text column, ordered by position      |
 
 - Results cover the current database, and the current schema unless you name one.
   `showSchemas` lists every schema you can see in the database.
+- On MySQL, a schema is a database. On SQLite, it is an attached database and the default
+  is `main`. `showTables` fails there if the schema is not attached.
+- `data_type` on MySQL is the full type, such as `tinyint(1)` or `bigint unsigned`. On
+  SQLite it is the type as it was declared.
+- `column_default` is SQL text, such as `'new'` with its quotes. MySQL returns the bare
+  value, `new`.
+- `is_nullable` on SQLite is `YES` for most primary keys, because SQLite accepts `NULL` in
+  them. It is `NO` for `NOT NULL` columns, for a single `INTEGER` key and in
+  `WITHOUT ROWID` tables.
+- `is_auto_increment` is `YES` when the database assigns the ID of a row inserted without
+  one, otherwise `NO`. Since version 0.17. It also recognizes tables not made by ts-query:
+  PostgreSQL `serial`, a default from a sequence, and a plain SQLite `INTEGER PRIMARY KEY`.
 - `showPrimaryKey` returns no rows for a table without a primary key. Without a schema,
   SQLite searches all attached databases in its usual order.
 - `showIndexes` on PostgreSQL includes the indexes behind primary keys and unique
@@ -244,6 +391,12 @@ These two are available since version 0.17.
 - On SQLite, indexes behind primary keys and unique constraints have no `definition`. The
   `predicate` is the text after the first ` WHERE ` in the definition. If it cannot be found
   there, it is `NULL`, so check `definition` too.
+- In `showForeignKeys`, rows with the same `constraint_index` belong to one foreign key. The
+  number can change when keys are added or dropped. `constraint_name` is always `NULL` on
+  SQLite, which does not report it.
+- `showCollations` on SQLite and MySQL returns `is_case_insensitive` as `0` or `1`. SQLite
+  keeps the collation only in the `CREATE TABLE` text, so ts-query reads it from there. For
+  views, `collation_name` and `is_case_insensitive` are `NULL`.
 
 You don't have to render SQL. An application with its own list of tables can read the
 request and answer it directly:
@@ -261,7 +414,7 @@ return {
 
 Schema builders are stricter about names than queries are:
 
-- Tables can be `name` or `schema.name`. Columns, indexes and schema filters cannot
+- Tables can be `name` or `schema.name`. Columns, indexes, foreign keys and schema filters cannot
   contain a dot.
 - `*`, `@`, quotes and SQL punctuation are rejected.
 - Names are always quoted, so reserved words are safe.
