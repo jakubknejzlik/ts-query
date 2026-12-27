@@ -272,15 +272,22 @@ describe.each([
   });
 
   it("finds % and _ as they are typed", async () => {
-    const [row] = await rows();
-    await write(
-      buildRowUpdate("samples", db.columns, row!, { body: "100% wool_x! \\" })
-    );
+    const store = async (body: string) => {
+      const [row] = await rows();
+      const update = buildRowUpdate("samples", db.columns, row!, { body });
+      expect(await write(update)).toBe(true);
+    };
+    await store("100% wool_x! \\");
     const found = async (state: Partial<ViewState>) =>
       (await rows(state)).map(({ body }) => body);
     for (const search of ["100%", "L_X", "%", "!", "! \\"])
       expect(await found({ search }), search).toHaveLength(1);
     expect(await found({ search: "1%w" })).toEqual([]);
+    await store("C:\\dir");
+    for (const search of ["C:\\dir", "\\"])
+      expect(await found({ search }), search).toEqual(["C:\\dir"]);
+    await store("100%");
+    expect(await found({ search: "\\" })).toEqual([]);
     const startsWith = (value: string) => ({
       filters: [{ column: "body", operator: "startsWith" as const, value }],
     });

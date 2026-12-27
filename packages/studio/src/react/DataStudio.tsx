@@ -371,6 +371,9 @@ function Studio(props: DataStudioProps) {
         }
         action={denied ? undefined : "Try again"}
         onAction={reload}
+        // The database may not be able to sort by the type of this column.
+        other={view.sort && !schemaFailed ? "Clear sorting" : undefined}
+        onOther={() => change({ sort: null })}
       />
     );
   } else if (structure && columns) {
@@ -890,6 +893,8 @@ function Message(props: {
   text: string;
   action?: string;
   onAction?: () => void;
+  other?: string;
+  onOther?: () => void;
 }) {
   return (
     <div className="tsqs-message" role="status">
@@ -898,6 +903,11 @@ function Message(props: {
       {props.action && (
         <button type="button" className="tsqs-button" onClick={props.onAction}>
           {props.action}
+        </button>
+      )}
+      {props.other && (
+        <button type="button" className="tsqs-button" onClick={props.onOther}>
+          {props.other}
         </button>
       )}
     </div>

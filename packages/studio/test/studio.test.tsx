@@ -286,6 +286,22 @@ describe("DataStudio", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
+  it("lets the user take back a sorting that the database refuses", async () => {
+    const user = userEvent.setup();
+    const adapter = fakeAdapter({
+      selectRows: vi.fn(async ({ orderBy }) => {
+        if (orderBy[0]?.column === "name") throw new Error("cannot sort");
+        return people;
+      }),
+    });
+    render(<DataStudio adapter={adapter} defaultTable="people" />);
+    await screen.findByText("Person 1");
+    await user.click(screen.getByRole("button", { name: /^name/ }));
+    await screen.findByText("cannot sort");
+    await user.click(screen.getByRole("button", { name: "Clear sorting" }));
+    await screen.findByText("Person 1");
+  });
+
   it("opens the default table when the list of tables fails", async () => {
     const adapter = fakeAdapter({
       listTables: vi.fn(async () => {

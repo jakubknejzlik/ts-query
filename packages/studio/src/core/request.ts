@@ -64,7 +64,8 @@ function matchText(column: string, text: string, before: "" | "%"): Condition {
   return Cond.ilike(
     column,
     `${before}${escaped}%`,
-    escaped === text ? undefined : { escape: "!" }
+    // Without an escape character of its own, PostgreSQL and MySQL take `\`.
+    /[!%_\\]/.test(text) ? { escape: "!" } : undefined
   );
 }
 

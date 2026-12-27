@@ -782,7 +782,7 @@
   overflow-wrap: anywhere;
 }
 .tsqs .tsqs-message .tsqs-button {
-  margin-top: 16px;
+  margin: 16px 4px 0;
 }
 .tsqs .tsqs-skeleton > div {
   display: grid;
