@@ -366,6 +366,56 @@ describe.each(servers)("$name", (server: Server) => {
         expect(await db.query("PRAGMA foreign_key_check")).toEqual([]);
       });
     });
+
+  // SQLite and D1 have to rebuild the table instead.
+  describe.runIf(server.name === "PostgreSQL" || server.name === "MySQL")("a changed column", () => {
+    const create = migration("20260101090000_create_notes", [
+      Q.createTable("notes")
+        .column("id", T.int32(), { primaryKey: true, autoIncrement: true })
+        .column("text", T.string({ length: 5 }), { default: L.string("old") })
+        .column("points", T.int32(), { default: L.number(1) }),
+    ]);
+    const alter = (...definition: Parameters<ReturnType<typeof Q.alterTable>["alterColumn"]>) =>
+      migrate(db, [create, migration("20260102090000_alter_notes", [Q.alterTable("notes").alterColumn(...definition)])]);
+    const insert = (columns: string, values: string) => db.query(`INSERT INTO notes (${columns}) VALUES (${values})`);
+
+    beforeEach(async () => {
+      await migrate(db, [create]);
+      await insert("text", "'abcde'");
+    });
+
+    it("has the new type, nullability and default", async () => {
+      await alter("text", T.string({ length: 20 }), { nullable: false, default: L.string("a longer default") });
+      await insert("points", "2");
+      expect(await db.query("SELECT text FROM notes ORDER BY id")).toEqual([{ text: "abcde" }, { text: "a longer default" }]);
+      await expect(insert("text", "NULL")).rejects.toThrow(/null/i);
+    });
+
+    it("loses a default that is left out", async () => {
+      await alter("points", T.int32(), { nullable: true });
+      await insert("text", "'b'");
+      expect(await db.query("SELECT points FROM notes ORDER BY id")).toEqual([{ points: 1 }, { points: null }]);
+    });
+
+    it("keeps automatic IDs in a longer type", async () => {
+      await alter("id", T.int64(), { nullable: false, autoIncrement: true });
+      await insert("id, text", "3000000000, 'long'");
+      await insert("text", "'b'");
+      expect(await db.query("SELECT text FROM notes WHERE id > 1 ORDER BY text")).toEqual([{ text: "b" }, { text: "long" }]);
+    });
+
+    it.each([
+      ["a NULL does not fit", "points", T.int32(), { nullable: false }],
+      ["a text is too long", "text", T.string({ length: 3 }), { nullable: true }],
+    ] as const)("keeps the data and fails when %s", async (_, name, type, options) => {
+      await insert("text, points", "'x', NULL");
+      await expect(alter(name, type, options)).rejects.toThrow();
+      expect(await db.query("SELECT text, points FROM notes ORDER BY id")).toEqual([
+        { text: "abcde", points: 1 },
+        { text: "x", points: null },
+      ]);
+    });
+  });
 });
 
 describe("definitions", () => {
@@ -402,6 +452,7 @@ describe("definitions", () => {
         .foreignKey(["tenant_id"], { table: "tenants", columns: ["id"], name: "tenant_fk", onDelete: "CASCADE", onUpdate: "RESTRICT" }),
       autoIncrement: Q.createTable("logs").column("id", T.int64(), { primaryKey: true, autoIncrement: true }),
       dropColumn: Q.alterTable("customers").dropColumn("points"),
+      alterColumn: Q.alterTable("customers").alterColumn("email", T.string({ length: 100 }), { nullable: false, default: L.string("") }),
       renameColumn: Q.alterTable("customers").renameColumn("points", "score"),
       addForeignKey: Q.alterTable("orders").addForeignKey(["customer_id"], { table: "customers", columns: ["id"], name: "customer_fk" }),
       dropForeignKey: Q.alterTable("orders").dropForeignKey("customer_fk"),
@@ -422,6 +473,7 @@ describe("definitions", () => {
       {
         "addColumn": "410ce449cf1457f0",
         "addForeignKey": "1e2209ef86c546f1",
+        "alterColumn": "58af8225aba3a36f",
         "autoIncrement": "bedf5ec9512dea12",
         "createIndex": "c49f3e054dbd70f7",
         "createTable": "b947ce5f784e29dc",

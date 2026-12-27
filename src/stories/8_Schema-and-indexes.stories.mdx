@@ -248,6 +248,47 @@ Each `alterTable` builder makes exactly one change. Use another builder for the 
 
 `ifExists` refers to the table, not the column. Only PostgreSQL and DuckDB support it.
 
+### Change a column
+
+_Since version 0.18._
+
+`alterColumn` changes the type, nullability and default of an existing column on PostgreSQL
+and MySQL.
+
+<CodePreview
+  code={`const changes = [
+  Q.alterTable('events').alterColumn('label', T.string({ length: 200 }), {
+    nullable: false,
+    default: L.string(''),
+  }),
+  Q.alterTable('events').alterColumn('id', T.int64(), {
+    nullable: false,
+    autoIncrement: true,
+  }),
+];
+return {
+  postgres: changes.map((change) => change.toSQL(Q.flavors.postgres)),
+  mysql: changes.map((change) => change.toSQL(Q.flavors.mysql)),
+};`}
+/>
+
+**Pass the complete new definition**, not only what changes. A `default` or `collation` that
+you leave out is removed. `nullable` is required.
+
+- Keys, indexes and foreign keys stay. `alterColumn` cannot add or remove them.
+- A column with automatic IDs needs `autoIncrement: true`. Without it, MySQL stops assigning
+  IDs without an error, and PostgreSQL refuses the change. PostgreSQL also refuses it on a
+  column that has no automatic IDs yet.
+- **MySQL** also removes what ts-query cannot express, such as a column comment or
+  `ON UPDATE CURRENT_TIMESTAMP`.
+- The database converts the existing rows. `NULL` in a column that becomes required and text
+  that is too long fail on PostgreSQL, and on MySQL in its default strict mode. Rounding does not fail: a
+  `decimal` with fewer decimal places or a `timestamp` changed to `date` loses the rest.
+- **PostgreSQL** refuses a type change without an automatic conversion, such as text to a
+  number. Write that one in SQL with `USING`.
+- **SQLite, Cloudflare D1 and DuckDB** throw an `UnsupportedOperationError`. On SQLite and D1,
+  [rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1).
+
 ## Drop a table
 
 <CodePreview

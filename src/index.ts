@@ -93,6 +93,7 @@ export type {
   ColumnType,
   ColumnTypeName,
   ColumnOptions,
+  AlterColumnOptions,
   ColumnCollation,
   ColumnDefinition,
   DdlLiteral,

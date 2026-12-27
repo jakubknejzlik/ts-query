@@ -31,12 +31,13 @@ Schema builders are checked. The matrix shows what ts-query supports, which can 
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
 `showForeignKeys`, `showCollations`, string lengths, collations, automatic IDs, unique
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
-available since version 0.17.
+available since version 0.17, `alterColumn` since version 0.18.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
 | `CREATE TABLE`, `DROP TABLE`              | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | Add, drop, rename column                  | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| Change a column (`alterColumn`)           | No                  | Yes             | No                                        | Yes                                       | No         |
 | `IF [NOT] EXISTS` on create or drop table | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `ALTER TABLE IF EXISTS`                   | Yes                 | Yes             | No                                        | No                                        | No         |
 | Nullable                                  | Yes                 | Yes             | Yes; adding `NOT NULL` needs a non-null default | Yes                                       | No         |
@@ -122,8 +123,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
 - Check constraints, names for primary keys and unique constraints, and adding or dropping
   them on an existing table
 - `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
-- Other collations, creating the PostgreSQL one, and changing the collation of an existing column
-- Changing a column's type, several changes in one `ALTER TABLE`, and
+- Other collations and creating the PostgreSQL one
+- `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
 - Introspection for Timestream, and `showSchemas` for SQLite and MySQL
 - Raw types, expression defaults, and exact defaults for very large numbers
@@ -154,6 +155,13 @@ Database references:
   [defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html)
 
 ## Upgrade notes
+
+### 0.18.0
+
+This change affects TypeScript types only.
+
+- `AlterTableAction` and `DdlOperation` have the new member `alterColumn`. Handle it in
+  exhaustive `switch` statements.
 
 ### 0.17.0
 

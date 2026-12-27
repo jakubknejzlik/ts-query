@@ -1,5 +1,6 @@
 import { assertSerializationVersion } from "./deserialize";
 import {
+  alteredColumnDefinition,
   columnDefinition,
   columnNames,
   columnReference,
@@ -60,6 +61,15 @@ export function validateAction(value: any): void {
           isNonNull(value.column.options)
         );
       }
+      break;
+    case "alterColumn":
+      ddlObject(value, ["kind", "column"]);
+      ddlObject(value.column, ["name", "dataType", "options"]);
+      alteredColumnDefinition(
+        value.column.name,
+        value.column.dataType,
+        value.column.options
+      );
       break;
     case "dropColumn":
       ddlObject(value, ["kind", "name"]);

@@ -344,6 +344,8 @@ const columnCode = (
     object({
       nullable: maybe(options.nullable),
       primaryKey: maybe(options.primaryKey),
+      autoIncrement: maybe(options.autoIncrement),
+      collation: maybe(options.collation),
       default: options.default && literalCode(options.default),
       references,
     }),
@@ -410,6 +412,8 @@ function alterCode(query: AlterTable): string {
         )
       );
     }
+    case "alterColumn":
+      return call("alterColumn", ...columnCode(action.column));
     case "renameColumn":
       return call("renameColumn", quote(action.name), quote(action.newName));
     case "addForeignKey":

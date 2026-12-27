@@ -7,6 +7,7 @@ export type DdlOperation =
   | "addColumn"
   | "dropColumn"
   | "renameColumn"
+  | "alterColumn"
   | "create_index"
   | "drop_index"
   | "addForeignKey"
@@ -87,13 +88,16 @@ const ddl: DdlOperation[] = [
   "addColumn",
   "dropColumn",
   "renameColumn",
+  "alterColumn",
   "create_index",
   "drop_index",
   "addForeignKey",
   "dropForeignKey",
 ];
-const ddlWithoutForeignKeyAlter = ddl.filter(
-  (operation) => operation !== "addForeignKey" && operation !== "dropForeignKey"
+/** DuckDB and SQLite cannot redefine a column or change foreign keys. */
+const limitedAlterDdl = ddl.filter(
+  (operation) =>
+    !["alterColumn", "addForeignKey", "dropForeignKey"].includes(operation)
 );
 const introspection: IntrospectionOperation[] = [
   "show_schemas",
@@ -159,7 +163,7 @@ export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
     ...common,
     dialect: "duckdb",
-    operations: [...ddlWithoutForeignKeyAlter, ...introspection],
+    operations: [...limitedAlterDdl, ...introspection],
     // Only a sequence as a default generates IDs, and defaults are literals.
     createColumnOptions: options.filter((o) => o !== "autoIncrement"),
     addColumnOptions: ["nullable", "default", "collation"],
@@ -182,11 +186,7 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [
-      ...ddlWithoutForeignKeyAlter,
-      ...tableIntrospection,
-      "show_collations",
-    ],
+    operations: [...limitedAlterDdl, ...tableIntrospection, "show_collations"],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
