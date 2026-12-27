@@ -6,7 +6,7 @@ const story = (name: string) =>
 
 /** One cell of the grid, by row number and column name. */
 async function cell(page: Page, row: number, column: string) {
-  // The row actions come first, so more than one header means loaded columns.
+  // The checkboxes come first, so more than one header means loaded columns.
   await expect(page.getByRole("columnheader").nth(1)).toBeVisible();
   const headers = await page
     .getByRole("columnheader")
@@ -193,7 +193,66 @@ test("edits a row in the form and guards unsaved changes", async ({ page }) => {
   await expect(await cell(page, 1, "is_paid")).toHaveText("false");
 
   await page.getByRole("button", { name: /^audit_log/ }).click();
-  await expect(page.getByText("Read only: no primary key")).toBeVisible();
+  await expect(page.getByText("No primary key: rows cannot be edited")).toBeVisible();
+});
+
+test("adds a row, finds it and deletes it", async ({ page }) => {
+  await page.goto(story("playground"));
+  await expect(page.getByRole("button", { name: /^orders 1,240/ })).toBeVisible();
+  await page.getByRole("button", { name: "Add row" }).click();
+  const form = page.getByRole("complementary", { name: "New row" });
+  await form.getByLabel("customer_id", { exact: true }).fill("1");
+  // The database names the column that is missing.
+  await form.getByRole("button", { name: "Add row" }).click();
+  await expect(form.getByRole("alert")).toContainText("orders.total");
+  await form.getByLabel("total", { exact: true }).fill("77.5");
+  await form.getByLabel("is_paid").selectOption("true");
+  await form.getByLabel("carrier").selectOption("pickup");
+  await form.getByLabel("created_at", { exact: true }).fill("2027-01-01 10:00");
+  await form.getByRole("button", { name: "Add row" }).click();
+  await expect(page.getByText("Row added.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^orders 1,241/ })).toBeVisible();
+
+  await page.getByRole("button", { name: /^id/ }).click();
+  await page.getByRole("button", { name: /^id/ }).click();
+  await expect(await cell(page, 1, "id")).toHaveText("1241");
+  await expect(await cell(page, 1, "status")).toHaveText("new");
+  await expect(await cell(page, 1, "note")).toHaveText("NULL");
+  await page.getByLabel("Delete row 1", { exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Delete orders 1241?" });
+  await dialog.getByRole("button", { name: "Delete row" }).click();
+  await expect(page.getByText("Row deleted")).toBeVisible();
+  await expect(await cell(page, 1, "id")).toHaveText("1240");
+  await expect(page.getByRole("button", { name: /^orders 1,240/ })).toBeVisible();
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+});
+
+test("shows a value in full only where it is cut off", async ({ page }) => {
+  await page.goto(story("playground"));
+  const total = await cell(page, 1, "total");
+  await total.hover();
+  await expect(total).not.toHaveAttribute("title");
+  const metadata = await cell(page, 1, "metadata");
+  await metadata.hover();
+  await expect(metadata).toHaveAttribute("title", /^{.+}$/);
+});
+
+test("deletes the selected rows", async ({ page }) => {
+  await page.goto(story("playground"));
+  await page.getByLabel("Select row 2", { exact: true }).check();
+  await page.getByLabel("Select row 5", { exact: true }).click({
+    modifiers: ["Shift"],
+  });
+  await expect(page.getByText("4 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Delete rows" }).click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Delete 4 rows of orders?",
+  });
+  await dialog.getByRole("button", { name: "Delete 4 rows" }).click();
+  await expect(page.getByText("4 rows deleted")).toBeVisible();
+  await expect(await cell(page, 2, "id")).toHaveText("6");
+  await expect(page.getByRole("button", { name: /^orders 1,236/ })).toBeVisible();
+  await expect(page.getByText("4 selected")).toHaveCount(0);
 });
 
 test("builds a table, changes it and drops it again", async ({ page }) => {

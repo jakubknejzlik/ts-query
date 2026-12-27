@@ -14,10 +14,13 @@ export {
   readBooleans,
 } from "./columns.js";
 export {
+  buildRowDelete,
   buildRowUpdate,
   isEditable,
   rowProblem,
   parseCellValue,
+  toDeleteMutation,
+  toInsertMutation,
   toUpdateMutation,
   valueText,
   type ParsedValue,

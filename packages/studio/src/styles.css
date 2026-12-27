@@ -401,6 +401,8 @@
   background: var(--tsqs-side);
 }
 .tsqs .tsqs-scroll {
+  /* A focused control must not end up under the columns that stay in view. */
+  scroll-padding-inline: 48px 88px;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -435,13 +437,62 @@
 .tsqs .tsqs-table thead th[data-focused] {
   background: var(--tsqs-selected);
 }
-.tsqs .tsqs-table tr > :first-child {
-  width: 44px;
+/* Both stay in view when a wide table is scrolled to the side. */
+.tsqs .tsqs-table :is(.tsqs-row-select, .tsqs-row-actions) {
+  position: sticky;
+  z-index: 1;
+  width: 1px;
+}
+.tsqs .tsqs-table thead :is(.tsqs-row-select, .tsqs-row-actions) {
+  z-index: 2;
+}
+.tsqs .tsqs-table .tsqs-row-select {
+  left: 0;
+}
+.tsqs[data-narrow] .tsqs-table .tsqs-row-select {
+  left: auto;
+}
+.tsqs .tsqs-row-select label {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: var(--tsqs-row);
+}
+.tsqs .tsqs-row-select input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-table .tsqs-row-actions {
+  right: 0;
+  box-shadow: -1px 0 0 var(--tsqs-line);
+}
+.tsqs .tsqs-row-actions > div {
+  display: flex;
+  padding: 0 4px;
+}
+.tsqs .tsqs-row-actions button {
+  width: 34px;
+  height: var(--tsqs-row);
+  padding: 0;
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-row-delete:hover:not(:disabled) {
+  color: var(--tsqs-danger);
+}
+/* Selecting the row, or opening it, leads to the same on a phone. */
+.tsqs[data-narrow] .tsqs-button.tsqs-row-delete {
+  display: none;
+}
+.tsqs .tsqs-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .tsqs .tsqs-table tbody tr:hover td {
   background: var(--tsqs-hover);
 }
-.tsqs .tsqs-table tbody tr[data-open] td {
+.tsqs .tsqs-table tbody tr:is([data-open], [data-selected]) td {
   background: var(--tsqs-selected);
 }
 .tsqs .tsqs-table td > span {
@@ -464,14 +515,6 @@
 .tsqs [data-null] {
   color: var(--tsqs-muted);
   font-style: italic;
-}
-.tsqs .tsqs-button.tsqs-row-open {
-  display: flex;
-  width: 34px;
-  height: var(--tsqs-row);
-  margin: 0 auto;
-  padding: 0;
-  color: var(--tsqs-muted);
 }
 .tsqs .tsqs-head {
   display: flex;
@@ -498,12 +541,13 @@
   gap: 5px;
   font-weight: 600;
 }
-.tsqs th[data-kind="number"] .tsqs-head {
-  flex-direction: row-reverse;
-}
 .tsqs th[data-kind="number"] .tsqs-head-sort {
   align-items: flex-end;
-  padding: 0 12px 0 4px;
+}
+/* Numbers end below the name of the column, not below its filter. */
+.tsqs .tsqs-table td[data-kind="number"] > span,
+.tsqs .tsqs-table td[data-kind="number"] .tsqs-cell-editor input {
+  padding-right: 32px;
 }
 .tsqs .tsqs-button.tsqs-head-filter {
   flex: none;
@@ -533,6 +577,7 @@
   border-bottom: 1px solid var(--tsqs-line);
 }
 .tsqs .tsqs-panel h2 {
+  flex: 1;
   min-width: 0;
   font-size: 15px;
   font-weight: 600;

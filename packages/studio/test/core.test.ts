@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { Q } from "@jakub.knejzlik/ts-query";
 import {
   buildRowsRequest,
   buildRowUpdate,
@@ -577,10 +578,23 @@ describe("createSource", () => {
     });
 
     const columns = answer({
-      rows: [{ column_name: "id", data_type: "BIGINT", is_nullable: "NO" }],
+      rows: [
+        {
+          column_name: "id",
+          data_type: "BIGINT",
+          is_nullable: "NO",
+          is_auto_increment: "YES",
+        },
+      ],
     });
     expect(await columns.source.describeTable("orders", { signal })).toEqual([
-      { name: "id", type: "bigint", nullable: false, primaryKey: true },
+      {
+        name: "id",
+        type: "bigint",
+        nullable: false,
+        primaryKey: true,
+        autoIncrement: true,
+      },
     ]);
     expect(
       columns.execute.mock.calls.map(([query]) => query.toJSON())
@@ -596,6 +610,24 @@ describe("createSource", () => {
     await expect(source.updateRow(update)).rejects.toThrow(
       "2 rows were changed instead of one"
     );
+    await expect(source.deleteRow(update)).rejects.toThrow(
+      "2 rows were deleted instead of one"
+    );
+  });
+
+  it("deletes only a row that its key finds", async () => {
+    const { source, execute } = answer({ affectedRows: 1 });
+    const row = { table: "t", key: { id: 1 }, expected: { a: null } };
+    expect(await source.deleteRow(row)).toBe(true);
+    expect(execute.mock.lastCall![0].toSQL(Q.flavors.postgres)).toBe(
+      'DELETE FROM "t" WHERE "id" = 1 AND "a" IS NULL'
+    );
+    execute.mockClear();
+    await expect(source.deleteRow({ ...row, key: {} })).rejects.toThrow(
+      "needs a primary key"
+    );
+    await expect(source.insertRow("t", {})).rejects.toThrow("at least one value");
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("does not take an unclear answer for success", async () => {

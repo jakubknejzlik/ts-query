@@ -31,6 +31,11 @@ export interface RowsGridProps {
   /** Absent when the rows cannot be edited. */
   onSave?: SaveRow;
   onLost: CellEditorProps["onLost"];
+  /** Keys of the selected rows, see `rowKey`. */
+  selected: ReadonlySet<string>;
+  onSelect: (keys: string[], selected: boolean) => void;
+  /** Absent when the rows cannot be deleted. Then none can be selected. */
+  onDelete?: (row: StudioRow) => void;
 }
 
 /** The primary key as text, or `null` when it does not identify the row. */
@@ -79,6 +84,22 @@ export function RowsGrid(props: RowsGridProps) {
       return left.length === cells.length ? cells : left;
     });
   }, [rows, props.columns, props.hidden]);
+  const { selected, onSelect, onDelete } = props;
+  const keys = rows
+    .map((row) => rowKey(props.columns, row))
+    .filter((key) => key !== null);
+  const count = keys.filter((key) => selected.has(key)).length;
+  const lastSelected = useRef<string | null>(null);
+  /** With Shift, everything from the last clicked row gets the same state. */
+  const select = (key: string, on: boolean, range: boolean) => {
+    const from = range ? keys.indexOf(lastSelected.current ?? "") : -1;
+    const to = keys.indexOf(key);
+    onSelect(
+      from < 0 ? [key] : keys.slice(Math.min(from, to), Math.max(from, to) + 1),
+      on
+    );
+    lastSelected.current = key;
+  };
   const focused = useRef<HTMLTableCellElement>(null);
   useEffect(() => {
     focused.current?.scrollIntoView?.({ block: "nearest", inline: "center" });
@@ -88,7 +109,25 @@ export function RowsGrid(props: RowsGridProps) {
     <table className="tsqs-table" aria-busy={props.busy}>
       <thead>
         <tr>
-          <th scope="col" aria-label="Row actions" />
+          {onDelete && (
+            <th scope="col" className="tsqs-row-select" aria-label="Selection">
+              {keys.length > 0 && (
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all rows on this page"
+                    title="Select all rows on this page"
+                    checked={count === keys.length}
+                    ref={(input) => {
+                      if (input)
+                        input.indeterminate = count > 0 && count < keys.length;
+                    }}
+                    onChange={(event) => onSelect(keys, event.target.checked)}
+                  />
+                </label>
+              )}
+            </th>
+          )}
           {columns.map((column) => {
             const { name } = column;
             const kind = columnKind(column);
@@ -141,6 +180,11 @@ export function RowsGrid(props: RowsGridProps) {
               </th>
             );
           })}
+          <th
+            scope="col"
+            className="tsqs-row-actions"
+            aria-label="Row actions"
+          />
         </tr>
       </thead>
       <tbody>
@@ -150,18 +194,30 @@ export function RowsGrid(props: RowsGridProps) {
           const onSave = key === null ? undefined : props.onSave;
           const action = onSave ? "Edit row" : "Open row";
           return (
-            <tr key={key ?? index} data-open={open || undefined}>
-              <td>
-                <button
-                  type="button"
-                  className="tsqs-button tsqs-ghost tsqs-row-open"
-                  aria-label={`${action} ${index + 1}`}
-                  title={action}
-                  onClick={() => props.onOpenRow(row)}
-                >
-                  <Icon name={onSave ? "edit" : "open"} />
-                </button>
-              </td>
+            <tr
+              key={key ?? index}
+              data-open={open || undefined}
+              data-selected={(key !== null && selected.has(key)) || undefined}
+            >
+              {onDelete && (
+                <td className="tsqs-row-select">
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={`Select row ${index + 1}`}
+                      disabled={key === null}
+                      checked={key !== null && selected.has(key)}
+                      onChange={(event) =>
+                        select(
+                          key!,
+                          event.target.checked,
+                          (event.nativeEvent as MouseEvent).shiftKey
+                        )
+                      }
+                    />
+                  </label>
+                </td>
+              )}
               {columns.map((column) => {
                 const value = row[column.name];
                 const text = formatValue(value);
@@ -192,7 +248,16 @@ export function RowsGrid(props: RowsGridProps) {
                     data-null={
                       value === null || value === undefined || undefined
                     }
-                    title={text}
+                    // Only a value that is cut off needs to be shown in full.
+                    onMouseEnter={({ currentTarget: cell }) => {
+                      const shown = cell.firstElementChild!;
+                      if (
+                        text.length > 300 ||
+                        shown.scrollWidth > shown.clientWidth
+                      )
+                        cell.title = text;
+                      else cell.removeAttribute("title");
+                    }}
                     onDoubleClick={() =>
                       onSave &&
                       key !== null &&
@@ -210,6 +275,31 @@ export function RowsGrid(props: RowsGridProps) {
                   </td>
                 );
               })}
+              <td className="tsqs-row-actions">
+                <div>
+                  <button
+                    type="button"
+                    className="tsqs-button tsqs-ghost"
+                    aria-label={`${action} ${index + 1}`}
+                    title={action}
+                    onClick={() => props.onOpenRow(row)}
+                  >
+                    <Icon name={onSave ? "edit" : "open"} />
+                  </button>
+                  {onDelete && (
+                    <button
+                      type="button"
+                      className="tsqs-button tsqs-ghost tsqs-row-delete"
+                      aria-label={`Delete row ${index + 1}`}
+                      title="Delete row"
+                      disabled={key === null}
+                      onClick={() => onDelete(row)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  )}
+                </div>
+              </td>
             </tr>
           );
         })}

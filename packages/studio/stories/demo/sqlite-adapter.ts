@@ -28,7 +28,13 @@ export function sqliteAdapter(db: Database) {
       // What an API does: read the serialized statement, check it and run it.
       const { sql, bindings } = Q.deserialize(query.serialize(), {
         allowRaw: false,
-        allowedNodes: ["SelectQuery", "UpdateMutation", ...schemaNodeKinds],
+        allowedNodes: [
+          "SelectQuery",
+          "InsertMutation",
+          "UpdateMutation",
+          "DeleteMutation",
+          ...schemaNodeKinds,
+        ],
       }).toSQLWithBindings(Q.flavors.sqlite);
       const rows = db.selectObjects(sql, bindings as never);
       return { rows, affectedRows: db.changes() };
@@ -45,12 +51,16 @@ export function sqliteAdapter(db: Database) {
           .selectObjects("SELECT * FROM pragma_table_info(?) ORDER BY cid", [
             name,
           ])
-          .map((column) => ({
+          .map((column, _, rows) => ({
             name: String(column.name),
             type: String(column.type).toLowerCase(),
             values: allowedValues(sql, String(column.name)),
             nullable: !column.notnull && !column.pk,
             primaryKey: Boolean(column.pk),
+            // SQLite numbers rows only by a single key of this type.
+            autoIncrement:
+              column.pk === 1 && column.type === "INTEGER" &&
+              !rows.some((other) => other.pk === 2),
             default:
               column.dflt_value === null
                 ? undefined

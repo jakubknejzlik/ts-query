@@ -1,6 +1,6 @@
 # ts-query Studio
 
-A React component for browsing a SQL database, built on [ts-query](https://github.com/jakubknejzlik/ts-query): a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be edited in a cell or in a form, and tables, columns, indexes and foreign keys can be created, changed and dropped. It is only a frontend: it sends ts-query statements to your API.
+A React component for browsing a SQL database, built on [ts-query](https://github.com/jakubknejzlik/ts-query): a list of tables with their columns next to the rows of the open table, with sorting, filters, search and CSV export. Rows can be added, deleted, and edited in a cell or in a form, and tables, columns, indexes and foreign keys can be created, changed and dropped. It is only a frontend: it sends ts-query statements to your API.
 
 It needs ts-query 0.17 or newer. See the [documentation](https://jakubknejzlik.github.io/ts-query/?path=/docs/ts-query-studio-overview--docs) and the [live demo](https://jakubknejzlik.github.io/ts-query/?path=/story/ts-query-studio-demo--playground).
 

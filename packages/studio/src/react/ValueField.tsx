@@ -21,19 +21,22 @@ type FieldAttributes = Omit<
 
 export interface ValueFieldProps {
   column: StudioColumn;
-  /** The value as text. `null` stands for NULL. */
-  value: string | null;
+  /** The value as text. `null` stands for NULL, `undefined` for no value. */
+  value: string | null | undefined;
   /** Gets `null` only from a list, where NULL is one of the options. */
   onChange: (value: string | null) => void;
   /** Whether a list offers NULL. */
   nullable?: boolean;
+  /** What a list shows as its first option, which leaves the value out. */
+  unset?: { label: string; onPick: () => void };
   /** For the text field or the list, not for the controls next to it. */
   field: FieldAttributes;
   fieldRef?: RefCallback<HTMLElement>;
 }
 
 // An option cannot tell NULL from an empty text, so values get a prefix.
-const optionOf = (value: string | null) => (value === null ? "" : `=${value}`);
+const optionOf = (value: string | null | undefined) =>
+  value === undefined ? "unset" : value === null ? "" : `=${value}`;
 
 /**
  * The field that suits the type of a column: a list for an enum, the numeric
@@ -49,7 +52,7 @@ export function ValueField(props: ValueFieldProps) {
 
   if (values) {
     const { placeholder: _, readOnly, ...rest } = field;
-    const extra = [initial, value].filter((item) => item !== null);
+    const extra = [initial, value].filter((item) => typeof item === "string");
     return (
       <select
         {...(rest as object)}
@@ -57,9 +60,12 @@ export function ValueField(props: ValueFieldProps) {
         value={optionOf(value)}
         onChange={({ target }) => {
           // A list has no `readOnly` of its own.
-          if (!readOnly) onChange(target.value ? target.value.slice(1) : null);
+          if (readOnly) return;
+          if (target.value === "unset") props.unset?.onPick();
+          else onChange(target.value ? target.value.slice(1) : null);
         }}
       >
+        {props.unset && <option value="unset">{props.unset.label}</option>}
         {(props.nullable || value === null) && <option value="">NULL</option>}
         {[...new Set([...values, ...extra])].map((item) => (
           <option key={item} value={optionOf(item)}>

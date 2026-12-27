@@ -5,6 +5,7 @@ import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   RowsRequest,
+  RowDelete,
   RowUpdate,
   Source,
   StructureQuery,
@@ -382,17 +383,37 @@ describe("editing", () => {
       Object.assign(row, set);
       return true;
     });
+    const insertRow = vi.fn(async (_: string, values: StudioRow) => {
+      rows.push({ id: rows.length + 1, ...values });
+    });
+    const deleteRow = vi.fn(async ({ key, expected }: RowDelete) => {
+      const index = rows.findIndex((item) => item.id === key.id);
+      if (index < 0) return false;
+      for (const [name, value] of Object.entries(expected))
+        if ((rows[index]![name] ?? null) !== value) return false;
+      rows.splice(index, 1);
+      return true;
+    });
     const adapter = {
+      insertRow,
+      deleteRow,
       listTables: async () => [
         { name: "users" },
         { name: "log" },
         { name: "locked", readOnly: true },
       ],
       describeTable: async (table: string) => [
-        { name: "id", type: "integer", primaryKey: table !== "log" },
-        { name: "name", type: "text" },
+        {
+          name: "id",
+          type: "integer",
+          primaryKey: table !== "log",
+          autoIncrement: true,
+        },
+        { name: "name", type: "text", nullable: false },
         { name: "age", type: "integer" },
         { name: "note", type: "text", nullable: true },
+        { name: "state", type: "text", nullable: true, default: "'new'" },
+        { name: "active", type: "boolean", nullable: true, default: "true" },
         { name: "meta", type: "json", nullable: true },
       ],
       selectRows: vi.fn(async () => rows.map((row) => ({ ...row }))),
@@ -465,6 +486,161 @@ describe("editing", () => {
     await screen.findByText("Saved note");
     expect(rows[1]!.note).toBeNull();
     expect(updateRow).toHaveBeenCalledOnce();
+  });
+
+  it("adds a row with the values that were filled in", async () => {
+    const { user, adapter } = await setup();
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    const form = within(screen.getByRole("complementary", { name: "New row" }));
+    const field = (name: string) =>
+      form.getByLabelText<HTMLInputElement>(name, { exact: true });
+    const submit = form.getByRole<HTMLButtonElement>("button", { name: "Add row" });
+    expect(field("id").placeholder).toBe("Assigned by the database");
+    expect(field("name").placeholder).toBe("Required");
+    expect(field("note").placeholder).toBe("NULL");
+    expect(field("state").placeholder).toBe("Default: 'new'");
+    expect(submit.disabled).toBe(true);
+    await user.type(field("age"), "x");
+    expect(form.getByText("Enter a number")).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    // A cleared number is left out, a cleared text is an empty text.
+    await user.clear(field("age"));
+    expect(submit.disabled).toBe(true);
+    await user.type(field("name"), "Eva");
+    await user.type(field("note"), "n");
+    await user.clear(field("note"));
+    expect(form.getByText("Saved as an empty text")).toBeTruthy();
+    await user.click(form.getByLabelText("state is NULL"));
+    await user.click(submit);
+    await screen.findByText("Row added");
+    expect(adapter.insertRow).toHaveBeenCalledExactlyOnceWith("users", {
+      name: "Eva",
+      note: "",
+      state: null,
+    });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await screen.findByText("Eva");
+  });
+
+  it("picks a value or the default in the form for a new row", async () => {
+    const { user, adapter } = await setup("log");
+    // A table without a primary key takes new rows too.
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    const list = screen.getByLabelText("active");
+    expect(
+      within(list).getAllByRole("option").map((item) => item.textContent)
+    ).toEqual(["Default: true", "NULL", "true", "false"]);
+    await user.selectOptions(list, "NULL");
+    await user.selectOptions(list, "Default: true");
+    await user.selectOptions(list, "false");
+    const form = within(screen.getByRole("complementary"));
+    await user.click(form.getByRole("button", { name: "Add row" }));
+    await screen.findByText("Row added");
+    expect(adapter.insertRow).toHaveBeenCalledExactlyOnceWith("log", {
+      active: false,
+    });
+  });
+
+  it("keeps a refused new row and asks before it is dropped", async () => {
+    const { user, adapter } = await setup();
+    adapter.insertRow.mockRejectedValueOnce(new Error("name is missing"));
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    const form = within(screen.getByRole("complementary"));
+    await user.type(form.getByLabelText("age"), "5");
+    await user.click(form.getByRole("button", { name: "Add row" }));
+    await screen.findByText("Not added: name is missing");
+    expect(form.getByLabelText<HTMLInputElement>("age").value).toBe("5");
+    await user.click(screen.getByLabelText("Edit row 1"));
+    expect(screen.getByText("Discard the new row?")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByRole("complementary", { name: "Row" })).toBeTruthy();
+  });
+
+  it("deletes a row after a question", async () => {
+    const { user, adapter, rows } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    await user.click(screen.getByRole("button", { name: "Delete row" }));
+    let dialog = within(screen.getByRole("alertdialog", { name: "Delete users 1?" }));
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(adapter.deleteRow).not.toHaveBeenCalled();
+
+    // Somebody else changes the row meanwhile.
+    rows[0]!.name = "Anna";
+    await user.click(screen.getByRole("button", { name: "Delete row" }));
+    dialog = within(screen.getByRole("alertdialog"));
+    await user.click(dialog.getByRole("button", { name: "Delete row" }));
+    await dialog.findByText(
+      "Not deleted: the row has changed since it was loaded."
+    );
+    expect(rows).toHaveLength(2);
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Anna");
+    await user.click(screen.getByRole("button", { name: "Delete row" }));
+    dialog = within(screen.getByRole("alertdialog"));
+    await user.click(dialog.getByRole("button", { name: "Delete row" }));
+    await screen.findByText("Row deleted");
+    expect(rows.map((row) => row.id)).toEqual([2]);
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Anna")).toBeNull());
+  });
+
+  it("deletes the selected rows and keeps the ones that changed", async () => {
+    const { user, rows } = await setup();
+    await user.click(screen.getByLabelText("Select row 2"));
+    const all = screen.getByLabelText<HTMLInputElement>(
+      "Select all rows on this page"
+    );
+    expect(all.indeterminate).toBe(true);
+    screen.getByText("1 selected");
+    await user.click(all);
+    screen.getByText("2 selected");
+    await user.click(screen.getByLabelText("Edit row 1"));
+
+    rows[1]!.name = "Robert";
+    await user.click(screen.getByRole("button", { name: "Delete rows" }));
+    const dialog = within(
+      screen.getByRole("alertdialog", { name: "Delete 2 rows of users?" })
+    );
+    await user.click(dialog.getByRole("button", { name: "Delete 2 rows" }));
+    await dialog.findByText(
+      "Not deleted: 1 of 2 rows. The row has changed since it was loaded."
+    );
+    expect(rows.map((row) => row.id)).toEqual([2]);
+    // The form of a deleted row closes, and the other row stays selected.
+    expect(screen.queryByRole("complementary")).toBeNull();
+    screen.getByRole("alertdialog", { name: "Delete users 2?" });
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Robert");
+    screen.getByText("1 selected");
+    await user.click(screen.getByLabelText("Clear selection"));
+    expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
+  it("stops at once when deleting is not allowed", async () => {
+    const { user, adapter } = await setup();
+    adapter.deleteRow.mockRejectedValue(new AccessDeniedError());
+    await user.click(screen.getByLabelText("Select all rows on this page"));
+    await user.click(screen.getByRole("button", { name: "Delete rows" }));
+    await user.click(screen.getByRole("button", { name: "Delete 2 rows" }));
+    await screen.findByText(/^Not deleted: 2 of 2 rows. You do not have access/);
+    expect(adapter.deleteRow).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the selection when other rows are shown", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByLabelText("Select row 1"));
+    await user.type(screen.getByLabelText("Search rows"), "n");
+    expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
+  it("offers neither where the table cannot be changed", async () => {
+    const { user } = await setup("log");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await user.click(screen.getByLabelText("Open row 1"));
+    expect(screen.queryByRole("button", { name: "Delete row" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^locked/ }));
+    await screen.findByText("Ann");
+    expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
   });
 
   describe("a boolean", () => {
@@ -833,13 +1009,13 @@ describe("editing", () => {
     await user.dblClick(screen.getByText('{"a":1}'));
     expect(screen.getByRole("textbox", { name: "meta" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^log/ }));
-    await screen.findByText("Read only: no primary key");
+    await screen.findByText("No primary key: rows cannot be edited");
     await user.dblClick(await screen.findByText("Ann"));
     expect(screen.queryByRole("button", { name: "Save row" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "name" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /^locked/ }));
     await screen.findByLabelText("Open row 1");
-    expect(screen.queryByText(/^Read only/)).toBeNull();
+    expect(screen.queryByText(/^No primary key/)).toBeNull();
   });
 
   describe("with a slow backend", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessDeniedError,
+  buildRowDelete,
   buildRowUpdate,
   ManyRowsChangedError,
   type RowUpdate,
@@ -20,7 +21,15 @@ export interface Toast {
   undo?: () => void;
 }
 
+export interface RemoveResult {
+  deleted: StudioRow[];
+  kept: StudioRow[];
+  /** Why the first of the rows that were kept was not deleted. */
+  error: string | null;
+}
+
 const TOAST_TIME = 7000;
+const CHANGED = "the row has changed since it was loaded.";
 
 /** Says why a change was refused, to follow "Not saved: ". */
 export const describeFailure = (reason: unknown) =>
@@ -31,11 +40,11 @@ export const describeFailure = (reason: unknown) =>
 
 /**
  * Writes rows through the source and offers to take the last change back.
- * `onSettled` runs after every answer, with the values that were written.
+ * `onSettled` runs after every answer, with the update when one was written.
  */
 export function useRowWrites(
   source: Source,
-  onSettled: (update: RowUpdate, written: boolean) => void
+  onSettled: (table: string, written: RowUpdate | null) => void
 ) {
   const [toast, setToast] = useState<Toast | null>(null);
   // Problems stay until the user dismisses them, whatever is saved meanwhile.
@@ -65,22 +74,27 @@ export function useRowWrites(
 
   /** `done` is false when the change reached rows that it was not meant for. */
   const send = async (
-    update: RowUpdate
+    table: string,
+    write: () => Promise<boolean>,
+    update: RowUpdate | null = null
   ): Promise<{ error: string | null; done: boolean }> => {
     let error: string | null = null;
     let done = true;
     try {
-      if (!(await source.updateRow(update)))
-        error = "the row has changed since it was loaded.";
+      if (!(await write()))
+        error = CHANGED;
     } catch (reason) {
       done = false;
       if (reason instanceof ManyRowsChangedError)
-        warn(`Check table ${update.table}: ${reason.message}`);
+        warn(`Check table ${table}: ${reason.message}`);
       else error = describeFailure(reason);
     }
-    settled.current(update, error === null);
+    settled.current(table, error === null ? update : null);
     return { error, done };
   };
+
+  const change = (update: RowUpdate) =>
+    send(update.table, () => source.updateRow(update), update);
 
   const save = async (
     table: string,
@@ -90,7 +104,7 @@ export function useRowWrites(
   ): Promise<string | null> => {
     setToast(null);
     const names = Object.keys(set);
-    const { error, done } = await send(
+    const { error, done } = await change(
       buildRowUpdate(table, columns, row, set)
     );
     if (error) return error;
@@ -98,7 +112,7 @@ export function useRowWrites(
     const before = Object.fromEntries(names.map((name) => [name, row[name]]));
     const undo = async () => {
       setToast(null);
-      const undone = await send(
+      const undone = await change(
         buildRowUpdate(table, columns, { ...row, ...set }, before)
       );
       if (undone.error) warn(`Not undone: ${undone.error}`);
@@ -111,5 +125,75 @@ export function useRowWrites(
     return null;
   };
 
-  return { toast, dismiss, notify, warnings, warn, dismissWarning, save };
+  /**
+   * Deletes rows, each with a statement of its own, so that a row somebody has
+   * changed stays and one refused row does not keep the others.
+   */
+  const remove = async (
+    table: string,
+    columns: StudioColumn[],
+    rows: StudioRow[],
+    onProgress: (count: number) => void
+  ): Promise<RemoveResult> => {
+    setToast(null);
+    const deleted: StudioRow[] = [];
+    const kept: StudioRow[] = [];
+    let error: string | null = null;
+    for (const [index, row] of rows.entries()) {
+      onProgress(index);
+      try {
+        if (await source.deleteRow(buildRowDelete(table, columns, row))) {
+          deleted.push(row);
+          continue;
+        }
+        error ??= CHANGED;
+      } catch (reason) {
+        if (reason instanceof ManyRowsChangedError) {
+          // The key is not unique after all, so nothing else may be deleted.
+          warn(`Check table ${table}: ${reason.message}`);
+          deleted.push(row);
+          kept.push(...rows.slice(index + 1));
+          if (kept.length) error ??= "the primary key is not unique.";
+          break;
+        }
+        error ??= describeFailure(reason);
+        if (reason instanceof AccessDeniedError) {
+          kept.push(...rows.slice(index));
+          break;
+        }
+      }
+      kept.push(row);
+    }
+    settled.current(table, null);
+    if (deleted.length && !error)
+      notify(
+        deleted.length === 1 ? "Row deleted" : `${deleted.length} rows deleted`
+      );
+    return { deleted, kept, error };
+  };
+
+  /** Adds a row. Resolves to what went wrong, or `null`. */
+  const add = async (
+    table: string,
+    values: StudioRow
+  ): Promise<string | null> => {
+    setToast(null);
+    const { error } = await send(table, async () => {
+      await source.insertRow(table, values);
+      return true;
+    });
+    return error;
+  };
+
+  return {
+    toast,
+    dismiss,
+    notify,
+    warnings,
+    warn,
+    dismissWarning,
+    save,
+    remove,
+    add,
+  };
 }

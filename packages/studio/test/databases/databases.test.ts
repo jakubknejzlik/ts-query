@@ -6,6 +6,7 @@ import {
   addColumn,
   addForeignKey,
   buildRowsRequest,
+  buildRowDelete,
   buildRowUpdate,
   checkStructure,
   columnKind,
@@ -171,7 +172,13 @@ const overHttp = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 /** What an API does with a statement, after it has checked the user. */
 async function api(db: Database, body: string): Promise<QueryResult> {
   const query = Q.deserialize(body, {
-    allowedNodes: ["SelectQuery", "UpdateMutation", ...schemaNodeKinds],
+    allowedNodes: [
+      "SelectQuery",
+      "InsertMutation",
+      "UpdateMutation",
+      "DeleteMutation",
+      ...schemaNodeKinds,
+    ],
   });
   const { sql, bindings } = query.toSQLWithBindings(db.flavor);
   return db.run(sql, bindings);
@@ -401,6 +408,74 @@ describe.each([
       expect((await rows())[0]![name]).not.toEqual(mine.set[name]);
     }
   );
+
+  it("adds a row with every value and with only a few", async () => {
+    const before = await rows();
+    const typed = Object.assign(
+      {},
+      ...Object.entries(TYPED).map(([name, text]) => edited(name, text))
+    ) as StudioRow;
+    await source.insertRow("samples", { id: "9007199254740995", line: 1, ...typed });
+    await source.insertRow("samples", { id: 5, line: 1, name: "", day: null });
+    const after = await rows();
+    expect(after).toHaveLength(before.length + 2);
+    expect(after).toEqual(expect.arrayContaining(before));
+    const full = after.find((row) => row.id === "9007199254740995")!;
+    for (const [name, text] of Object.entries(TYPED)) {
+      const item = db.columns.find((other) => other.name === name)!;
+      const shown = valueText(item, full[name]);
+      if (name === "meta") expect(JSON.parse(shown)).toEqual(JSON.parse(text));
+      else if (name === "at") expect(shown).toContain("08:09:10.5");
+      else expect(shown).toBe(text);
+    }
+    const few = after.find((row) => String(row.id) === "5")!;
+    expect(few).toMatchObject({ name: "", day: null, qty: null, status: null });
+    // The same key again, and a missing name.
+    await expect(
+      source.insertRow("samples", { id: 5, line: 1, name: "again" })
+    ).rejects.toThrow();
+    await expect(source.insertRow("samples", { id: 6, line: 1 })).rejects.toThrow();
+    expect(await rows()).toEqual(after);
+  });
+
+  it("sees which columns number themselves and have a default", async () => {
+    const postgres = db.flavor === Q.flavors.postgres;
+    await db.run("DROP TABLE IF EXISTS numbered", []);
+    await db.run(
+      `CREATE TABLE numbered (id ${
+        postgres ? "serial" : "int AUTO_INCREMENT"
+      } PRIMARY KEY, state varchar(10) NOT NULL DEFAULT 'new', note text)`,
+      []
+    );
+    try {
+      const columns = await source.describeTable("numbered", { signal });
+      expect(columns.map((item) => item.autoIncrement)).toEqual([true, false, false]);
+      expect(columns[1]!.default).toContain("new");
+      await source.insertRow("numbered", { note: "a" });
+      const { rows: stored } = await db.run("SELECT * FROM numbered", []);
+      expect(stored).toEqual([{ id: 1, state: "new", note: "a" }]);
+    } finally {
+      await db.run("DROP TABLE numbered", []);
+    }
+  });
+
+  it("deletes one row, unless it has changed", async () => {
+    const before = await rows();
+    for (const row of before) {
+      const [first, ...rest] = await rows();
+      const seen = buildRowDelete("samples", db.columns, first!);
+      expect(first).toEqual(row);
+      const renamed = buildRowUpdate("samples", db.columns, first!, { name: "Zoe" });
+      expect(await write(renamed)).toBe(true);
+      expect(await source.deleteRow(seen)).toBe(false);
+      expect(await rows()).toHaveLength(rest.length + 1);
+      const [fresh] = await rows();
+      expect(
+        await source.deleteRow(buildRowDelete("samples", db.columns, fresh!))
+      ).toBe(true);
+      expect(await rows()).toEqual(rest);
+    }
+  });
 
   it("picks true, false and NULL of a boolean", async () => {
     const active = async () => (await rows())[0]!;
