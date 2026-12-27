@@ -158,7 +158,13 @@ Database references:
 
 ### 0.18.0
 
-This change affects TypeScript types only.
+This change affects results:
+
+- On PostgreSQL, `Q.showColumns` and `Q.describeTable` return the values of an enum in
+  `data_type`, such as `enum('new', 'paid')`. Before, it was `USER-DEFINED`. If you look for that
+  text to find enums, look for `enum(` instead.
+
+This change affects TypeScript types only:
 
 - `AlterTableAction` and `DdlOperation` have the new member `alterColumn`. Handle it in
   exhaustive `switch` statements.
