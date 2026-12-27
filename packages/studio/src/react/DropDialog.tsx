@@ -5,7 +5,6 @@ import {
   dropIndex,
   dropTable,
   emptyTable,
-  structureOptions,
   toCode,
   type Dialect,
   type StructureQuery,
@@ -30,7 +29,7 @@ export interface DropDialogProps {
   onClose: () => void;
 }
 
-function describe({ target, table, rowCount, dialect }: DropDialogProps) {
+function describe({ target, table, rowCount }: DropDialogProps) {
   const rows =
     rowCount === undefined
       ? "all its rows"
@@ -45,19 +44,13 @@ function describe({ target, table, rowCount, dialect }: DropDialogProps) {
         text: `This deletes the table with ${rows} and indexes. It cannot be undone.`,
         build: () => dropTable(table),
       };
-    case "rows": {
-      const options = structureOptions(dialect);
+    case "rows":
       return {
         what: "table",
         name: table,
-        text: `This deletes ${rows}. Its columns and indexes stay.${
-          options.truncate
-            ? ""
-            : " Foreign keys can delete rows of other tables with them."
-        } It cannot be undone.`,
-        build: () => emptyTable(table, options),
+        text: `This deletes ${rows}. Its columns and indexes stay. Foreign keys can delete rows of other tables with them. It cannot be undone.`,
+        build: () => emptyTable(table),
       };
-    }
     case "column":
       return {
         what: "column",

@@ -18,14 +18,12 @@ import {
   type DropTable,
   type FlavorCapabilities,
   type ReferentialAction,
-  type TruncateTable,
 } from "@jakub.knejzlik/ts-query";
 import { parseFilterValue } from "./columns.js";
 import { parseCellValue } from "./edit.js";
 import { filterCondition } from "./request.js";
 import type {
   Dialect,
-  EmptyTableQuery,
   StructureQuery,
   StudioColumn,
   StudioFilter,
@@ -112,7 +110,6 @@ export function structureOptions(dialect: Dialect | undefined) {
     columnReferences: known?.addColumnReferences ?? true,
     addForeignKey: can("addForeignKey"),
     dropForeignKey: can("dropForeignKey"),
-    truncate: can("truncate_table"),
   };
 }
 export type StructureOptions = ReturnType<typeof structureOptions>;
@@ -265,10 +262,8 @@ export const dropForeignKey = (table: string, name: string) =>
 export const dropIndex = (table: string, name: string): DropIndex =>
   Q.dropIndex(name, { on: table });
 export const dropTable = (table: string): DropTable => Q.dropTable(table);
-export const emptyTable = (
-  table: string,
-  { truncate }: Pick<StructureOptions, "truncate">
-): EmptyTableQuery => (truncate ? Q.truncateTable(table) : Q.delete(table));
+/** A `DELETE`, not a `TRUNCATE`: it gives the same result in every database. */
+export const emptyTable = (table: string): DeleteMutation => Q.delete(table);
 
 const TEXT_NEEDS_LENGTH = "Set the longest text first";
 const REASONS: [RegExp, string][] = [
@@ -476,9 +471,6 @@ export function toCode(query: StructureQuery): string {
         object({ on: maybe(index.getTableName()) })
       )
     );
-  } else if (kind === "truncate_table") {
-    const { tableName } = (query as TruncateTable).toJSON();
-    lines.push(call("Q.truncateTable", quote(tableName)));
   } else if (kind === "DeleteMutation") {
     const [table] = (query as DeleteMutation).getTableNames();
     lines.push(call("Q.delete", quote(table)));

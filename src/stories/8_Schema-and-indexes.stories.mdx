@@ -297,31 +297,17 @@ you leave out is removed. `nullable` is required.
 
 ## Empty a table
 
-_Since version 0.18._
+`Q.delete` without a condition deletes all rows and keeps the table.
 
-`truncateTable` deletes all rows and restarts automatic IDs. The table, its indexes and its
-constraints stay.
+<CodePreview code={`return Q.delete('events').toSQL(Q.flavors.postgres);`} />
 
-<CodePreview
-  code={`const truncate = Q.truncateTable('events');
-return {
-  postgres: truncate.toSQL(Q.flavors.postgres),
-  mysql: truncate.toSQL(Q.flavors.mysql),
-  duckdb: truncate.toSQL(Q.flavors.duckdb),
-};`}
-/>
-
-- **SQLite and Cloudflare D1** have no `TRUNCATE`, so ts-query throws an
-  `UnsupportedOperationError`. `Q.delete('events')` deletes all rows there, but IDs of an
-  `autoIncrement` column continue after the last one.
-- **PostgreSQL and MySQL** refuse it while another table has a foreign key to this one, even if
-  that table is empty. DuckDB refuses it only while rows are referenced. Use `Q.delete` instead,
-  or drop the foreign key first. There is no `CASCADE` option.
-- **MySQL** commits the open transaction, so it cannot be rolled back there.
-- `ON DELETE` triggers do not run.
-
-**Security:** `truncateTable` is a schema request, so `Q.deserialize` refuses it unless
-`allowedNodes` contains `truncate_table`. Allowing `DeleteMutation` does not allow it.
+- **Automatic IDs** continue after the last one. In SQLite, a table created without
+  `autoIncrement` starts from 1 again.
+- **Foreign keys** apply: `ON DELETE CASCADE` deletes rows of other tables too, and a row that
+  is still referenced otherwise stops the whole statement.
+- **ts-query has no `TRUNCATE`.** It is faster on very large tables, but SQLite does not have
+  it, PostgreSQL and MySQL refuse it for a table with a foreign key to it, and MySQL cannot
+  roll it back.
 
 ## Create an index
 

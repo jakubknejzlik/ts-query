@@ -4,7 +4,6 @@ import type { ColumnTypeName, ReferentialAction } from "./ddl-types";
 export type DdlOperation =
   | "create_table"
   | "drop_table"
-  | "truncate_table"
   | "addColumn"
   | "dropColumn"
   | "renameColumn"
@@ -86,7 +85,6 @@ const types: ColumnTypeName[] = [
 const ddl: DdlOperation[] = [
   "create_table",
   "drop_table",
-  "truncate_table",
   "addColumn",
   "dropColumn",
   "renameColumn",
@@ -188,11 +186,7 @@ export const flavorCapabilities = Object.freeze({
   sqlite: capabilities({
     ...common,
     dialect: "sqlite",
-    operations: [
-      ...limitedAlterDdl.filter((operation) => operation !== "truncate_table"),
-      ...tableIntrospection,
-      "show_collations",
-    ],
+    operations: [...limitedAlterDdl, ...tableIntrospection, "show_collations"],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],

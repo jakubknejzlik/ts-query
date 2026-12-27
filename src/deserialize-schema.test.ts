@@ -41,7 +41,6 @@ describe("Schema deserialization guard", () => {
   it.each([
     [Q.createTable("t").column("c", T.int32()), "create_table"],
     [Q.dropTable("t"), "drop_table"],
-    [Q.truncateTable("t"), "truncate_table"],
     [Q.alterTable("t").dropColumn("c"), "alter_table"],
     [Q.showSchemas(), "show_schemas"],
     [Q.showTables(), "show_tables"],
@@ -76,7 +75,6 @@ describe("Schema deserialization guard", () => {
     for (const node of [
       Q.createTable("t").column("c", T.int32()),
       Q.dropTable("t"),
-      Q.truncateTable("t"),
       Q.alterTable("t").dropColumn("c"),
       Q.showSchemas(),
       Q.showTables(),
@@ -161,7 +159,6 @@ describe("Schema deserialization guard", () => {
     }
     for (const node of [
       { ...Q.dropTable("t").toJSON(), extra: 1 },
-      { ...Q.truncateTable("t").toJSON(), cascade: true },
       {
         ...Q.alterTable("t").dropColumn("c").toJSON(),
         action: { kind: "dropColumn", name: "c", raw: "x" },

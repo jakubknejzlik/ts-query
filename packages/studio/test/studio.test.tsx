@@ -1401,13 +1401,9 @@ describe("structure", () => {
     expect(onTableChange).toHaveBeenLastCalledWith(null);
   });
 
-  it.each([
-    ["postgres", { type: "truncate_table", tableName: "people" }],
-    ["sqlite", { type: "DeleteMutation", where: [] }],
-  ] as const)("empties a table in %s and shows it empty", async (dialect, json) => {
+  it("empties a table and shows it empty", async () => {
     let emptied = false;
     const { user, changeStructure } = await setup({
-      dialect,
       selectRows: async () => (emptied ? [] : [{ id: 1, name: "Person 1" }]),
     });
     changeStructure.mockImplementation(async () => void (emptied = true));
@@ -1420,7 +1416,10 @@ describe("structure", () => {
     await user.type(dialog.getByRole("textbox"), "people");
     await user.click(empty);
     await screen.findByText("Emptied table people");
-    expect(sent(changeStructure)).toMatchObject(json);
+    expect(sent(changeStructure)).toMatchObject({
+      type: "DeleteMutation",
+      where: [],
+    });
     await user.click(button("Rows"));
     await screen.findByText("This table is empty");
   });

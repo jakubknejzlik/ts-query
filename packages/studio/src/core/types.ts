@@ -12,7 +12,6 @@ import type {
   ShowIndexes,
   ShowPrimaryKey,
   ShowTables,
-  TruncateTable,
   UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
 
@@ -155,10 +154,7 @@ export type StructureQuery =
   | AlterTable
   | CreateIndex
   | DropIndex
-  | EmptyTableQuery;
-
-/** Deletes all rows. It is a `DELETE` where the database has no `TRUNCATE`. */
-export type EmptyTableQuery = TruncateTable | DeleteMutation;
+  | DeleteMutation;
 
 /** Every ts-query statement Studio sends. */
 export type StudioQuery =

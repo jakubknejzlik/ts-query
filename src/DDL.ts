@@ -604,48 +604,6 @@ export class DropTable extends DdlNode {
     return new DropTable(node.tableName, { ifExists: node.ifExists });
   }
 }
-/** Deletes all rows and restarts automatic IDs. */
-export class TruncateTable extends DdlNode {
-  constructor(private readonly tableName: string) {
-    super();
-    ddlIdentifier(tableName, true);
-  }
-  clone(): TruncateTable {
-    return new TruncateTable(this.tableName);
-  }
-  getTableName(): string {
-    return this.tableName;
-  }
-  getTableNames(): string[] {
-    return [this.tableName];
-  }
-  getOperationType(): MetadataOperationType {
-    return MetadataOperationType.TRUNCATE_TABLE;
-  }
-  toJSON() {
-    return { type: OperationType.TRUNCATE_TABLE, tableName: this.tableName };
-  }
-  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
-    validateSchemaNode(this.toJSON());
-    requireOption(
-      flavor.capabilities?.dialect !== "sqlite",
-      "truncate_table",
-      "SQLite has no TRUNCATE; Q.delete(table) deletes all rows, but AUTOINCREMENT IDs continue"
-    );
-    const caps = requireCapability(flavor, "truncate_table");
-    return (
-      `TRUNCATE TABLE ${identifierSQL(this.tableName, caps)}` +
-      // MySQL always restarts the IDs, PostgreSQL only when asked.
-      (caps.dialect === "postgres" ? " RESTART IDENTITY" : "")
-    );
-  }
-  static fromJSON(node: any): TruncateTable {
-    validateSchemaNode(node);
-    if (node.type !== OperationType.TRUNCATE_TABLE)
-      invalidDdl("Expected TruncateTable");
-    return new TruncateTable(node.tableName);
-  }
-}
 export class AlterTable extends DdlNode {
   private readonly flag: boolean;
   private readonly action?: AlterTableAction;
