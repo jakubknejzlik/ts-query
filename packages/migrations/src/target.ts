@@ -9,6 +9,8 @@ export interface LedgerRow {
   applied_at: string | null;
 }
 
+export type NewLedgerRow = Pick<LedgerRow, "name" | "checksum">;
+
 /** One column, key or index, as text that can be compared. */
 export interface SchemaItem {
   table: string;
@@ -22,10 +24,11 @@ export interface Target {
   createLedger(): Promise<void>;
   readLedger(): Promise<LedgerRow[]>;
   /**
-   * Runs the statements and records the migration. When it fails, neither the
-   * statements nor the ledger row may stay, except for a schema change on MySQL.
+   * Runs the statements of one migration and records it, or only records several.
+   * When it fails, neither the statements nor any of the rows may stay, except for
+   * a schema change on MySQL.
    */
-  apply(row: Pick<LedgerRow, "name" | "checksum">, statements: readonly string[]): Promise<void>;
+  apply(rows: readonly NewLedgerRow[], statements: readonly string[]): Promise<void>;
   /** Keeps other runs out while `run` works, where the database can do it. */
   exclusively<T>(run: () => Promise<T>): Promise<T>;
   /** Everything but the ledger, sorted. */

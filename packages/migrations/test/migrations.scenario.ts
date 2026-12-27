@@ -5,6 +5,7 @@ import { d1Server, mysqlServer, postgresServer, sqliteServer, type Connection, t
 import { migrations as example } from "./example/index.js";
 import { baseline, migrate, migration, render, verify, type Migration } from "../src/index.js";
 import { checksum } from "../src/migration.js";
+import { definitions } from "../src/targets/sqlite-common.js";
 
 // `npm test` needs nothing installed, `npm run test:databases` adds the servers from compose.yaml.
 const servers = [sqliteServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer()] : [])];
@@ -94,33 +95,46 @@ describe.each(servers)("$name", (server: Server) => {
     const a = tags("20260103090000_create_tags", "label");
     const b = tags("20260104090000_create_tags", "color");
     await expect(verify({ create, base: [...main, b], migrations: [...main, a, b] })).rejects.toThrow(
-      /only after main: {2}tags: column color.*\n.*only from zero: {3}tags: column label/
+      /only after main: {2}tags: \w+ `?color.*\n.*only from zero: {3}tags: \w+ `?label/
     );
   });
 
-  it("verify compares defaults, keys and indexes", async () => {
-    const pair = (statement: (n: number) => Migration["statements"][number]) => {
-      const [a, b] = [1, 2].map((n) => migration(`2026010${n + 2}090000_change`, [statement(n)]));
-      return verify({ create, base: [...main, b!], migrations: [...main, a!, b!] });
-    };
-    const options = { primaryKey: true };
-    await expect(
-      pair((n) =>
-        Q.createTable("t").ifNotExists().column("id", T.int32(), options).column("n", T.int32(), { default: L.number(n) })
-      )
-    ).rejects.toThrow("depends on the order");
-    await expect(
-      pair((n) => {
-        const table = Q.createTable("t").ifNotExists().column("id", T.int32(), options).column("n", T.int32());
-        return n === 1 ? table.unique(["n"]) : table;
-      })
-    ).rejects.toThrow("depends on the order");
-    await expect(
-      pair(
-        (n) =>
-          `CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY, o INT, CONSTRAINT o_fk FOREIGN KEY (o) REFERENCES orders (id)${n === 1 ? " ON DELETE CASCADE" : ""})`
-      )
-    ).rejects.toThrow("depends on the order");
+  const id = { primaryKey: true };
+  const table = (columns: string) => `CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY, ${columns})`;
+  const collation = { SQLite: "NOCASE", D1: "NOCASE", PostgreSQL: '"C"', MySQL: "utf8mb4_bin" }[server.name];
+  const differences: Record<string, (first: boolean) => Migration["statements"][number]> = {
+    default: (first) =>
+      Q.createTable("t").ifNotExists().column("id", T.int32(), id).column("n", T.int32(), { default: L.number(first ? 1 : 2) }),
+    unique: (first) => {
+      const created = Q.createTable("t").ifNotExists().column("id", T.int32(), id).column("n", T.int32());
+      return first ? created.unique(["n"]) : created;
+    },
+    "foreign key": (first) =>
+      Q.createTable("t")
+        .ifNotExists()
+        .column("id", T.int32(), id)
+        .foreignKey(["id"], { table: "orders", columns: ["id"], name: "t_fk", ...(first && { onDelete: "CASCADE" }) }),
+    "automatic ID": (first) =>
+      Q.createTable("t").ifNotExists().column("id", T.int32(), { primaryKey: true, autoIncrement: first }),
+    collation: (first) => table(`n VARCHAR(10)${first ? ` COLLATE ${collation}` : ""}`),
+    "generated column": (first) => table(`n INT GENERATED ALWAYS AS (id + ${first ? 1 : 2}) STORED`),
+    check: (first) => table(`n INT, CONSTRAINT n_check CHECK (n > ${first ? 1 : 2})`),
+  };
+  it.each(Object.keys(differences))("verify sees a different %s", async (kind) => {
+    const a = migration("20260103090000_change", [differences[kind]!(true)]);
+    const b = migration("20260104090000_change", [differences[kind]!(false)]);
+    await expect(verify({ create, base: [...main, b], migrations: [...main, a, b] })).rejects.toThrow(
+      "depends on the order"
+    );
+  });
+
+  it("verify ignores the order in which columns were added", async () => {
+    const other = addColumn("20260105090000_add_customer_level", "customers", "level");
+    await verify({ create, base: [...main, other], migrations: [...main, branchA, other] });
+  });
+
+  it("verify refuses a database that is not empty", async () => {
+    await expect(verify({ create: () => db, base: main, migrations: main })).rejects.toThrow("new empty database");
   });
 
   it("verify runs new migrations on the rows that main already has", async () => {
@@ -144,6 +158,21 @@ describe.each(servers)("$name", (server: Server) => {
     await baseline(db, main);
     expect(await migrate(db, [...main, branchA])).toEqual([branchA.key]);
     await expect(baseline(db, main)).rejects.toMatchObject({ code: "not_empty" });
+  });
+
+  it("records the whole baseline or nothing", async () => {
+    // A ledger that refuses the second migration stands in for a run that dies in the middle.
+    await db.query(
+      `CREATE TABLE _migrations (name VARCHAR(255) PRIMARY KEY, checksum CHAR(64) NOT NULL, applied_at VARCHAR(30), CHECK (name <> '${orders.key}'))`
+    );
+    for (const m of main) for (const sql of render(m, flavor)) await db.query(sql);
+    await expect(baseline(db, main)).rejects.toThrow();
+    expect(await ledger(db)).toEqual([]);
+  });
+
+  it("refuses a baseline for a database without tables", async () => {
+    await expect(baseline(db, main)).rejects.toMatchObject({ code: "empty" });
+    expect(await migrate(db, main)).toEqual(main.map((m) => m.key));
   });
 
   it("does not mistake a new rendering of ts-query for an edited migration", async () => {
@@ -235,6 +264,13 @@ describe.each(servers)("$name", (server: Server) => {
       await expect(migrate(db, [...main, half])).rejects.toMatchObject({ code: "failed" });
       expect(await tables(db)).toEqual(["customers", "orders"]);
       expect(await ledger(db)).toEqual(main.map((m) => m.key));
+    });
+
+  if (server.name === "PostgreSQL")
+    it("names the migration that lost the connection", async () => {
+      const lost = migration("20260105090000_lost", ["SELECT pg_terminate_backend(pg_backend_pid())"]);
+      await expect(migrate(db, [...main, lost])).rejects.toMatchObject({ code: "failed", key: lost.key });
+      expect(await ledger(await database.connect())).toEqual(main.map((m) => m.key));
     });
 
   if (server.name === "MySQL") {
@@ -356,6 +392,21 @@ describe("definitions", () => {
       insert: Q.insert("customers").values([{ id: 1, email: "a@example.com" }]),
       update: Q.update("customers").set({ points: 1 }).where(Cond.equal("id", 1)),
       delete: Q.delete("customers").where(Cond.equal("id", 1)),
+      keysAndTypes: Q.createTable("app.members")
+        .ifNotExists()
+        .column("tenant_id", T.int64())
+        .column("code", T.string({ length: 20 }), { collation: "caseInsensitive" })
+        .column("price", T.decimal(10, 2), { nullable: true, default: L.null() })
+        .primaryKey(["tenant_id", "code"])
+        .unique(["tenant_id", "price"])
+        .foreignKey(["tenant_id"], { table: "tenants", columns: ["id"], name: "tenant_fk", onDelete: "CASCADE", onUpdate: "RESTRICT" }),
+      autoIncrement: Q.createTable("logs").column("id", T.int64(), { primaryKey: true, autoIncrement: true }),
+      dropColumn: Q.alterTable("customers").dropColumn("points"),
+      renameColumn: Q.alterTable("customers").renameColumn("points", "score"),
+      addForeignKey: Q.alterTable("orders").addForeignKey(["customer_id"], { table: "customers", columns: ["id"], name: "customer_fk" }),
+      dropForeignKey: Q.alterTable("orders").dropForeignKey("customer_fk"),
+      partialIndex: Q.createIndex("open_orders").on("orders").column("created_at", "DESC").where(Cond.null("closed_at")),
+      dropIndex: Q.dropIndex("open_orders", { on: "orders" }),
       custom: "SELECT 1",
     };
     expect(
@@ -370,15 +421,31 @@ describe("definitions", () => {
     ).toMatchInlineSnapshot(`
       {
         "addColumn": "410ce449cf1457f0",
+        "addForeignKey": "1e2209ef86c546f1",
+        "autoIncrement": "bedf5ec9512dea12",
         "createIndex": "c49f3e054dbd70f7",
         "createTable": "b947ce5f784e29dc",
         "custom": "a1879c30e1b528c8",
         "delete": "ff0d8cb2edca7bea",
+        "dropColumn": "e5aca0d306699b68",
+        "dropForeignKey": "f8d4efd4975206d1",
+        "dropIndex": "d3786cbc8b18579d",
         "dropTable": "0f58abddbb5d5b43",
         "insert": "3160058be7d4e963",
+        "keysAndTypes": "3ab89a9493c10fc3",
+        "partialIndex": "94a7fc3b67dd5fe5",
+        "renameColumn": "6c2e8fac2aee0816",
         "update": "4daca1553dfcb441",
       }
     `);
+  });
+
+  it("splits the text of a SQLite table into its definitions", () => {
+    expect(
+      definitions(
+        "CREATE TABLE \"a(,\" (id INTEGER PRIMARY KEY, -- it's, (a note\n n DECIMAL(10, 2) DEFAULT ',)', [x,y] INT, CHECK (n IN (1, 2))) STRICT"
+      )
+    ).toEqual(["id INTEGER PRIMARY KEY", "-- it's, (a note\n n DECIMAL(10, 2) DEFAULT ',)'", "[x,y] INT", "CHECK (n IN (1, 2))", "STRICT"]);
   });
 
   it("shows the SQL of a migration for a review", () => {

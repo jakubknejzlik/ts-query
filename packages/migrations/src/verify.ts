@@ -13,20 +13,32 @@ export interface VerifyOptions<T extends Target> {
   seed?: (target: T) => Promise<unknown>;
 }
 
+const NOT_NEW = "`create` must return a new empty database each time";
+async function assertNew(target: Target) {
+  await target.createLedger();
+  if ((await target.readLedger()).length) throw new Error(NOT_NEW);
+}
+
+const lines = (schema: SchemaItem[]) => schema.map(({ table, kind, item }) => `${table}: ${kind} ${item}`);
+
 /**
  * The check for CI. Builds one database from zero and one the way production
  * gets there, and throws when a migration fails or the schemas differ.
  */
 export async function verify<T extends Target>({ create, base, migrations, seed }: VerifyOptions<T>): Promise<void> {
   const production = await create();
+  const untouched = lines(await production.readSchema());
+  await assertNew(production);
   await migrate(production, base);
   await seed?.(production);
   await migrate(production, migrations);
 
   const fromZero = await create();
+  await assertNew(fromZero);
+  // Something may already be there, such as the tables of an extension, but the same both times.
+  if (lines(await fromZero.readSchema()).join() !== untouched.join()) throw new Error(NOT_NEW);
   await migrate(fromZero, migrations);
 
-  const lines = (schema: SchemaItem[]) => schema.map(({ table, kind, item }) => `${table}: ${kind} ${item}`);
   const a = lines(await production.readSchema());
   const b = lines(await fromZero.readSchema());
   const only = (from: string[], other: string[]) => from.filter((line) => !other.includes(line));

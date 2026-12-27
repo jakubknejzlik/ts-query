@@ -52,7 +52,7 @@ export const sqliteServer: Server = {
 
 /** The local D1 of Miniflare, which `wrangler dev` uses too. */
 export function d1Server(): Server {
-  const names = Array.from({ length: 100 }, (_, i) => `DB${i}`);
+  const names = Array.from({ length: 150 }, (_, i) => `DB${i}`);
   const miniflare = new Miniflare({
     workers: [
       {
@@ -97,6 +97,8 @@ export function postgresServer(url = "postgres://postgres:migrations@127.0.0.1:5
       return {
         async connect() {
           const db = new pg.Client({ connectionString: `${url}/${name}` });
+          // A killed connection also emits an event, which would end the process without a listener.
+          db.on("error", () => {});
           await db.connect();
           open.push(db);
           return { ...postgres(db), query: async (sql) => (await db.query(sql)).rows };

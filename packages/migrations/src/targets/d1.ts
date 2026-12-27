@@ -1,6 +1,6 @@
 import { Q } from "@jakub.knejzlik/ts-query";
-import { INSERT_LEDGER, now, READ_LEDGER, type LedgerRow, type SchemaItem, type Target } from "../target.js";
-import { SQLITE_LEDGER, SQLITE_SCHEMA } from "./sqlite-common.js";
+import { INSERT_LEDGER, now, READ_LEDGER, type LedgerRow, type Target } from "../target.js";
+import { SQLITE_LEDGER, SQLITE_SCHEMA, sqliteSchema, type SQLiteObject } from "./sqlite-common.js";
 
 /** The part of a D1 binding that migrations use. */
 export interface D1Like {
@@ -17,13 +17,13 @@ export const d1 = (db: D1Like): Target => ({
   flavor: Q.flavors.sqlite,
   createLedger: async () => void (await db.prepare(SQLITE_LEDGER).run()),
   readLedger: async () => (await db.prepare(READ_LEDGER).all()).results as LedgerRow[],
-  readSchema: async () => (await db.prepare(SQLITE_SCHEMA).all()).results as SchemaItem[],
+  readSchema: async () => sqliteSchema((await db.prepare(SQLITE_SCHEMA).all()).results as SQLiteObject[]),
   // D1 has no lock. The ledger row goes first, so the slower of two runs fails before it changes anything.
   exclusively: (run) => run(),
   // D1 refuses BEGIN and COMMIT. A batch is its only transaction.
-  apply: async ({ name, checksum }, statements) =>
+  apply: async (rows, statements) =>
     void (await db.batch([
-      db.prepare(INSERT_LEDGER).bind(name, checksum, now()),
+      ...rows.map((row) => db.prepare(INSERT_LEDGER).bind(row.name, row.checksum, now())),
       ...statements.map((statement) => db.prepare(statement)),
     ])),
 });

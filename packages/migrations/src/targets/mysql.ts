@@ -20,7 +20,8 @@ const DATA_ONLY = /^\s*(insert|update|delete|replace)\b/i;
 const LOCK = "SHA1(CONCAT(DATABASE(), '._migrations'))";
 const SCHEMA = `
   SELECT table_name AS \`table\`, 'column' AS kind,
-      CONCAT(column_name, ' ', column_type, ' nullable=', is_nullable, ' default=', IFNULL(column_default, '-'), ' ', extra) AS item
+      CONCAT(column_name, ' ', column_type, ' nullable=', is_nullable, ' default=', IFNULL(column_default, '-'), ' ', extra,
+        ' collation=', IFNULL(collation_name, '-'), ' generated=', IFNULL(generation_expression, '-')) AS item
     FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name <> '_migrations'
   UNION ALL
   SELECT table_name, 'index', CONCAT(index_name, ' ', seq_in_index, ' ', IFNULL(column_name, expression), ' ', IFNULL(sub_part, '-'),
@@ -33,6 +34,12 @@ const SCHEMA = `
     JOIN information_schema.referential_constraints r
       ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name
     WHERE k.table_schema = DATABASE() AND k.referenced_table_name IS NOT NULL
+  UNION ALL
+  SELECT t.table_name, 'check', CONCAT(c.constraint_name, ' ', c.check_clause)
+    FROM information_schema.check_constraints c
+    JOIN information_schema.table_constraints t
+      ON t.constraint_schema = c.constraint_schema AND t.constraint_name = c.constraint_name
+    WHERE t.table_schema = DATABASE() AND t.table_name <> '_migrations'
   ORDER BY 1, 2, 3`;
 
 /** Needs a single connection, not a pool, because the lock and the transaction belong to a connection. */
@@ -51,8 +58,10 @@ export function mysql(db: MySQLLike, { lockTimeout = 60 }: MySQLOptions = {}): T
       // Losing the connection releases the lock too, and must not hide the original error.
       return run().finally(() => db.query(`SELECT RELEASE_LOCK(${LOCK})`).catch(() => {}));
     },
-    async apply({ name, checksum }, statements) {
-      const record = (at: string | null) => db.execute(INSERT_LEDGER, [name, checksum, at]);
+    async apply(rows, statements) {
+      const record = async (at: string | null) => {
+        for (const row of rows) await db.execute(INSERT_LEDGER, [row.name, row.checksum, at]);
+      };
       if (statements.every((statement) => DATA_ONLY.test(statement))) {
         await db.beginTransaction();
         try {
@@ -68,7 +77,8 @@ export function mysql(db: MySQLLike, { lockTimeout = 60 }: MySQLOptions = {}): T
       // MySQL commits before and after every schema change, so a transaction would
       // only pretend to work. A single statement is either done or not done at all.
       const [statement, ...rest] = statements;
-      if (statement === undefined || rest.length)
+      const [row] = rows;
+      if (!statement || !row || rest.length)
         throw new Error("on MySQL a schema change must be the only statement of its migration");
       await record(null);
       try {
@@ -76,10 +86,10 @@ export function mysql(db: MySQLLike, { lockTimeout = 60 }: MySQLOptions = {}): T
       } catch (error) {
         // The server refused the statement, so nothing changed and it can run again.
         // After a lost connection this delete fails too and the row stays unfinished.
-        await db.execute("DELETE FROM _migrations WHERE name = ?", [name]).catch(() => {});
+        await db.execute("DELETE FROM _migrations WHERE name = ?", [row.name]).catch(() => {});
         throw error;
       }
-      await db.execute("UPDATE _migrations SET applied_at = ? WHERE name = ?", [now(), name]);
+      await db.execute("UPDATE _migrations SET applied_at = ? WHERE name = ?", [now(), row.name]);
     },
   };
 }

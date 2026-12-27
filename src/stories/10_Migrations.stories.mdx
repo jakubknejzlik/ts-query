@@ -54,7 +54,7 @@ await migrate(d1(env.DB), migrations);
 | Database | Import | Argument |
 | --- | --- | --- |
 | Cloudflare D1 | `d1` from `/d1` | The binding |
-| SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite` |
+| SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite`, with a [`timeout`](#two-runs-at-the-same-time) |
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
 | MySQL | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
 
@@ -67,6 +67,7 @@ The package has no drivers of its own. Run migrations before the new version of 
 - **Do not import anything from the application** and do not compute values such as the current time. Shared constants and table definitions change later, and the old migration would change with them.
 - **Leave out `ifNotExists` and `ifExists`.** The ledger already prevents a second run. These options hide a conflict between two branches instead of reporting it.
 - **The previous version of the application runs against the new schema** for a moment, and for longer after the application is rolled back. Add first, switch the application, and remove the old column in a later release.
+- **Going back to an older version** of the application does not take migrations back. The older version does not know the newest migrations, so its `migrate` stops with `missing`. Deploy it without the migration step, or revert the application code and keep the migration files.
 
 ## The ledger
 
@@ -79,9 +80,10 @@ The table `_migrations` has a row for each applied migration: its `name`, the `c
 | `code` | What it means | What to do |
 | --- | --- | --- |
 | `changed` | An applied migration was edited | Restore it and write a new migration |
-| `missing` | An applied migration was deleted or renamed, or the database belongs to another branch | Restore it, or use a separate database for each branch |
+| `missing` | An applied migration was deleted or renamed, the database belongs to another branch, or an older version of the application is being deployed | Restore it, use a separate database for each branch, or [skip the migration step](#write-a-migration) |
 | `unfinished` | A MySQL run was interrupted | See [MySQL](#mysql) |
 | `duplicate` | Two migrations in the list have the same key | Change one of them |
+| `not_empty`, `empty` | The database cannot get a [baseline](#start-in-an-existing-project) | Use `migrate` |
 | `failed` | The database refused a statement. The original error is in `cause` | See [below](#when-a-migration-fails-in-the-middle) |
 
 ## Check in CI
@@ -101,14 +103,26 @@ await verify({
 });
 ```
 
-`base` are the migrations of the main branch. In CI, check them out next to the code:
+`base` are the migrations that production already has. On a pull request they come from the main branch. After a push to main they come from the commit before the push, otherwise main would be compared with itself. In GitHub Actions, check them out next to the code:
 
-```bash
-git fetch origin main
-git worktree add --detach .main origin/main
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- run: git worktree add --detach .main "$BASE"
+  env:
+    BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 ```
 
-The check fails when a migration of main was edited, when a new migration fails on the rows from `seed`, and when the schemas differ. It compares columns, keys and indexes, on SQLite and D1 also views and triggers. It does not see `CHECK` on SQLite, D1 and MySQL, or views and triggers on PostgreSQL and MySQL. Use the same database engine and version as production.
+The check fails when a migration from `base` was edited, when a new migration fails on the rows from `seed`, when `create` returns a database that was already used, and when the schemas differ. It compares:
+
+| | Compared | Not compared |
+| --- | --- | --- |
+| SQLite, D1 | Everything in the text of tables, indexes, views and triggers | |
+| PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Views, triggers, functions, types, sequences, definitions of custom collations |
+| MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Views, triggers, routines, options of the table |
+
+Use the same database engine and version as production.
 
 ## Order and parallel branches
 
@@ -153,6 +167,8 @@ If the connection is lost in between, the row stays and every further run stops.
 
 PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
 
+`node:sqlite` does not wait for another process by default and fails with `database is locked`. Open the database with a timeout: `new DatabaseSync(file, { timeout: 5000 })`.
+
 ## Rebuilding a table on SQLite and D1
 
 SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied. **If another table refers to it with `ON DELETE CASCADE` or `SET NULL`, dropping the old table deletes those rows or clears their references, and the migration succeeds.** Switching foreign key checks off does not prevent it on D1. Details are in [issue 53](https://github.com/jakubknejzlik/ts-query/issues/53).
@@ -193,4 +209,4 @@ Write a first migration that creates the current schema and compare its result w
 await baseline(d1(env.DB), [initialSchema]);
 ```
 
-`baseline` refuses a database that already has rows in the ledger. New databases run the same migration normally.
+`baseline` records all migrations or none. It refuses a database that has rows in the ledger, and one without tables. New databases run the same migration normally.

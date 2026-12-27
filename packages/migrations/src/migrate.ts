@@ -1,7 +1,7 @@
 import { checksum, render, type Migration } from "./migration.js";
 import type { Target } from "./target.js";
 
-export type MigrationErrorCode = "duplicate" | "changed" | "missing" | "unfinished" | "not_empty" | "failed";
+export type MigrationErrorCode = "duplicate" | "changed" | "missing" | "unfinished" | "not_empty" | "empty" | "failed";
 
 const messages: Record<MigrationErrorCode, string> = {
   duplicate: "is in the list twice",
@@ -9,6 +9,7 @@ const messages: Record<MigrationErrorCode, string> = {
   missing: "was applied to this database, but is not in the list",
   unfinished: "was interrupted. Check the database, then set applied_at in _migrations or delete the row",
   not_empty: "is already in the ledger, so this database cannot get a baseline",
+  empty: "cannot be a baseline, because the database has no tables. Run `migrate` instead",
   failed: "failed",
 };
 
@@ -65,7 +66,7 @@ export async function migrate(target: Target, list: readonly Migration[]): Promi
     const applied: string[] = [];
     for (const { key, row, sql } of pending) {
       try {
-        await target.apply(row, sql);
+        await target.apply([row], sql);
         applied.push(key);
       } catch (cause) {
         // Without a lock (SQLite, D1) another run may have been faster.
@@ -91,6 +92,10 @@ export async function baseline(target: Target, list: readonly Migration[]): Prom
   await target.exclusively(async () => {
     const [first] = await target.readLedger();
     if (first) throw new MigrationError("not_empty", first.name);
-    for (const { row } of migrations) await target.apply(row, []);
+    const [oldest] = migrations;
+    if (!oldest) return;
+    if (!(await target.readSchema()).length) throw new MigrationError("empty", oldest.key);
+    // All rows at once: after a half-recorded baseline, `migrate` would run the rest on real data.
+    await target.apply(migrations.map((m) => m.row), []);
   });
 }

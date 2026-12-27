@@ -10,7 +10,8 @@ const LOCK = "hashtext(current_schema() || '._migrations')";
 const SCHEMA = `
   SELECT table_name::text AS "table", 'column' AS kind,
       column_name || ' ' || format_type(a.atttypid, a.atttypmod) || ' nullable=' || is_nullable
-        || ' default=' || coalesce(column_default, '-') || ' identity=' || coalesce(identity_generation, '-') AS item
+        || ' default=' || coalesce(column_default, '-') || ' identity=' || coalesce(identity_generation, '-')
+        || ' collation=' || coalesce(collation_name, '-') || ' generated=' || coalesce(generation_expression, '-') AS item
     FROM information_schema.columns
     JOIN pg_attribute a ON a.attrelid = format('%I.%I', table_schema, table_name)::regclass AND a.attname = column_name
     WHERE table_schema = current_schema() AND table_name <> '_migrations'
@@ -28,7 +29,8 @@ export function postgres(db: PostgresLike): Target {
   if ("totalCount" in db) throw new TypeError("Migrations need a single client, not a pool. Use `await pool.connect()`");
   const exclusively = async <T>(run: () => Promise<T>) => {
     await db.query(`SELECT pg_advisory_lock(${LOCK})`);
-    return run().finally(() => db.query(`SELECT pg_advisory_unlock(${LOCK})`));
+    // Losing the connection releases the lock too, and must not hide the original error.
+    return run().finally(() => db.query(`SELECT pg_advisory_unlock(${LOCK})`).catch(() => {}));
   };
   return {
     flavor: Q.flavors.postgres,
@@ -42,10 +44,15 @@ export function postgres(db: PostgresLike): Target {
     readLedger: async () => (await db.query(READ_LEDGER)).rows,
     readSchema: async () => (await db.query(SCHEMA)).rows,
     exclusively,
-    async apply({ name, checksum }, statements) {
+    async apply(rows, statements) {
       await db.query("BEGIN");
       try {
-        await db.query("INSERT INTO _migrations (name, checksum, applied_at) VALUES ($1, $2, $3)", [name, checksum, now()]);
+        for (const row of rows)
+          await db.query("INSERT INTO _migrations (name, checksum, applied_at) VALUES ($1, $2, $3)", [
+            row.name,
+            row.checksum,
+            now(),
+          ]);
         for (const statement of statements) await db.query(statement);
         await db.query("COMMIT");
       } catch (error) {
