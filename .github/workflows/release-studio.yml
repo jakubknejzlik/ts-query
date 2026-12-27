@@ -1,0 +1,41 @@
+name: Release Studio
+
+# Tags that start with "v" release ts-query itself, see main.yml.
+on:
+  push:
+    tags:
+      - studio-v*
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/studio.yml
+
+  publish-npm:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+      - name: Compare the tag with the version
+        run: test "$GITHUB_REF_NAME" = "studio-v$(node -p 'require("./packages/studio/package.json").version')"
+      - run: npm ci
+      - run: npm run build
+      - run: npm ci
+        working-directory: packages/studio
+      - run: npm run build
+        working-directory: packages/studio
+      - run: node test/package.mjs
+        working-directory: packages/studio
+      - run: npm publish --access public --provenance
+        working-directory: packages/studio
