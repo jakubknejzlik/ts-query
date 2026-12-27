@@ -119,8 +119,8 @@ The check fails when a migration from `base` was edited, when a new migration fa
 | | Compared | Not compared |
 | --- | --- | --- |
 | SQLite, D1 | Everything in the text of tables, indexes, views and triggers | |
-| PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Views, triggers, functions, types, sequences, definitions of custom collations |
-| MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Views, triggers, routines, options of the table |
+| PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Tables outside the current schema, views, triggers, functions, types, sequences, definitions of custom collations |
+| MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
 
 Use the same database engine and version as production.
 
@@ -209,4 +209,4 @@ Write a first migration that creates the current schema and compare its result w
 await baseline(d1(env.DB), [initialSchema]);
 ```
 
-`baseline` records all migrations or none. It refuses a database that has rows in the ledger, and one without tables. New databases run the same migration normally.
+`baseline` records all migrations or none. It refuses a database that has rows in the ledger, and one without tables. On PostgreSQL it looks only at the current schema, so when your tables are in another one, set `search_path` first. New databases run the same migration normally.
