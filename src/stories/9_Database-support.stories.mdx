@@ -159,6 +159,12 @@ Database references:
 
 ### 0.18.0
 
+This change affects results:
+
+- On PostgreSQL, `Q.showColumns` and `Q.describeTable` return the values of an enum in
+  `data_type`, such as `enum('new', 'paid')`. Before, it was `USER-DEFINED`. If you look for that
+  text to find enums, look for `enum(` instead.
+
 These changes affect TypeScript types only. Handle the new members in exhaustive `switch`
 statements.
 

@@ -33,8 +33,8 @@ export interface StudioColumn {
   /** Overrides the kind derived from `type`. */
   kind?: ColumnKind;
   /**
-   * The values the user can pick, in this order, for example of an enum in
-   * PostgreSQL. Read from `type` when it lists them, as in `enum('new','paid')`.
+   * The values the user can pick, in this order. Read from `type` when it lists
+   * them, as in `enum('new','paid')`.
    */
   values?: string[];
   nullable?: boolean;

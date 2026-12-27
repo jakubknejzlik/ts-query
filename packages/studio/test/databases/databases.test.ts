@@ -95,7 +95,7 @@ async function openPostgres(): Promise<Database> {
       column("day", "date"),
       column("at", "timestamp with time zone"),
       column("meta", "jsonb"),
-      column("status", "sample_status", { kind: "text" }),
+      column("status", "enum('new', 'Paid', 'it''s', 'a\\b', '')"),
       column("ref", "uuid"),
     ],
     async reset() {
@@ -496,13 +496,7 @@ describe.each([
   });
 
   it("picks and filters by the values of an enum", async () => {
-    const described = await source.describeTable("samples", { signal });
-    const columns = described.map((item) =>
-      // PostgreSQL does not list them, so the adapter has to.
-      item.name === "status" && !columnValues(item)
-        ? { ...item, values: ["new", "Paid", "it's", "a\\b", ""] }
-        : item
-    );
+    const columns = await source.describeTable("samples", { signal });
     const status = columns.find(({ name }) => name === "status")!;
     const values = columnValues(status)!;
     expect(values).toEqual(["new", "Paid", "it's", "a\\b", ""]);
@@ -561,10 +555,7 @@ describe.each([
         primaryKey,
       }));
     expect(facts(columns)).toEqual(facts(db.columns));
-    // PostgreSQL prints an enum as USER-DEFINED.
-    const kinds = (all: StudioColumn[]) =>
-      all.filter(({ name }) => name !== "status").map(columnKind);
-    expect(kinds(columns)).toEqual(kinds(db.columns));
+    expect(columns.map(columnKind)).toEqual(db.columns.map(columnKind));
   });
 
   it("creates, changes and drops structure", async () => {
