@@ -162,6 +162,20 @@ These changes affect results:
   every unit. Before, `day` and `year` had the opposite sign. If you use them, swap the two
   dates to keep your results. `hour`, `minute` and `second` returned a difference in years
   and now return the correct unit.
+- `Fn.divide` keeps the decimal part of two integers on PostgreSQL, SQLite and Timestream, as
+  it already did on MySQL and DuckDB. Before, `7 / 2` was `3`. PostgreSQL drivers usually return
+  the result as a string, such as `'3.5000000000000000'`. `Fn.priceCurrentAndPreviousDiffField`
+  changes the same way. To keep whole numbers, write the division with `Q.raw()`.
+- `Fn.year` and `Fn.month` return a number on SQLite and PostgreSQL. Before, SQLite returned
+  text such as `'01'`, and PostgreSQL drivers usually returned a string. Replace comparisons with
+  text, such as `Cond.equal(Fn.month('date'), '01')`, with a number. On SQLite, joining them with
+  `Fn.concat` now gives `2026-1` instead of `2026-01`, as on the other databases.
+- On SQLite, `Fn.year`, `Fn.month` and the `year` and `day` units of `Fn.dateDiff` read the date
+  as it is stored. Before, they converted it from UTC to the timezone of the process. Nothing
+  changes if the process runs in UTC, as on Cloudflare D1. To keep the conversion, use
+  `Q.raw("CAST(strftime('%Y', created_at, 'localtime') AS INTEGER)")`.
+- If you made a PostgreSQL index on `EXTRACT(YEAR FROM ...)` for `Fn.year` or `Fn.month`,
+  recreate it on `CAST(EXTRACT(YEAR FROM ...) AS INTEGER)`, or it will not be used.
 - `Q.insert(...).values(rows)` matches values to columns by name. Before, a row with its keys
   in a different order was stored in the wrong columns. A row with missing or extra columns
   now throws an error.

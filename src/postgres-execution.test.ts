@@ -599,7 +599,7 @@ describe("PostgreSQL inline and bound execution (#21)", () => {
             .from("t")
             .field(Fn.year("created_at"), "year")
             .orderBy("ordinal"),
-        expected: [{ year: "2024" }, { year: "2024" }, { year: "2024" }],
+        expected: [{ year: 2024 }, { year: 2024 }, { year: 2024 }],
       },
       {
         name: "DATEADD interval operand",

@@ -42,6 +42,11 @@ Perform basic arithmetic operations like addition, subtraction, multiplication, 
 
 <QueryPreview code={`Fn.divide('column1', 'column2');`} />
 
+The result keeps the decimal part, also for two integers: `7 / 2` is `3.5`. This applies on
+every database since version 0.17. Earlier versions
+[return `3` on some of them](?path=/docs/9-database-support--docs#0170). For a whole number,
+use `Q.raw()` with the function of your database, such as `FLOOR`.
+
 ### Aggregate Functions
 
 Compute a single result from a set of input values:
@@ -95,6 +100,13 @@ Manipulate and format date values:
 **Month**
 
 <QueryPreview code={`Fn.month('created_at');`} />
+
+Both return a number, so January is `1`, and read the date as it is stored, without a timezone
+conversion. The exception is a PostgreSQL or DuckDB `TIMESTAMPTZ` column, which the database
+reads in the timezone of the connection.
+
+On SQLite and PostgreSQL this applies since version 0.17. Earlier versions
+[return text](?path=/docs/9-database-support--docs#0170).
 
 **DateDiff**
 
@@ -155,15 +167,13 @@ This is the goal, and not every function meets it yet.
 ### Known differences
 
 These were found by running the functions on MySQL 8.4, PostgreSQL, DuckDB and SQLite.
-Amazon Timestream was not checked.
+Amazon Timestream was not checked; its rendering follows the AWS documentation.
 
 | Function | Difference |
 | --- | --- |
-| `Fn.divide` with two integers | `7 / 2` is `3.5` on MySQL and DuckDB, but `3` on PostgreSQL and SQLite |
+| `Fn.divide` precision | `1 / 3` has 4 decimal places on MySQL, and 16 or more on the other databases |
 | `Fn.divide` by zero | `NULL` on MySQL and SQLite, infinity on DuckDB, an error on PostgreSQL |
-| `Fn.priceCurrentAndPreviousDiffField` with integers | Loses the decimal part on PostgreSQL and SQLite, like `Fn.divide` |
 | `Fn.concat` with a `NULL` | The result is `NULL` on MySQL; the other databases skip the `NULL` |
-| `Fn.year`, `Fn.month` | SQLite returns text, such as `'01'`, so comparing it with a number does not match. It also converts the date from UTC to the local timezone first |
 | `Fn.dateAdd` with months or years | When the day does not exist, SQLite moves into the next month: January 31 plus one month is March 3, not February 28 |
 | `Fn.substring` with a start below 1 | Start `0` returns an empty text on MySQL. A negative start counts from the end, except on PostgreSQL |
 

@@ -150,24 +150,24 @@ describe("SQLiteFlavor", () => {
   describe("YEAR function", () => {
     it("should convert YEAR to strftime syntax", () => {
       const result = Fn.year("created_at").toSQL(flavor);
-      expect(result).toEqual("strftime('%Y', `created_at`, 'localtime')");
+      expect(result).toEqual("CAST(strftime('%Y', `created_at`) AS INTEGER)");
     });
 
     it("should work with nested expressions", () => {
       const result = Fn.sum(Fn.year("date")).toSQL(flavor);
-      expect(result).toEqual("SUM(strftime('%Y', `date`, 'localtime'))");
+      expect(result).toEqual("SUM(CAST(strftime('%Y', `date`) AS INTEGER))");
     });
   });
 
   describe("MONTH function", () => {
     it("should convert MONTH to strftime syntax", () => {
       const result = Fn.month("created_at").toSQL(flavor);
-      expect(result).toEqual("strftime('%m', `created_at`, 'localtime')");
+      expect(result).toEqual("CAST(strftime('%m', `created_at`) AS INTEGER)");
     });
 
     it("should work with nested expressions", () => {
       const result = Fn.sum(Fn.month("date")).toSQL(flavor);
-      expect(result).toEqual("SUM(strftime('%m', `date`, 'localtime'))");
+      expect(result).toEqual("SUM(CAST(strftime('%m', `date`) AS INTEGER))");
     });
   });
 
@@ -236,7 +236,7 @@ describe("SQLiteFlavor", () => {
         Q.S`N/A`
       ).toSQL(flavor);
       expect(result).toEqual(
-        "IFNULL(CONCAT(strftime('%Y', `date`, 'localtime'),'-',strftime('%m', `date`, 'localtime')),'N/A')"
+        "IFNULL(CONCAT(CAST(strftime('%Y', `date`) AS INTEGER),'-',CAST(strftime('%m', `date`) AS INTEGER)),'N/A')"
       );
     });
 
@@ -301,7 +301,7 @@ describe("SQLiteFlavor", () => {
         .groupBy("year");
 
       const sql = query.toSQL(flavor);
-      expect(sql).toContain("strftime('%Y', `created_at`, 'localtime')");
+      expect(sql).toContain("CAST(strftime('%Y', `created_at`) AS INTEGER)");
       expect(sql).toContain("SUM(`amount`)");
     });
 
@@ -327,7 +327,7 @@ describe("SQLiteFlavor", () => {
         .addField(Fn.if(Cond.lessThan("foo", 5), "foo", "blah"), "blah")
         .from("table");
       expect(query.toSQL(flavor)).toEqual(
-        "SELECT strftime('%m', `date`, 'localtime') AS `month`, strftime('%Y', `date`, 'localtime') AS `year`, IIF(`foo` < 5, `foo`, `blah`) AS `blah` FROM `table`"
+        "SELECT CAST(strftime('%m', `date`) AS INTEGER) AS `month`, CAST(strftime('%Y', `date`) AS INTEGER) AS `year`, IIF(`foo` < 5, `foo`, `blah`) AS `blah` FROM `table`"
       );
     });
   });

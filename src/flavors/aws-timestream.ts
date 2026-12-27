@@ -26,6 +26,7 @@ export class AWSTimestreamFlavor extends DefaultFlavor {
 
   protected columnQuotes = `"`;
   protected stringQuotes = `'`;
+  protected integerDivision = true;
   escapeValue(value: ExpressionValue): string {
     if (value instanceof Date) {
       const formatted = this.formatDateValue(value);
