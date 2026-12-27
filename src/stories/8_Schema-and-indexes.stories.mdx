@@ -295,6 +295,34 @@ you leave out is removed. `nullable` is required.
   code={`return Q.dropTable('events', { ifExists: true }).toSQL(Q.flavors.postgres);`}
 />
 
+## Empty a table
+
+_Since version 0.18._
+
+`truncateTable` deletes all rows and restarts automatic IDs. The table, its indexes and its
+constraints stay.
+
+<CodePreview
+  code={`const truncate = Q.truncateTable('events');
+return {
+  postgres: truncate.toSQL(Q.flavors.postgres),
+  mysql: truncate.toSQL(Q.flavors.mysql),
+  duckdb: truncate.toSQL(Q.flavors.duckdb),
+};`}
+/>
+
+- **SQLite and Cloudflare D1** have no `TRUNCATE`, so ts-query throws an
+  `UnsupportedOperationError`. `Q.delete('events')` deletes all rows there, but IDs of an
+  `autoIncrement` column continue after the last one.
+- **PostgreSQL and MySQL** refuse it while another table has a foreign key to this one, even if
+  that table is empty. DuckDB refuses it only while rows are referenced. Use `Q.delete` instead,
+  or drop the foreign key first. There is no `CASCADE` option.
+- **MySQL** commits the open transaction, so it cannot be rolled back there.
+- `ON DELETE` triggers do not run.
+
+**Security:** `truncateTable` is a schema request, so `Q.deserialize` refuses it unless
+`allowedNodes` contains `truncate_table`. Allowing `DeleteMutation` does not allow it.
+
 ## Create an index
 
 _Since version 0.17._

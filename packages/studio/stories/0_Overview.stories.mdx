@@ -75,6 +75,7 @@ const query = Q.deserialize(body.query, {
     "create_table",
     "alter_table",
     "drop_table",
+    "truncate_table",
     "create_index",
     "drop_index",
   ],
@@ -122,7 +123,8 @@ const adapter: DataAdapter = {
 
 ## Structure
 
-- **Every form shows the ts-query statement** before it is sent. Dropping a table asks for its name first.
+- **Every form shows the ts-query statement** before it is sent. Dropping or emptying a table asks for its name first.
+- **_Empty table_ deletes all rows and keeps the table** _(since version 0.3.0, needs ts-query 0.18, also in the API)_. It sends `Q.truncateTable()`, which restarts automatic IDs. PostgreSQL and MySQL refuse it while another table has a foreign key to this one, even without rows. SQLite has no `TRUNCATE`, so with `dialect: "sqlite"` Studio sends `Q.delete()` without a condition. That one can delete rows of other tables through `ON DELETE CASCADE`, and IDs declared as `AUTOINCREMENT` continue.
 - **SQLite takes a foreign key only with a new column or a new table**, and cannot drop one. DuckDB takes it only with a new table. With `dialect` set, Studio says so in place of the button.
 - **New names use letters, digits and `_`.**
 - **ts-query does not change the type of a column, or rename a table**, so Studio does not offer it.

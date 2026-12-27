@@ -18,6 +18,7 @@ import {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   filterOperators,
   isEditable,
   needsValue,
@@ -26,6 +27,7 @@ import {
   parseFilterValue,
   readBooleans,
   renameColumn,
+  structureOptions,
   valueText,
   type FilterOperator,
   type QueryResult,
@@ -674,8 +676,14 @@ describe.each([
     ]);
     // The database has the last word, and its reason reaches the user.
     await expect(run(() => dropTable("people"))).rejects.toThrow(/people|notes/);
+    const empty = (name: string) =>
+      run(() => emptyTable(name, structureOptions(dialect)));
+    await expect(empty("people")).rejects.toThrow(/truncate/i);
     await run(() => dropForeignKey("notes", "notes_person_fk"));
     expect(await source.listForeignKeys("notes", { signal })).toEqual([]);
+    await source.insertRow("people", { id: 1, name: "Ann" });
+    await empty("people");
+    expect((await db.run("SELECT * FROM people", [])).rows).toEqual([]);
     await run(() => dropColumn("notes", "status"));
     await run(() => dropTable("notes"));
     await run(() => dropTable("people"));

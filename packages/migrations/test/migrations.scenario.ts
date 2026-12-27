@@ -438,6 +438,7 @@ describe("definitions", () => {
         .column("email", T.string(), { nullable: false }),
       addColumn: Q.alterTable("customers").addColumn("points", T.int32(), { nullable: false, default: L.number(0) }),
       dropTable: Q.dropTable("customers"),
+      truncateTable: Q.truncateTable("customers"),
       createIndex: Q.createIndex("customers_email").on("customers").column("email").unique(),
       insert: Q.insert("customers").values([{ id: 1, email: "a@example.com" }]),
       update: Q.update("customers").set({ points: 1 }).where(Cond.equal("id", 1)),
@@ -487,6 +488,7 @@ describe("definitions", () => {
         "keysAndTypes": "3ab89a9493c10fc3",
         "partialIndex": "94a7fc3b67dd5fe5",
         "renameColumn": "6c2e8fac2aee0816",
+        "truncateTable": "15f7c71e46437a69",
         "update": "4daca1553dfcb441",
       }
     `);

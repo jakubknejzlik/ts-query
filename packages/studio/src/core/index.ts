@@ -43,6 +43,7 @@ export {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   isName,
   newType,
   renameColumn,

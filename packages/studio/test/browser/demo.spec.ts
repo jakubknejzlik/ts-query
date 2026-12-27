@@ -306,6 +306,28 @@ test("builds a table, changes it and drops it again", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^refunds/ })).toHaveCount(0);
 });
 
+test("empties a table, unless other rows need it", async ({ page }) => {
+  await page.goto(story("playground"));
+  const dialog = page.getByRole("alertdialog");
+  const empty = async (table: string) => {
+    await page.getByRole("button", { name: new RegExp(`^${table}`) }).click();
+    await page.getByRole("button", { name: "Structure" }).click();
+    await page.getByRole("button", { name: "Empty table" }).click();
+    await page.keyboard.type(table);
+    await expect(dialog).toContainText(`Q.delete("${table}")`);
+    await page.keyboard.press("Enter");
+  };
+  // Orders reference customers, and SQLite refuses to leave them behind.
+  await empty("customers");
+  await expect(dialog.getByRole("alert")).toContainText("Not emptied:");
+  await page.keyboard.press("Escape");
+
+  await empty("audit_log");
+  await expect(page.getByText("Emptied table audit_log")).toBeVisible();
+  await page.getByRole("button", { name: "Rows", exact: true }).click();
+  await expect(page.getByText("This table is empty")).toBeVisible();
+});
+
 test("shows a renamed column among the rows", async ({ page }) => {
   await page.goto(story("playground"));
   await page.getByRole("button", { name: /^total/ }).click();

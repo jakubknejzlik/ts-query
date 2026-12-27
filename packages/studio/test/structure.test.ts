@@ -12,6 +12,7 @@ import {
   dropForeignKey,
   dropIndex,
   dropTable,
+  emptyTable,
   newType,
   renameColumn,
   structureOptions,
@@ -141,6 +142,9 @@ const STATEMENTS: Record<string, () => StructureQuery> = {
     }),
   "a dropped foreign key": () => dropForeignKey("orders", "orders_customer_fk"),
   "a dropped table": () => dropTable("orders"),
+  "an emptied table": () => emptyTable("orders", { truncate: true }),
+  "a table emptied without TRUNCATE": () =>
+    emptyTable("orders", { truncate: false }),
 };
 
 describe("toCode", () => {
@@ -220,6 +224,8 @@ it("offers what the database can do", () => {
   });
   expect(structureOptions("sqlite").types).not.toContain("json");
   expect(structureOptions("mysql").partialIndex).toBe(false);
+  expect(structureOptions("mysql").truncate).toBe(true);
+  expect(structureOptions("sqlite").truncate).toBe(false);
   expect(structureOptions(undefined).types).toHaveLength(Object.keys(T).length);
 });
 
@@ -367,6 +373,10 @@ describe("against SQLite", () => {
         expect.objectContaining({ columns: ["customer_id"] }),
       ])
     );
+    db.exec("INSERT INTO refunds (id, customer_id) VALUES (1, 1), (2, 1)");
+    await run(() => emptyTable("refunds", structureOptions("sqlite")));
+    expect(db.selectValue("SELECT COUNT(*) FROM refunds")).toBe(0);
+    expect(await names("refunds")).toEqual(["id", "customer_id", "order_id"]);
     await run(() => dropTable("refunds"));
     expect(await names("refunds")).toEqual([]);
   });

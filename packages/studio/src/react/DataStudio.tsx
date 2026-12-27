@@ -256,6 +256,13 @@ function Studio(props: DataStudioProps) {
       }
     }
   };
+  const tableEmptied = () => {
+    if (now.current.table === table)
+      setView((current) => ({ ...current, page: 0 }));
+    // The rows loaded before must not appear again, not even for a moment.
+    answer.patch((data) => (data.table === table ? { ...data, rows: [] } : data));
+    answer.reload();
+  };
   const tableDropped = () => {
     schema.forget(table!);
     setTable(null);
@@ -845,16 +852,18 @@ function Studio(props: DataStudioProps) {
             const failed = await changeStructure(query);
             if (failed !== null) return failed;
             structureChanged({
-              text: `Dropped ${
-                dropping.kind === "table"
-                  ? `table ${table}`
+              text:
+                dropping.kind === "rows"
+                  ? `Emptied table ${table}`
+                  : dropping.kind === "table"
+                  ? `Dropped table ${table}`
                   : dropping.kind === "foreignKey"
-                  ? `foreign key ${dropping.name}`
-                  : `${dropping.kind} ${dropping.name}`
-              }`,
+                  ? `Dropped foreign key ${dropping.name}`
+                  : `Dropped ${dropping.kind} ${dropping.name}`,
               columns: dropping.kind === "column",
             });
             if (dropping.kind === "table") tableDropped();
+            if (dropping.kind === "rows") tableEmptied();
             return null;
           }}
         />
