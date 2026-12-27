@@ -219,6 +219,28 @@ test("shows one pane at a time when it is narrow", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "customers" })).toBeVisible();
 });
 
+test.describe("on a phone", () => {
+  test.use({
+    viewport: { width: 390, height: 760 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  test("has fields that iOS does not zoom into", async ({ page }) => {
+    await page.goto(story("playground"));
+    const sizes = () =>
+      page
+        .locator(".tsqs :is(input:not([type=checkbox]), select, textarea)")
+        .evaluateAll((all) => [
+          ...new Set(all.map((field) => getComputedStyle(field).fontSize)),
+        ]);
+    await page.getByLabel("Edit row 1", { exact: true }).waitFor();
+    expect(await sizes()).toEqual(["16px"]);
+    await page.getByLabel("Edit row 1", { exact: true }).tap();
+    await expect(page.getByRole("textbox", { name: "metadata" })).toBeVisible();
+    expect(await sizes()).toEqual(["16px"]);
+  });
+});
+
 test("runs inside the documentation", async ({ page }) => {
   await page.goto("/iframe.html?viewMode=docs&id=ts-query-studio-overview--docs");
   await expect(page.getByText("Rows 1–25")).toBeVisible();

@@ -1052,3 +1052,10 @@
 .tsqs .tsqs-button.tsqs-danger:hover:not(:disabled) {
   background: var(--tsqs-danger);
 }
+
+/* iOS zooms the page into a field with text smaller than this. */
+@media (pointer: coarse) {
+  .tsqs.tsqs.tsqs :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
