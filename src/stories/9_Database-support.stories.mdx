@@ -132,7 +132,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
 
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
 DuckDB and PostgreSQL, and index, key, foreign key and introspection SQL against SQLite.
-The test suite does not run anything on a MySQL server.
+The tests of ts-query itself do not run on a
+MySQL server; the tests of ts-query Studio and of the migrations package do.
 
 Database references:
 
@@ -183,6 +184,18 @@ These changes affect results:
   `Cond.in` or `Cond.notIn`. Before, it threw `raw_not_allowed`. Other raw SQL is still
   rejected.
 - `Q.showColumns` and `Q.describeTable` return one more column, `is_auto_increment`.
+- The npm package contains only `dist`, without `src`. Import everything from
+  `@jakub.knejzlik/ts-query`.
+
+If you send serialized queries between services:
+
+- Upgrade the services that run the queries before the clients that build them. Version 0.16
+  renders most `Fn.dateDiff` units from 0.17 as invalid SQL, and ignores the new `escape` option
+  of `Cond.like`, so a filter can match the wrong rows without an error.
+- Queries serialized by an older version keep the old sign and unit of `Fn.dateDiff`. The
+  changes to `Fn.divide`, `Fn.year` and `Fn.month` apply to them too.
+- If `Q.deserialize` has a `functions` allowlist, add `DATEDIFF` for every unit of `Fn.dateDiff`.
+  Before, only `day` used it.
 
 These changes affect TypeScript types only:
 
@@ -193,7 +206,9 @@ These changes affect TypeScript types only:
   `createIndexIfNotExists`, `dropIndexIfExists`, `dropIndexRequiresTable`,
   `referentialActions`, `foreignKeyNames`, `addColumnReferences` and `caseInsensitiveKeys`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
-- `ColumnOptionName` has the new members `autoIncrement` and `collation`.
+- `ColumnOptionName` has the new members `autoIncrement` and `collation`. `DdlOperation`,
+  `IntrospectionOperation` and `SchemaNodeKind` have new members for the new statements.
+- The return type of `Q.deserialize` includes the new statements.
 - `AlterTableAction` has the new kinds `addForeignKey` and `dropForeignKey`. Handle them in
   exhaustive `switch` statements.
 - The string variant of `ColumnType` has an optional `length`. Handle it if you render
