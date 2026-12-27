@@ -126,7 +126,7 @@ const adapter: DataAdapter = {
 - **_Empty table_ deletes all rows and keeps the table** _(since version 0.3.0)_. It sends `Q.delete()` without a condition, not a `TRUNCATE`, because `DELETE` gives the same result in every database: automatic IDs continue, and foreign keys apply, so `ON DELETE CASCADE` deletes rows of other tables too. Emptying a very large table can take long. The API must allow `DeleteMutation`.
 - **SQLite takes a foreign key only with a new column or a new table**, and cannot drop one. DuckDB takes it only with a new table. With `dialect` set, Studio says so in place of the button.
 - **New names use letters, digits and `_`.**
-- **ts-query does not change the type of a column, or rename a table**, so Studio does not offer it.
+- **Studio does not change the type of a column or rename a table.** To change a column in PostgreSQL or MySQL, use `alterColumn` of ts-query 0.18 in a migration.
 
 ## Appearance
 
