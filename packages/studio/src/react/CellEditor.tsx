@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   columnKind,
+  columnValues,
   parseCellValue,
   valueText,
   type StudioColumn,
   type StudioRow,
 } from "../core/index.js";
+import { ValueField, openPicker } from "./ValueField.js";
 import type { SaveRow } from "./useRowWrites.js";
 
 export interface CellEditorProps {
@@ -20,15 +22,21 @@ export interface CellEditorProps {
 }
 
 /**
- * Edits one cell. Enter or leaving the cell saves, Escape cancels. A boolean is
- * picked instead of typed, and the pick saves it.
+ * Edits one cell. Enter or leaving the cell saves, Escape cancels. A boolean or
+ * a value of an enum is picked instead of typed, and the pick saves it.
  */
 export function CellEditor(props: CellEditorProps) {
   const { column } = props;
   // The row may load again meanwhile; the change is based on what was shown.
   const [row] = useState(props.row);
-  const initial = valueText(column, row[column.name]);
+  const isListed = !!columnValues(column) && columnKind(column) !== "boolean";
+  const wasNull = row[column.name] === null || row[column.name] === undefined;
+  // Only a list tells NULL from an empty text.
+  const initial =
+    isListed && wasNull ? null : valueText(column, row[column.name]);
   const [text, setText] = useState(initial);
+  // Arrow keys and letters step through a closed list, which is not a pick yet.
+  const stepping = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // Tells a value that was sent and refused from one that does not fit.
   const [refused, setRefused] = useState(false);
@@ -53,6 +61,7 @@ export function CellEditor(props: CellEditorProps) {
     mounted.current = true;
     start.current?.focus();
     if (start.current instanceof HTMLInputElement) start.current.select();
+    if (start.current instanceof HTMLSelectElement) openPicker(start.current);
     return () => {
       mounted.current = false;
       // While a save is running, its answer decides.
@@ -84,10 +93,11 @@ export function CellEditor(props: CellEditorProps) {
     setRefused(true);
   };
 
-  const commit = () => {
+  const commit = (value = text) => {
     if (busy.current) return;
-    if (text === initial) return close();
-    const parsed = parseCellValue(column, text);
+    if (value === initial) return close();
+    if (value === null) return void write(null);
+    const parsed = parseCellValue(column, value);
     if (parsed.error !== undefined) {
       setError(parsed.error);
       setRefused(false);
@@ -158,32 +168,46 @@ export function CellEditor(props: CellEditorProps) {
     );
   }
   return (
-    <div ref={editor} className="tsqs-cell-editor">
-      <input
-        ref={(input) => {
-          start.current = input;
-        }}
-        aria-label={`Edit ${column.name}`}
-        aria-describedby={hint}
-        aria-invalid={error ? true : undefined}
+    <div
+      ref={editor}
+      className="tsqs-cell-editor"
+      onPointerDown={() => {
+        stepping.current = false;
+      }}
+      onKeyDown={(event) => {
+        // Enter that confirms an input method's suggestion is not a save.
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+          // The focus moves on, and Enter would press the button it lands on.
+          event.preventDefault();
+          commit();
+        }
+        if (event.key === "Escape" && !busy.current) close();
+        // A space opens the list.
+        stepping.current = event.key !== " ";
+      }}
+      onBlur={(event) => {
+        const left = !event.currentTarget.contains(event.relatedTarget);
+        // Switching to another window keeps the element active.
+        if (left && document.activeElement !== event.target) commit();
+      }}
+    >
+      <ValueField
+        column={column}
         value={text}
-        readOnly={saving}
-        onChange={(event) => {
-          setText(event.target.value);
+        nullable={column.nullable}
+        onChange={(next) => {
+          setText(next);
           setError(null);
+          if (isListed && !stepping.current) commit(next);
         }}
-        onKeyDown={(event) => {
-          // Enter that confirms an input method's suggestion is not a save.
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            // The focus moves on, and Enter would press the button it lands on.
-            event.preventDefault();
-            commit();
-          }
-          if (event.key === "Escape" && !busy.current) close();
+        fieldRef={(field) => {
+          start.current = field;
         }}
-        onBlur={(event) => {
-          // Switching to another window keeps the element active.
-          if (document.activeElement !== event.target) commit();
+        field={{
+          "aria-label": `Edit ${column.name}`,
+          "aria-describedby": hint,
+          "aria-invalid": error ? true : undefined,
+          readOnly: saving,
         }}
       />
       <div className="tsqs-cell-hint" data-above={props.above || undefined}>
@@ -194,7 +218,7 @@ export function CellEditor(props: CellEditorProps) {
             ? "Saving…"
             : "Enter saves, Esc cancels"}
         </span>
-        {column.nullable && !saving && (
+        {column.nullable && !isListed && !saving && (
           <button
             type="button"
             className="tsqs-button"

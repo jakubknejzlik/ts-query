@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import {
   columnKind,
+  columnValues,
   filterOperators,
   needsValue,
   parseFilterValue,
@@ -9,6 +10,7 @@ import {
   type StudioFilter,
 } from "../core/index.js";
 import { operatorLabel } from "./labels.js";
+import { ValueField } from "./ValueField.js";
 
 export interface FilterFormProps {
   columns: StudioColumn[];
@@ -17,6 +19,14 @@ export interface FilterFormProps {
   onApply: (filter: StudioFilter) => void;
   onCancel: () => void;
 }
+
+/** Whether the value is picked from the list of an enum. */
+const isListed = (column: StudioColumn, operator: FilterOperator) =>
+  !!columnValues(column) && operator !== "contains" && operator !== "startsWith";
+
+/** The value to start from: a list always has one selected. */
+const startValue = (column: StudioColumn, operator: FilterOperator) =>
+  isListed(column, operator) ? columnValues(column)![0]! : "";
 
 const HINTS: Record<string, string> = {
   number: "Number",
@@ -33,7 +43,9 @@ export function FilterForm(props: FilterFormProps) {
   const [operator, setOperator] = useState<FilterOperator>(
     initial.operator ?? operators[0]!
   );
-  const [input, setInput] = useState(String(initial.value ?? ""));
+  const [input, setInput] = useState(
+    String(initial.value ?? startValue(column, operator))
+  );
   const wantsValue = needsValue(operator);
   const value = wantsValue ? parseFilterValue(column, input) : undefined;
   const wrong = value === null && input.trim() !== "";
@@ -65,8 +77,9 @@ export function FilterForm(props: FilterFormProps) {
               (item) => item.name === event.target.value
             )!;
             setName(next.name);
-            setOperator(filterOperators(next)[0]!);
-            setInput("");
+            const first = filterOperators(next)[0]!;
+            setOperator(first);
+            setInput(startValue(next, first));
           }}
         >
           {columns.map((item) => (
@@ -79,9 +92,13 @@ export function FilterForm(props: FilterFormProps) {
         <select
           className="tsqs-input"
           value={operator}
-          onChange={(event) =>
-            setOperator(event.target.value as FilterOperator)
-          }
+          onChange={(event) => {
+            const next = event.target.value as FilterOperator;
+            setOperator(next);
+            // A part of a text is not one of the values.
+            if (isListed(column, next) && !columnValues(column)!.includes(input))
+              setInput(startValue(column, next));
+          }}
         >
           {operators.map((item) => (
             <option key={item} value={item}>
@@ -91,23 +108,28 @@ export function FilterForm(props: FilterFormProps) {
         </select>
       </label>
       {wantsValue && (
-        <label>
-          Value
-          <input
-            className="tsqs-input"
+        <div className="tsqs-form-value">
+          <label htmlFor={`${id}-value`}>Value</label>
+          <ValueField
+            // Another column starts with its own list.
+            key={column.name}
+            column={isListed(column, operator) ? column : { ...column, values: [] }}
             value={input}
-            placeholder={HINTS[kind] ?? "Text"}
-            inputMode={kind === "number" ? "decimal" : undefined}
-            aria-invalid={wrong || undefined}
-            aria-describedby={wrong ? `${id}-error` : undefined}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(next) => setInput(next ?? "")}
+            field={{
+              id: `${id}-value`,
+              className: "tsqs-input",
+              placeholder: HINTS[kind] ?? "Text",
+              "aria-invalid": wrong || undefined,
+              "aria-describedby": wrong ? `${id}-error` : undefined,
+            }}
           />
           {wrong && (
             <span id={`${id}-error`} className="tsqs-error">
               {kind === "number" ? "Enter a number" : `Use ${HINTS[kind]}`}
             </span>
           )}
-        </label>
+        </div>
       )}
       <div className="tsqs-form-actions">
         <button

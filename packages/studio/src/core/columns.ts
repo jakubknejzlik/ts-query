@@ -18,12 +18,37 @@ const KINDS: [RegExp, ColumnKind][] = [
   [/(char|text|string|uuid|enum|clob)/, "text"],
 ];
 
+const ESCAPED: Record<string, string> = { n: "\n", r: "\r", 0: "\0" };
+
+/** The values the user can pick, or `undefined` when any value may be typed. */
+export function columnValues(column: StudioColumn): string[] | undefined {
+  if (column.values) return column.values.length ? column.values : undefined;
+  // MySQL and DuckDB print the values as a part of the type.
+  const list = /^enum\s*\(((?:\s*'(?:[^']|'')*'\s*,?)+)\)$/i.exec(
+    column.type.trim()
+  )?.[1];
+  if (!list) return undefined;
+  const values = list
+    .match(/'(?:[^']|'')*'/g)!
+    .map((value) => value.slice(1, -1).replace(/''/g, "'"));
+  // Only MySQL escapes a backslash and a line break. It has no space after the
+  // comma, unlike DuckDB.
+  return list.includes("', '")
+    ? values
+    : values.map((value) =>
+        value.replace(/\\(.)/g, (_, char: string) => ESCAPED[char] ?? char)
+      );
+}
+
 export function columnKind(column: StudioColumn): ColumnKind {
   if (column.kind) return column.kind;
   const type = column.type.trim().toLowerCase();
   // An array of numbers is not a number.
   if (type.endsWith("[]")) return "other";
-  return KINDS.find(([pattern]) => pattern.test(type))?.[1] ?? "other";
+  return (
+    KINDS.find(([pattern]) => pattern.test(type))?.[1] ??
+    (column.values ? "text" : "other")
+  );
 }
 
 /** Searching inside the text fails on types such as uuid in PostgreSQL. */
@@ -66,9 +91,11 @@ const OPERATORS: Record<ColumnKind, FilterOperator[]> = {
 };
 
 export const filterOperators = (column: StudioColumn): FilterOperator[] =>
-  isSearchable(column)
-    ? ["contains", "equals", "notEquals", "startsWith", ...NULL_CHECKS]
-    : OPERATORS[columnKind(column)];
+  !isSearchable(column)
+    ? OPERATORS[columnKind(column)]
+    : columnValues(column)
+    ? ["equals", "notEquals", "contains", "startsWith", ...NULL_CHECKS]
+    : ["contains", "equals", "notEquals", "startsWith", ...NULL_CHECKS];
 
 const VALUELESS: ReadonlySet<FilterOperator> = new Set([
   "isTrue",
@@ -79,6 +106,13 @@ const VALUELESS: ReadonlySet<FilterOperator> = new Set([
 
 export const needsValue = (operator: FilterOperator) =>
   !VALUELESS.has(operator);
+
+/** Whether a column of whole numbers only. */
+export const isWhole = (column: StudioColumn) =>
+  /int|serial/i.test(column.type);
+
+export const DATETIME =
+  /^(\d{4}-\d\d-\d\d)[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d(:?\d\d)?)?$/;
 
 export const isUuid = (text: string) =>
   /^[\da-f]{8}(-?[\da-f]{4}){3}-?[\da-f]{12}$/i.test(text);
@@ -91,6 +125,28 @@ export const isCalendarDate = (value: string) => {
   );
 };
 
+/** The text of a field as the value of a native date picker. */
+export function pickerValue(column: StudioColumn, text: string): string {
+  const [, date, time = "00:00"] =
+    /^(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d).*)?$/.exec(text.trim()) ?? [];
+  if (!date || !isCalendarDate(date)) return "";
+  return columnKind(column) === "date" ? date : `${date}T${time}`;
+}
+
+/**
+ * Puts a picked date into the text of a field. A picker knows no seconds and no
+ * time zone, so the text keeps its own unless another time was picked.
+ */
+export function pickedDate(text: string, picked: string): string {
+  const [date, time] = picked.split("T");
+  if (!time) return date!;
+  const minutes = time.slice(0, 5);
+  const [, separator = " ", before, seconds = "", zone = ""] =
+    /^\S{10}([ T])(\d\d:\d\d)(:[\d.]+)?(.*)$/.exec(text.trim()) ?? [];
+  const rest = before === minutes ? seconds : seconds && ":00";
+  return `${date}${separator}${minutes}${rest}${zone}`;
+}
+
 /**
  * Turns text typed by the user into a filter value, or returns `null` when it
  * does not fit the column.
@@ -99,6 +155,9 @@ export function parseFilterValue(
   column: StudioColumn,
   input: string
 ): string | number | null {
+  // An enum may contain an empty value.
+  if (columnKind(column) === "text" && columnValues(column)?.includes(input))
+    return input;
   const text = input.trim();
   if (text === "") return null;
   switch (columnKind(column)) {
@@ -113,11 +172,12 @@ export function parseFilterValue(
         ? text
         : null;
     case "datetime": {
-      const match =
-        /^(\d{4}-\d\d-\d\d)(?:[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?)?$/.exec(
-          text
-        );
-      return match && isCalendarDate(match[1]!) ? text.replace("T", " ") : null;
+      const match = /^(\d{4}-\d\d-\d\d)$/.exec(text) ?? DATETIME.exec(text);
+      if (!match || !isCalendarDate(match[1]!)) return null;
+      // Without a time zone in the column, databases ignore or misread it.
+      if (match[5] && !/with time zone|timestamptz/i.test(column.type))
+        return null;
+      return text.replace("T", " ");
     }
     default:
       if (/^uuid$/i.test(column.type)) return isUuid(text) ? text : null;

@@ -46,6 +46,12 @@ const isTrue = (value: unknown) =>
 const text = (value: unknown) =>
   value === null || value === undefined ? undefined : String(value);
 
+/** Lower case, except for the quoted values of an enum. */
+const typeText = (type: string) =>
+  type.replace(/'(?:[^']|'')*'|[^']+/g, (part) =>
+    part.startsWith("'") ? part : part.toLowerCase()
+  );
+
 /** The part of `CREATE INDEX … (a, b DESC) WHERE …` in brackets. */
 export function indexColumns(definition: string): string | undefined {
   // A name may hold a bracket too, so quoted text is stepped over.
@@ -91,7 +97,7 @@ export function createSource(adapter: DataAdapter): Source {
       const keys = new Set(key.map((row) => row.column_name));
       return rows.map((row) => ({
         name: String(row.column_name),
-        type: String(row.data_type).toLowerCase(),
+        type: typeText(String(row.data_type)),
         nullable: isTrue(row.is_nullable),
         primaryKey: keys.has(row.column_name),
         default: text(row.column_default),

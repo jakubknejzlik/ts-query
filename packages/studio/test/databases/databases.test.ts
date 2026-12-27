@@ -9,6 +9,7 @@ import {
   buildRowUpdate,
   checkStructure,
   columnKind,
+  columnValues,
   createIndex,
   createSource,
   createTable,
@@ -60,7 +61,7 @@ const ROWS = `
   (9007199254740993, 2, 'Bob', NULL, NULL, NULL, NULL, NULL,
     NULL, NULL, NULL, NULL, NULL, NULL),
   (9007199254740994, 1, 'O''Hara', '', -5, -0.0001, 1e10, 3.14,
-    false, '1999-12-31', '1999-12-31 23:59:59', '[]', 'paid', NULL)`;
+    false, '1999-12-31', '1999-12-31 23:59:59', '[]', 'Paid', NULL)`;
 
 async function openPostgres(): Promise<Database> {
   const client = new pg.Client({
@@ -98,7 +99,7 @@ async function openPostgres(): Promise<Database> {
       await client.query(`
         DROP TABLE IF EXISTS samples;
         DROP TYPE IF EXISTS sample_status;
-        CREATE TYPE sample_status AS ENUM ('new', 'paid');
+        CREATE TYPE sample_status AS ENUM ('new', 'Paid', 'it''s', 'a\\b', '');
         CREATE TABLE samples (
           id bigint, line integer, name varchar(50) NOT NULL, body text,
           qty integer, price numeric(14,4), ratio double precision, ratio4 real,
@@ -140,7 +141,7 @@ async function openMySQL(): Promise<Database> {
       column("day", "date"),
       column("at", "datetime(6)"),
       column("meta", "json"),
-      column("status", "enum('new','paid')"),
+      column("status", "enum('new','Paid','it''s','a\\b','')"),
       column("ref", "char(36)"),
     ],
     async reset() {
@@ -150,7 +151,7 @@ async function openMySQL(): Promise<Database> {
           id bigint, line int, name varchar(50) NOT NULL, body text,
           qty int, price decimal(14,4), ratio double, ratio4 float,
           active tinyint(1), day date, at datetime(6), meta json,
-          status enum('new','paid'), ref char(36), PRIMARY KEY (id, line)
+          status enum('new','Paid','it''s','a\\\\b',''), ref char(36), PRIMARY KEY (id, line)
         );
         INSERT INTO samples VALUES ${ROWS.replace(/\n(?=line)/, "\\n")};`);
     },
@@ -188,7 +189,7 @@ const TYPED: Record<string, string> = {
   day: "2027-01-31",
   at: "2027-01-31 08:09:10.5",
   meta: '{"a": {"b": "it\'s"}}',
-  status: "paid",
+  status: "Paid",
   ref: "c2d6a1de-8a63-4a53-8d3e-6f1b8f0b7c21",
 };
 
@@ -414,6 +415,37 @@ describe.each([
       });
       expect(await write(update)).toBe(true);
       expect((await active()).active).toBe(value);
+    }
+  });
+
+  it("picks and filters by the values of an enum", async () => {
+    const described = await source.describeTable("samples", { signal });
+    const columns = described.map((item) =>
+      // PostgreSQL does not list them, so the adapter has to.
+      item.name === "status" && !columnValues(item)
+        ? { ...item, values: ["new", "Paid", "it's", "a\\b", ""] }
+        : item
+    );
+    const status = columns.find(({ name }) => name === "status")!;
+    const values = columnValues(status)!;
+    expect(values).toEqual(["new", "Paid", "it's", "a\\b", ""]);
+    expect(isEditable(status)).toBe(true);
+    for (const value of values) {
+      const update = buildRowUpdate("samples", columns, (await rows())[0]!, {
+        status: value,
+      });
+      expect(await write(update)).toBe(true);
+      const found = await rows({
+        filters: [
+          {
+            column: "status",
+            operator: "equals",
+            value: parseFilterValue(status, value)!,
+          },
+        ],
+      });
+      expect(found.map((row) => row.status)).toContain(value);
+      expect(new Set(found.map((row) => row.status)).size).toBe(1);
     }
   });
 

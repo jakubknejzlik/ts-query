@@ -166,6 +166,47 @@
   padding-left: 32px;
 }
 
+/* The field and the control that belongs to it */
+.tsqs .tsqs-value-field {
+  position: relative;
+  display: block;
+}
+.tsqs .tsqs-value-field:has(> .tsqs-date) > input {
+  padding-right: 36px;
+}
+.tsqs :is(.tsqs-date, .tsqs-sign) {
+  position: absolute;
+  inset: 2px 2px 2px auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  border-radius: calc(var(--tsqs-radius) - 2px);
+  color: var(--tsqs-muted);
+}
+.tsqs .tsqs-date:hover {
+  background: var(--tsqs-hover);
+}
+.tsqs .tsqs-date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.tsqs .tsqs-date:focus-within {
+  outline: 2px solid var(--tsqs-focus);
+}
+.tsqs .tsqs-sign {
+  display: none;
+  border: 0;
+  background: transparent;
+  font-size: 18px;
+}
+
 /* Table list */
 .tsqs .tsqs-tree {
   display: flex;
@@ -591,7 +632,7 @@
   position: relative;
   min-width: 190px;
 }
-.tsqs .tsqs-cell-editor input {
+.tsqs .tsqs-cell-editor [aria-describedby] {
   display: block;
   width: 100%;
   height: var(--tsqs-row);
@@ -602,7 +643,7 @@
   box-shadow: inset 0 0 0 2px var(--tsqs-focus);
   text-align: inherit;
 }
-.tsqs .tsqs-cell-editor input[aria-invalid] {
+.tsqs .tsqs-cell-editor [aria-invalid] {
   box-shadow: inset 0 0 0 2px var(--tsqs-danger);
 }
 .tsqs .tsqs-choices {
@@ -745,7 +786,7 @@
   margin: 0;
   padding: 14px;
 }
-.tsqs .tsqs-form label {
+.tsqs .tsqs-form :is(label, .tsqs-form-value) {
   display: grid;
   gap: 4px;
   color: var(--tsqs-muted);
@@ -1081,5 +1122,11 @@
 @media (pointer: coarse) {
   .tsqs.tsqs.tsqs :is(input, select, textarea) {
     font-size: 16px;
+  }
+  .tsqs .tsqs-sign {
+    display: grid;
+  }
+  .tsqs .tsqs-value-field:has(> .tsqs-sign) > input {
+    padding-right: 36px;
   }
 }

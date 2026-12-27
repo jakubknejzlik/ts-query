@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import {
   columnKind,
+  columnValues,
   formatValue,
   isEditable,
   parseCellValue,
@@ -10,6 +11,7 @@ import {
 } from "../core/index.js";
 import { Icon } from "./icons.js";
 import { PanelFooter } from "./PanelFooter.js";
+import { ValueField } from "./ValueField.js";
 import type { SaveRow } from "./useRowWrites.js";
 
 export interface RowPanelProps {
@@ -107,8 +109,9 @@ export function RowPanel(props: RowPanelProps) {
         (name in draft
           ? `Was: ${isNull(value) ? "NULL" : editorText(column, value)}`
           : null);
-    // The list of a boolean offers NULL itself.
-    const isChoice = columnKind(column) === "boolean";
+    const isBoolean = columnKind(column) === "boolean";
+    // A list offers NULL itself.
+    const isChoice = isBoolean || !!columnValues(column);
     const shared = {
       id: `${id}-${name}`,
       className: "tsqs-input",
@@ -117,11 +120,9 @@ export function RowPanel(props: RowPanelProps) {
       "aria-invalid": error ? (true as const) : undefined,
       "aria-describedby": note ? `${id}-${name}-note` : undefined,
       disabled: saving,
-      value: text ?? (empty ? "" : editorText(column, value)),
       placeholder: empty ? "NULL" : undefined,
-      onChange: (event: { target: { value: string } }) =>
-        put(column, event.target.value),
     };
+    const shown = text === undefined ? editorText(column, value) : text;
     return (
       <div key={name} className="tsqs-field">
         <div className="tsqs-field-head">
@@ -162,9 +163,10 @@ export function RowPanel(props: RowPanelProps) {
           >
             {isNull(value) ? "NULL" : valueText(column, value)}
           </div>
-        ) : isChoice ? (
+        ) : isBoolean ? (
           <select
             {...shared}
+            value={shown ?? ""}
             onChange={(event) => put(column, event.target.value || null)}
           >
             {(column.nullable || isNull(value)) && (
@@ -177,10 +179,21 @@ export function RowPanel(props: RowPanelProps) {
               <option>{editorText(column, value)}</option>
             )}
           </select>
-        ) : isLong(column, value) ? (
-          <textarea {...shared} rows={5} />
+        ) : isLong(column, value) && !isChoice ? (
+          <textarea
+            {...shared}
+            rows={5}
+            value={shown ?? ""}
+            onChange={(event) => put(column, event.target.value)}
+          />
         ) : (
-          <input {...shared} />
+          <ValueField
+            column={column}
+            value={shown}
+            nullable={column.nullable}
+            onChange={(next) => put(column, next)}
+            field={shared}
+          />
         )}
         {note && (
           <small

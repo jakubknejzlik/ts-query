@@ -14,6 +14,7 @@ const PATHS = {
   edit: "M3 13l.7-3 6.8-6.8 2.3 2.3L6 12.3z",
   plus: "M8 3v10M3 8h10",
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5 5 13h6l.5-8.5",
+  calendar: "M2.5 4h11v9.5h-11zM2.5 7h11M5.5 2.5v3M10.5 2.5v3",
   open: "M2 3.5h12v9H2zM9.5 3.5v9",
 };
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -592,6 +592,161 @@ describe("editing", () => {
       expect(sent()).toMatchObject({
         set: { active: true },
         expected: { active: 2 },
+      });
+    });
+  });
+
+  describe("a field for the type", () => {
+    const open = async (patch: Partial<StudioColumn>, value: unknown) => {
+      const user = userEvent.setup();
+      const stored: StudioRow = { id: 1, value };
+      const updateRow = vi.fn(async ({ set }: RowUpdate) => {
+        Object.assign(stored, set);
+        return true;
+      });
+      const selectRows = vi.fn(async (_: RowsRequest) => [{ ...stored }]);
+      const columns: StudioColumn[] = [
+        { name: "id", type: "integer", primaryKey: true },
+        { name: "value", type: "text", nullable: true, ...patch },
+      ];
+      render(
+        <StrictMode>
+          <DataStudio
+            adapter={fakeAdapter({
+              describeTable: async () => columns,
+              selectRows,
+              updateRow,
+            })}
+            defaultTable="people"
+          />
+        </StrictMode>
+      );
+      const shown = String(value ?? "NULL");
+      const edit = async (text = shown) => {
+        await user.dblClick(await screen.findByText(text, { selector: "td span" }));
+        return screen.getByLabelText<HTMLInputElement>("Edit value");
+      };
+      const form = async () => {
+        await user.click(await screen.findByLabelText("Edit row 1"));
+        return screen.getByLabelText<HTMLInputElement>("value");
+      };
+      return { user, updateRow, selectRows, edit, form };
+    };
+    const options = (list: HTMLElement) =>
+      within(list).getAllByRole("option").map((item) => item.textContent);
+    const status = { type: "enum('new','paid','')" };
+
+    it("lists the values of an enum in a cell and saves the pick", async () => {
+      const { user, updateRow, edit } = await open(status, "new");
+      const list = await edit();
+      expect(options(list)).toEqual(["NULL", "new", "paid", "(empty)"]);
+      await user.selectOptions(list, "NULL");
+      await screen.findByText("Saved value");
+      expect(updateRow.mock.lastCall![0].set).toEqual({ value: null });
+      // An empty text is a value of its own, not NULL.
+      await user.selectOptions(await edit("NULL"), "(empty)");
+      await waitFor(() => expect(updateRow).toHaveBeenCalledTimes(2));
+      expect(updateRow.mock.lastCall![0]).toMatchObject({
+        set: { value: "" },
+        expected: { value: null },
+      });
+    });
+
+    it("waits for Enter when the keyboard steps through the list", async () => {
+      const { user, updateRow, edit } = await open(status, "new");
+      const list = await edit();
+      fireEvent.keyDown(list, { key: "ArrowDown" });
+      fireEvent.change(list, { target: { value: "=paid" } });
+      expect(updateRow).not.toHaveBeenCalled();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(updateRow).toHaveBeenCalledOnce());
+      expect(updateRow.mock.lastCall![0].set).toEqual({ value: "paid" });
+    });
+
+    it("keeps a value that is not in the list", async () => {
+      const { user, updateRow, edit, form } = await open(
+        { values: ["new"], nullable: false },
+        "legacy"
+      );
+      expect(options(await edit())).toEqual(["new", "legacy"]);
+      await user.click(screen.getByRole("heading", { name: "people" }));
+      expect(updateRow).not.toHaveBeenCalled();
+      const list = await form();
+      expect(list.value).toBe("=legacy");
+      await user.selectOptions(list, "new");
+      expect(screen.getByText("Was: legacy")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await waitFor(() =>
+        expect(updateRow.mock.lastCall![0].set).toEqual({ value: "new" })
+      );
+    });
+
+    it("lists the values of an enum in a filter", async () => {
+      const { user, selectRows, edit } = await open(
+        { type: "text", values: ["new", "paid"] },
+        "new"
+      );
+      await edit();
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Filter by value" }));
+      const field = () => screen.getByLabelText("Value");
+      expect(options(field())).toEqual(["new", "paid"]);
+      // A text can still be searched by a part of it.
+      await user.selectOptions(screen.getByLabelText("Condition"), "contains");
+      await user.clear(field());
+      await user.type(field(), "ai");
+      await user.selectOptions(screen.getByLabelText("Condition"), "equals");
+      await user.selectOptions(field(), "paid");
+      await user.click(screen.getByRole("button", { name: "Apply filter" }));
+      await waitFor(() => expect(selectRows).toHaveBeenCalledTimes(2));
+      expect(selectRows.mock.lastCall![0].filters).toEqual([
+        { column: "value", operator: "equals", value: "paid" },
+      ]);
+    });
+
+    it("keeps every digit of a number", async () => {
+      const { user, updateRow, edit } = await open(
+        { type: "numeric(30,10)" },
+        "7"
+      );
+      const field = await edit();
+      expect([field.type, field.inputMode]).toEqual(["text", "decimal"]);
+      await user.clear(field);
+      await user.type(field, "12345678901234567890.0123456789");
+      await user.click(screen.getByLabelText("Change the sign of value"));
+      // The button must not take the focus, which would save the cell.
+      expect(updateRow).not.toHaveBeenCalled();
+      await user.keyboard("{Enter}");
+      await screen.findByText("Saved value");
+      expect(updateRow.mock.lastCall![0].set).toEqual({
+        value: "-12345678901234567890.0123456789",
+      });
+    });
+
+    it("offers no minus and no decimals where the type has none", async () => {
+      const { form } = await open({ type: "bigint unsigned" }, 1);
+      expect((await form()).inputMode).toBe("numeric");
+      expect(screen.queryByLabelText("Change the sign of value")).toBeNull();
+    });
+
+    it("takes a day from the calendar and keeps the exact time", async () => {
+      const { user, updateRow, edit } = await open(
+        { type: "timestamptz" },
+        "2026-12-20 14:30:17.123456+01"
+      );
+      const field = await edit();
+      const picker = screen.getByLabelText<HTMLInputElement>(
+        "Pick a date for value"
+      );
+      expect(picker.value).toBe("2026-12-20T14:30");
+      await user.click(picker);
+      fireEvent.change(picker, { target: { value: "2027-01-31T14:30" } });
+      expect(field.value).toBe("2027-01-31 14:30:17.123456+01");
+      expect(updateRow).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("heading", { name: "people" }));
+      await screen.findByText("Saved value");
+      expect(updateRow.mock.lastCall![0].set).toEqual({
+        value: "2027-01-31 14:30:17.123456+01",
       });
     });
   });

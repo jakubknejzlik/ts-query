@@ -55,9 +55,9 @@ test("finds a table by its column, then sorts, filters, searches and exports", a
   ).toHaveAttribute("aria-sort", "ascending");
 
   await page.getByRole("button", { name: "Filter by status" }).click();
-  await page.getByLabel("Value").fill("ship");
-  await page.keyboard.press("Enter");
-  await expect(page.getByText("status contains ship")).toBeVisible();
+  await page.getByLabel("Value").selectOption("shipped");
+  await page.getByRole("button", { name: "Apply filter" }).click();
+  await expect(page.getByText("status equals shipped")).toBeVisible();
   await page.getByLabel("Search rows").fill("front desk");
   await expect(await cell(page, 1, "note")).toHaveText(
     "Leave at the front desk"
@@ -78,17 +78,54 @@ test("edits a cell with the keyboard and takes the change back", async ({
   page,
 }) => {
   await page.goto(story("playground"));
-  const status = await cell(page, 2, "status");
-  await expect(status).toHaveText("shipped");
-  await status.dblclick();
-  await page.keyboard.type("refunded");
+  const total = await cell(page, 2, "total");
+  const before = await total.innerText();
+  await total.dblclick();
+  // A comma stands for the decimal point: some numeric keyboards have no other.
+  await page.keyboard.type("12,5");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("Saved status")).toBeVisible();
-  await expect(status).toHaveText("refunded");
+  await expect(page.getByText("Saved total")).toBeVisible();
+  await expect(total).toHaveText("12.5");
   // Enter must not also press the button that gets the focus next.
   await expect(page.getByRole("complementary")).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(status).toHaveText("shipped");
+  await expect(total).toHaveText(before);
+});
+
+test("picks a value of an enum in a cell", async ({ page }) => {
+  await page.goto(story("playground"));
+  const carrier = await cell(page, 2, "carrier");
+  const before = await carrier.innerText();
+  await carrier.dblclick();
+  const list = page.getByLabel("Edit carrier");
+  await expect(list.getByRole("option")).toHaveText([
+    "NULL",
+    "post",
+    "courier",
+    "pickup",
+  ]);
+  const next = before === "pickup" ? "courier" : "pickup";
+  await list.selectOption(next);
+  await expect(page.getByText("Saved carrier")).toBeVisible();
+  await expect(carrier).toHaveText(next);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(carrier).toHaveText(before);
+});
+
+test("picks a day and keeps the time", async ({ page }) => {
+  await page.goto(story("playground"));
+  const created = await cell(page, 1, "created_at");
+  await created.dblclick();
+  const field = page.getByLabel("Edit created_at");
+  await field.fill("2026-12-20 14:30:17.123456");
+  // The picker gets the focus, which must not save the cell yet.
+  await page.getByLabel("Pick a date for created_at").click();
+  await page.getByLabel("Pick a date for created_at").fill("2027-01-31T14:30");
+  await expect(field).toHaveValue("2027-01-31 14:30:17.123456");
+  await page.keyboard.press("Escape");
+  await field.press("Enter");
+  await expect(page.getByText("Saved created_at")).toBeVisible();
+  await expect(created).toHaveText("2027-01-31 14:30:17.123456");
 });
 
 test("saves a cell when the user clicks elsewhere", async ({ page }) => {
@@ -253,6 +290,22 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("textbox", { name: "metadata" })).toBeVisible();
     expect(await sizes()).toEqual(["16px"]);
   });
+});
+
+test("offers the numeric keyboard and a minus on a phone", async ({ browser }) => {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 760 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  await page.goto(story("playground"));
+  await page.getByLabel("Edit row 1", { exact: true }).tap();
+  const total = page.getByRole("textbox", { name: "total" });
+  await expect(total).toHaveAttribute("inputmode", "decimal");
+  await total.fill("12.5");
+  await page.getByLabel("Change the sign of total").tap();
+  await expect(total).toHaveValue("-12.5");
+  await page.close();
 });
 
 test("runs inside the documentation", async ({ page }) => {
