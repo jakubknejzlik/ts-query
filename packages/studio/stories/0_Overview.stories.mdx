@@ -104,14 +104,16 @@ const adapter: DataAdapter = {
 
 - **Return columns from `listTables` when you can.** The table filter then finds tables by column name too. Otherwise Studio loads columns when a table is opened.
 - **Leave out `rowCount` when counting is slow.** Paging does not need it: Studio asks for one row more than it shows.
-- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. A `uuid` can still be filtered by an exact value, and an enum when `describeTable` returns it with `kind: "text"`. `%` and `_` stand for themselves.
+- **Set `kind: "boolean"` for a column that stores 1 and 0 in an integer.** SQLite and MySQL cannot tell it from a number, unless it is declared as `BOOLEAN` or `tinyint(1)`.
+- **Set `values` for a column with a fixed list**, such as `values: ["new", "paid"]`. Studio then offers them in cells, forms and filters. It reads the list of an `ENUM` in MySQL and DuckDB by itself. PostgreSQL does not tell it, so an enum there cannot be edited without `values`.
+- **Search reads text columns only.** Types such as `uuid` and PostgreSQL enums are left out, because they have no `LIKE`. Both can still be filtered by an exact value, an enum once it has `values`. `%` and `_` stand for themselves.
 
 ## Editing
 
 - **A table needs a primary key.** Without one Studio shows it as read-only. Key columns cannot be edited.
 - **A row whose key does not identify it is read-only**, and Studio says why: a key that is `NULL`, or a number or time that may have been rounded on its way. Studio also warns when an `UPDATE` changed more than one row.
 - **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
-- **Enter or leaving a cell saves it**, Escape cancels. A message offers to undo the last change for a few seconds. A value that was not saved is never dropped in silence: its cell stays open, or a message shows it until you dismiss it.
+- **Enter or leaving a cell saves it**, Escape cancels. A boolean or a value of an enum is picked from a list, which has `NULL` where the column allows it, and the pick saves it. A calendar next to a date picks the day and keeps the seconds and the time zone that the text field shows. A message offers to undo the last change for a few seconds. A value that was not saved is never dropped in silence: its cell stays open, or a message shows it until you dismiss it.
 - **Set `readOnly`** on Studio, a table or a column to hide the controls. The API must still refuse the change.
 
 ## Structure

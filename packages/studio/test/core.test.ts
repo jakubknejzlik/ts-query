@@ -5,12 +5,15 @@ import {
   collectRows,
   createSource,
   columnKind,
+  columnValues,
   filterOperators,
   isSearchable,
   isSortable,
   needsValue,
   parseCellValue,
   parseFilterValue,
+  pickedDate,
+  pickerValue,
   readBooleans,
   rowProblem,
   toCsv,
@@ -74,10 +77,70 @@ describe("parseFilterValue", () => {
     ["timestamp", "2026-02-28T14:30", "2026-02-28 14:30"],
     ["timestamp", "2026-02-28", "2026-02-28"],
     ["timestamp", "2026-02-28 25:00", null],
+    ["timestamp", "2026-02-28 10:00:00.123456", "2026-02-28 10:00:00.123456"],
+    ["timestamp", "2026-02-28 10:00+01", null],
+    ["timestamptz", "2026-02-28 10:00+01", "2026-02-28 10:00+01"],
     ["text", "a b", "a b"],
     ["text", "   ", null],
   ])("%s %j → %j", (type, input, expected) => {
     expect(parseFilterValue(column(type), input)).toBe(expected);
+  });
+});
+
+describe("columnValues", () => {
+  it.each([
+    ["enum('new','paid')", ["new", "paid"]],
+    ["ENUM('it''s', 'a, b', 'x)', '')", ["it's", "a, b", "x)", ""]],
+    // MySQL escapes a backslash, DuckDB does not.
+    ["enum('a\\\\b','c\\nd')", ["a\\b", "c\nd"]],
+    ["enum('a\\b', 'c')", ["a\\b", "c"]],
+    // DuckDB, a list of enum values.
+    ["enum('new', 'paid')[]", undefined],
+    ["varchar(20)", undefined],
+  ])("reads them from %s", (type, values) => {
+    expect(columnValues(column(type))).toEqual(values);
+  });
+
+  it("takes them from the adapter first", () => {
+    const status = { ...column("USER-DEFINED"), values: ["new"] };
+    expect(columnValues(status)).toEqual(["new"]);
+    expect(columnKind(status)).toBe("text");
+    expect(filterOperators(status)).not.toContain("contains");
+    expect(columnValues({ ...column("enum('a')"), values: [] })).toBe(undefined);
+  });
+
+  it("keeps their letter case and an empty value", async () => {
+    const source = createSource({
+      execute: async (query) => ({
+        rows: query.serialize().includes("primary_key")
+          ? []
+          : [{ column_name: "status", data_type: "ENUM('New','')" }],
+      }),
+    });
+    const [status] = await source.describeTable("orders", { signal });
+    expect(status!.type).toBe("enum('New','')");
+    expect(parseFilterValue(status!, "")).toBe("");
+  });
+});
+
+describe("a picked date", () => {
+  it.each([
+    ["", "2027-01-31", "2027-01-31"],
+    ["", "2027-01-31T08:09", "2027-01-31 08:09"],
+    // Another day keeps the exact time, another time starts at the minute.
+    ["2026-12-20 14:30:17.123456+01", "2027-01-31T14:30", "2027-01-31 14:30:17.123456+01"],
+    ["2026-12-20T14:30:17.123456Z", "2026-12-20T15:00", "2026-12-20T15:00:00Z"],
+    ["2026-12-20 14:30", "2026-12-20T15:00", "2026-12-20 15:00"],
+  ])("turns %j with %s into %s", (text, picked, result) => {
+    expect(pickedDate(text, picked)).toBe(result);
+  });
+
+  it("starts from the text of the field", () => {
+    const at = column("datetime");
+    expect(pickerValue(at, "2026-12-20 14:30:17.5+01")).toBe("2026-12-20T14:30");
+    expect(pickerValue(at, "2026-12-20")).toBe("2026-12-20T00:00");
+    expect(pickerValue(at, "2026-02-30 10:00")).toBe("");
+    expect(pickerValue(column("date"), "2026-12-20")).toBe("2026-12-20");
   });
 });
 
@@ -368,6 +431,20 @@ describe("row updates", () => {
       false
     );
     expect(read()[0]).toEqual({ ...first, quantity: 77 });
+  });
+
+  it("picks true, false and NULL of a boolean", async () => {
+    const db = await openDemoDatabase();
+    db.exec("CREATE TABLE flags (id INTEGER PRIMARY KEY, flag BOOLEAN)");
+    db.exec("INSERT INTO flags VALUES (1, 1)");
+    const source = createSource(sqliteAdapter(db));
+    const flags = await source.describeTable("flags", { signal });
+    let row = readBooleans(flags, [{ id: 1, flag: 1 }])[0]!;
+    for (const [flag, stored] of [[false, 0], [null, null], [true, 1]] as const) {
+      expect(await source.updateRow(buildRowUpdate("flags", flags, row, { flag }))).toBe(true);
+      expect(db.selectValue("SELECT flag FROM flags")).toBe(stored);
+      row = { ...row, flag };
+    }
   });
 
   it("writes NULL and finds a value that was NULL", async () => {

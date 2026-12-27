@@ -4,7 +4,14 @@ import {
   type Condition,
   type UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
-import { columnKind, formatValue, isCalendarDate, isUuid } from "./columns.js";
+import {
+  DATETIME,
+  columnKind,
+  formatValue,
+  isCalendarDate,
+  isUuid,
+  isWhole,
+} from "./columns.js";
 import type { RowUpdate, StudioColumn, StudioRow } from "./types.js";
 
 const isMissing = (value: unknown): value is null | undefined =>
@@ -34,9 +41,6 @@ export type ParsedValue =
   | { value: StudioRow[string]; error?: undefined }
   | { error: string };
 
-const DATETIME =
-  /^(\d{4}-\d\d-\d\d)[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d(:?\d\d)?)?$/;
-
 /** Turns text typed by the user into a value for the column. */
 export function parseCellValue(
   column: StudioColumn,
@@ -47,7 +51,7 @@ export function parseCellValue(
     case "number": {
       if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(text))
         return { error: "Enter a number" };
-      if (/int|serial/i.test(column.type) && text.includes("."))
+      if (isWhole(column) && text.includes("."))
         return { error: "Enter a whole number" };
       const digits = text.replace(/\D/g, "").replace(/^0+/, "");
       // Long numbers stay text, so that no digit is lost.

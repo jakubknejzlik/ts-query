@@ -22,9 +22,10 @@ CREATE TABLE products (
 CREATE TABLE orders (
   id INTEGER PRIMARY KEY,
   customer_id INTEGER NOT NULL REFERENCES customers (id),
-  status TEXT NOT NULL DEFAULT 'new',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'paid', 'shipped', 'delivered', 'cancelled')),
   total DECIMAL(10,2) NOT NULL,
   is_paid BOOLEAN NOT NULL,
+  carrier TEXT CHECK (carrier IN ('post', 'courier', 'pickup')),
   note TEXT,
   created_at DATETIME NOT NULL,
   metadata JSON
@@ -138,6 +139,7 @@ export function seed(db: Database) {
         from(STATUSES),
         120 + pick(24_000) + pick(4) * 0.25,
         pick(4) ? 1 : 0,
+        [null, "post", "courier", "pickup", "post"][i % 5]!,
         pick(3) ? null : from(NOTES),
         time((1240 - i) * 95 + pick(60)),
         pick(4)

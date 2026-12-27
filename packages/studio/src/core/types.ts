@@ -29,6 +29,11 @@ export interface StudioColumn {
   type: string;
   /** Overrides the kind derived from `type`. */
   kind?: ColumnKind;
+  /**
+   * The values the user can pick, in this order, for example of an enum in
+   * PostgreSQL. Read from `type` when it lists them, as in `enum('new','paid')`.
+   */
+  values?: string[];
   nullable?: boolean;
   primaryKey?: boolean;
   /** The default as the database prints it. */
