@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  columnKind,
   parseCellValue,
   valueText,
   type StudioColumn,
@@ -18,7 +19,10 @@ export interface CellEditorProps {
   onLost: (row: StudioRow, set: StudioRow, reason: string) => void;
 }
 
-/** Edits one cell. Enter or leaving the cell saves, Escape cancels. */
+/**
+ * Edits one cell. Enter or leaving the cell saves, Escape cancels. A boolean is
+ * picked instead of typed, and the pick saves it.
+ */
 export function CellEditor(props: CellEditorProps) {
   const { column } = props;
   // The row may load again meanwhile; the change is based on what was shown.
@@ -30,7 +34,9 @@ export function CellEditor(props: CellEditorProps) {
   const [refused, setRefused] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
+  // The text field, or the button of the value to start from.
+  const start = useRef<HTMLElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   const lose = () =>
     props.onLost(
@@ -45,8 +51,8 @@ export function CellEditor(props: CellEditorProps) {
 
   useEffect(() => {
     mounted.current = true;
-    input.current?.focus();
-    input.current?.select();
+    start.current?.focus();
+    if (start.current instanceof HTMLInputElement) start.current.select();
     return () => {
       mounted.current = false;
       // While a save is running, its answer decides.
@@ -57,9 +63,9 @@ export function CellEditor(props: CellEditorProps) {
   const close = () => {
     busy.current = true;
     // Focus would fall back to the page when the input goes away.
-    if (document.activeElement === input.current)
-      input.current
-        ?.closest("tr")
+    if (editor.current?.contains(document.activeElement))
+      editor.current
+        .closest("tr")
         ?.querySelector("button")
         ?.focus({ preventScroll: true });
     props.onClose();
@@ -89,10 +95,74 @@ export function CellEditor(props: CellEditorProps) {
   };
 
   const hint = `${column.name}-hint`;
+  if (columnKind(column) === "boolean") {
+    const choices = [true, false, ...(column.nullable ? [null] : [])];
+    const pick = (value: boolean | null) => {
+      if (busy.current) return;
+      const picked = value === null ? "" : String(value);
+      setText(picked);
+      setError(null);
+      if (picked === initial) close();
+      else void write(value);
+    };
+    const first = Math.max(
+      0,
+      choices.findIndex((value) => valueText(column, value) === initial)
+    );
+    return (
+      <div
+        ref={editor}
+        className="tsqs-cell-editor tsqs-choices"
+        role="group"
+        aria-label={`Edit ${column.name}`}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !busy.current) close();
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+          if (!step) return;
+          event.preventDefault();
+          const all = [...event.currentTarget.querySelectorAll("button")];
+          const at = all.indexOf(event.target as HTMLButtonElement);
+          all[(at + step + all.length) % all.length]?.focus();
+        }}
+        onBlur={(event) => {
+          const left = !event.currentTarget.contains(event.relatedTarget);
+          // Switching to another window keeps the element active.
+          if (left && document.activeElement !== event.target)
+            if (!busy.current && !error) close();
+        }}
+      >
+        {choices.map((value, index) => (
+          <button
+            key={String(value)}
+            ref={(button) => {
+              if (index === first) start.current = button;
+            }}
+            type="button"
+            aria-pressed={text === valueText(column, value)}
+            aria-disabled={saving || undefined}
+            // Safari does not focus a pressed button, which would close the cell.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => pick(value)}
+          >
+            {value === null ? "NULL" : String(value)}
+          </button>
+        ))}
+        {(error || saving) && (
+          <div className="tsqs-cell-hint" data-above={props.above || undefined}>
+            <span role="status" className={error ? "tsqs-error" : ""}>
+              {error ? `Not saved: ${error}` : "Saving…"}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
-    <div className="tsqs-cell-editor">
+    <div ref={editor} className="tsqs-cell-editor">
       <input
-        ref={input}
+        ref={(input) => {
+          start.current = input;
+        }}
         aria-label={`Edit ${column.name}`}
         aria-describedby={hint}
         aria-invalid={error ? true : undefined}

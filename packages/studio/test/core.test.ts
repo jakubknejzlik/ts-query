@@ -370,6 +370,20 @@ describe("row updates", () => {
     expect(read()[0]).toEqual({ ...first, quantity: 77 });
   });
 
+  it("picks true, false and NULL of a boolean", async () => {
+    const db = await openDemoDatabase();
+    db.exec("CREATE TABLE flags (id INTEGER PRIMARY KEY, flag BOOLEAN)");
+    db.exec("INSERT INTO flags VALUES (1, 1)");
+    const source = createSource(sqliteAdapter(db));
+    const flags = await source.describeTable("flags", { signal });
+    let row = readBooleans(flags, [{ id: 1, flag: 1 }])[0]!;
+    for (const [flag, stored] of [[false, 0], [null, null], [true, 1]] as const) {
+      expect(await source.updateRow(buildRowUpdate("flags", flags, row, { flag }))).toBe(true);
+      expect(db.selectValue("SELECT flag FROM flags")).toBe(stored);
+      row = { ...row, flag };
+    }
+  });
+
   it("writes NULL and finds a value that was NULL", async () => {
     const db = await openDemoDatabase();
     const source = createSource(sqliteAdapter(db));

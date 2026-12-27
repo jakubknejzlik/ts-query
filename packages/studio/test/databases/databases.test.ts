@@ -401,6 +401,22 @@ describe.each([
     }
   );
 
+  it("picks true, false and NULL of a boolean", async () => {
+    const active = async () => (await rows())[0]!;
+    // As the database describes the column, not as the test does.
+    const columns = await source.describeTable("samples", { signal });
+    expect(columnKind(columns.find(({ name }) => name === "active")!)).toBe(
+      "boolean"
+    );
+    for (const value of [false, null, true, false]) {
+      const update = buildRowUpdate("samples", columns, await active(), {
+        active: value,
+      });
+      expect(await write(update)).toBe(true);
+      expect((await active()).active).toBe(value);
+    }
+  });
+
   it("edits every column at once", async () => {
     const [row, ...others] = await rows();
     const set = Object.assign(

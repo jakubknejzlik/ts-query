@@ -128,6 +128,20 @@ test("keeps an invalid value next to the cell that is edited then", async ({
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("picks a boolean in a cell", async ({ page }) => {
+  await page.goto(story("playground"));
+  const paid = await cell(page, 1, "is_paid");
+  await expect(paid).toHaveText("true");
+  await paid.dblclick();
+  // NULL is not offered, because the column does not allow it.
+  await expect(paid.getByRole("button")).toHaveText(["true", "false"]);
+  await paid.getByRole("button", { name: "false" }).click();
+  await expect(page.getByText("Saved is_paid")).toBeVisible();
+  await expect(paid).toHaveText("false");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(paid).toHaveText("true");
+});
+
 test("edits a row in the form and guards unsaved changes", async ({ page }) => {
   await page.goto(story("playground"));
   await page.getByLabel("Edit row 1", { exact: true }).click();

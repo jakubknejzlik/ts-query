@@ -35,7 +35,7 @@ const isNull = (value: unknown) => value === null || value === undefined;
 
 /** Empty text to start from when a field stops being NULL. */
 const startText = (column: StudioColumn) =>
-  ({ boolean: "true", json: "{}" }[columnKind(column) as string] ?? "");
+  columnKind(column) === "json" ? "{}" : "";
 
 export function RowPanel(props: RowPanelProps) {
   const { table, columns, row, onSave } = props;
@@ -107,6 +107,8 @@ export function RowPanel(props: RowPanelProps) {
         (name in draft
           ? `Was: ${isNull(value) ? "NULL" : editorText(column, value)}`
           : null);
+    // The list of a boolean offers NULL itself.
+    const isChoice = columnKind(column) === "boolean";
     const shared = {
       id: `${id}-${name}`,
       className: "tsqs-input",
@@ -129,7 +131,7 @@ export function RowPanel(props: RowPanelProps) {
             <strong id={shared.id}>{name}</strong>
           )}
           <code>{column.type}</code>
-          {editable && column.nullable && (
+          {editable && column.nullable && !isChoice && (
             <label>
               <input
                 type="checkbox"
@@ -160,11 +162,20 @@ export function RowPanel(props: RowPanelProps) {
           >
             {isNull(value) ? "NULL" : valueText(column, value)}
           </div>
-        ) : columnKind(column) === "boolean" ? (
-          <select {...shared} disabled={saving || empty}>
-            {empty && <option value="">NULL</option>}
+        ) : isChoice ? (
+          <select
+            {...shared}
+            onChange={(event) => put(column, event.target.value || null)}
+          >
+            {(column.nullable || isNull(value)) && (
+              <option value="">NULL</option>
+            )}
             <option>true</option>
             <option>false</option>
+            {/* A tinyint(1) of MySQL can hold another number. */}
+            {!isNull(value) && typeof value !== "boolean" && (
+              <option>{editorText(column, value)}</option>
+            )}
           </select>
         ) : isLong(column, value) ? (
           <textarea {...shared} rows={5} />

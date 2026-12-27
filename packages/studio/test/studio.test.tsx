@@ -8,6 +8,7 @@ import type {
   RowUpdate,
   Source,
   StructureQuery,
+  StudioColumn,
   StudioRow,
 } from "../src/core/index.js";
 import { ManyRowsChangedError } from "../src/core/types.js";
@@ -464,6 +465,135 @@ describe("editing", () => {
     await screen.findByText("Saved note");
     expect(rows[1]!.note).toBeNull();
     expect(updateRow).toHaveBeenCalledOnce();
+  });
+
+  describe("a boolean", () => {
+    const open = async (
+      patch: Partial<StudioColumn> = {},
+      value: unknown = true
+    ) => {
+      const user = userEvent.setup();
+      const stored: StudioRow = { id: 1, name: "Ann", active: value };
+      const updateRow = vi.fn(async ({ set }: RowUpdate) => {
+        Object.assign(stored, set);
+        return true;
+      });
+      render(
+        <StrictMode>
+          <DataStudio
+            adapter={fakeAdapter({
+              describeTable: async () => [
+                { name: "id", type: "integer", primaryKey: true },
+                { name: "name", type: "text" },
+                { name: "active", type: "boolean", nullable: true, ...patch },
+              ],
+              selectRows: async () => [{ ...stored }],
+              updateRow,
+            })}
+            defaultTable="people"
+          />
+        </StrictMode>
+      );
+      await screen.findByText("Ann");
+      const edit = async (text: string) => {
+        await user.dblClick(screen.getByText(text, { selector: "td span" }));
+        return within(screen.getByRole("group", { name: "Edit active" }));
+      };
+      const sent = () => updateRow.mock.lastCall![0];
+      return { user, updateRow, edit, sent };
+    };
+    const names = (
+      group: { getAllByRole: (role: string) => HTMLElement[] },
+      role = "button"
+    ) => group.getAllByRole(role).map((item) => item.textContent);
+
+    it("is picked in a cell", async () => {
+      const { user, updateRow, edit, sent } = await open();
+      let group = await edit("true");
+      expect(names(group)).toEqual(["true", "false", "NULL"]);
+      expect(screen.queryByRole("textbox", { name: "Edit active" })).toBeNull();
+      await user.click(group.getByRole("button", { name: "false" }));
+      await screen.findByText("Saved active");
+      expect(sent()).toMatchObject({
+        set: { active: false },
+        expected: { active: true },
+      });
+      // With the keyboard: from false to NULL.
+      group = await edit("false");
+      expect(document.activeElement?.textContent).toBe("false");
+      await user.keyboard("{ArrowRight}{Enter}");
+      await screen.findByText("NULL");
+      expect(sent().set).toEqual({ active: null });
+      group = await edit("NULL");
+      await user.click(group.getByRole("button", { name: "true" }));
+      await screen.findByText("true");
+      expect(sent()).toMatchObject({
+        set: { active: true },
+        expected: { active: null },
+      });
+      expect(updateRow).toHaveBeenCalledTimes(3);
+    });
+
+    it("stays as it is without a pick", async () => {
+      const { user, updateRow, edit } = await open({ nullable: false });
+      const group = await edit("true");
+      expect(names(group)).toEqual(["true", "false"]);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("group", { name: "Edit active" })).toBeNull();
+      await edit("true");
+      await user.click(screen.getByRole("heading", { name: "people" }));
+      expect(screen.queryByRole("group", { name: "Edit active" })).toBeNull();
+      await user.click((await edit("true")).getByRole("button", { name: "true" }));
+      expect(screen.queryByRole("group", { name: "Edit active" })).toBeNull();
+      expect(updateRow).not.toHaveBeenCalled();
+    });
+
+    it("stays open when the pick is refused", async () => {
+      const { user, updateRow, edit } = await open();
+      updateRow.mockRejectedValueOnce(new Error("not allowed"));
+      const group = await edit("true");
+      await user.click(group.getByRole("button", { name: "false" }));
+      await screen.findByText("Not saved: not allowed");
+      await user.click(group.getByRole("button", { name: "false" }));
+      await screen.findByText("Saved active");
+    });
+
+    it("is picked in the form", async () => {
+      const { user, sent } = await open();
+      const list = async () => {
+        await user.click(screen.getByLabelText("Edit row 1"));
+        return screen.getByRole("combobox", { name: "active" });
+      };
+      expect(names(within(await list()), "option")).toEqual([
+        "NULL",
+        "true",
+        "false",
+      ]);
+      expect(screen.queryByLabelText("active is NULL")).toBeNull();
+      await user.selectOptions(screen.getByLabelText("active"), "NULL");
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await screen.findByText("Saved active");
+      expect(sent().set).toEqual({ active: null });
+      await user.selectOptions(await list(), "false");
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await waitFor(() => expect(sent().set).toEqual({ active: false }));
+    });
+
+    it("shows another number of a tinyint(1) and can replace it", async () => {
+      const { user, edit, sent } = await open({ type: "tinyint(1)" }, 2);
+      await user.click(screen.getByLabelText("Edit row 1"));
+      expect(
+        screen.getByRole<HTMLSelectElement>("combobox", { name: "active" }).value
+      ).toBe("2");
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      const group = await edit("2");
+      await user.click(group.getByRole("button", { name: "true" }));
+      await screen.findByText("Saved active");
+      expect(sent()).toMatchObject({
+        set: { active: true },
+        expected: { active: 2 },
+      });
+    });
   });
 
   it("does not overwrite a change of somebody else", async () => {
