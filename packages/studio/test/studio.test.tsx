@@ -584,8 +584,58 @@ describe("editing", () => {
     await waitFor(() => expect(screen.queryByText("Anna")).toBeNull());
   });
 
+  it("deletes the selected rows and keeps the ones that changed", async () => {
+    const { user, rows } = await setup();
+    await user.click(screen.getByLabelText("Select row 2"));
+    const all = screen.getByLabelText<HTMLInputElement>(
+      "Select all rows on this page"
+    );
+    expect(all.indeterminate).toBe(true);
+    screen.getByText("1 selected");
+    await user.click(all);
+    screen.getByText("2 selected");
+    await user.click(screen.getByLabelText("Edit row 1"));
+
+    rows[1]!.name = "Robert";
+    await user.click(screen.getByRole("button", { name: "Delete rows" }));
+    const dialog = within(
+      screen.getByRole("alertdialog", { name: "Delete 2 rows of users?" })
+    );
+    await user.click(dialog.getByRole("button", { name: "Delete 2 rows" }));
+    await dialog.findByText(
+      "Not deleted: 1 of 2 rows. The row has changed since it was loaded."
+    );
+    expect(rows.map((row) => row.id)).toEqual([2]);
+    // The form of a deleted row closes, and the other row stays selected.
+    expect(screen.queryByRole("complementary")).toBeNull();
+    screen.getByRole("alertdialog", { name: "Delete users 2?" });
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await screen.findByText("Robert");
+    screen.getByText("1 selected");
+    await user.click(screen.getByLabelText("Clear selection"));
+    expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
+  it("stops at once when deleting is not allowed", async () => {
+    const { user, adapter } = await setup();
+    adapter.deleteRow.mockRejectedValue(new AccessDeniedError());
+    await user.click(screen.getByLabelText("Select all rows on this page"));
+    await user.click(screen.getByRole("button", { name: "Delete rows" }));
+    await user.click(screen.getByRole("button", { name: "Delete 2 rows" }));
+    await screen.findByText(/^Not deleted: 2 of 2 rows. You do not have access/);
+    expect(adapter.deleteRow).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets the selection when other rows are shown", async () => {
+    const { user } = await setup();
+    await user.click(screen.getByLabelText("Select row 1"));
+    await user.type(screen.getByLabelText("Search rows"), "n");
+    expect(screen.queryByText("1 selected")).toBeNull();
+  });
+
   it("offers neither where the table cannot be changed", async () => {
     const { user } = await setup("log");
+    expect(screen.queryByRole("checkbox")).toBeNull();
     await user.click(screen.getByLabelText("Open row 1"));
     expect(screen.queryByRole("button", { name: "Delete row" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /^locked/ }));

@@ -17,7 +17,7 @@ npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-studio
 
 The demo runs a real SQLite database in your browser, compiled to WebAssembly and filled with a small made-up shop. Every click becomes a ts-query statement, and nothing leaves the page. Reload the page to start over.
 
-Double-click a cell to edit it, or open the pencil to edit or delete the whole row. _Add row_ opens a form for a new one. _Structure_ shows the columns, indexes and foreign keys of the table.
+Double-click a cell to edit it, or open the pencil to edit the whole row. Select rows to delete them together. _Add row_ opens a form for a new one. _Structure_ shows the columns, indexes and foreign keys of the table.
 
 <Demo theme="light" density="compact" defaultTable="orders" height={620} />
 
@@ -117,7 +117,7 @@ const adapter: DataAdapter = {
 - **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
 - **Enter or leaving a cell saves it**, Escape cancels. A boolean or a value of an enum is picked from a list, which has `NULL` where the column allows it, and the pick saves it. A calendar next to a date picks the day and keeps the seconds and the time zone that the text field shows. A message offers to undo the last change for a few seconds. A value that was not saved is never dropped in silence: its cell stays open, or a message shows it until you dismiss it.
 - **A new row holds only what was filled in** _(since version 0.2.0)_. The database adds defaults and numbers the row. The form shows the default of each column and marks the ones that need a value, but it does not stop the user: the database decides. A table without a primary key takes new rows too. When `describeTable` or `listTables` comes from the adapter, return `nullable`, `default` and `autoIncrement` for these hints.
-- **Deleting a row asks first** _(since version 0.2.0)_ and cannot be undone. The `DELETE` matches the primary key and the values the user saw, so a row that somebody has changed meanwhile stays. A foreign key can delete rows of other tables with it.
+- **Deleting a row asks first** _(since version 0.2.0)_ and cannot be undone. The bin next to the pencil deletes one row, the checkboxes select more rows of the page, with Shift a whole range. Each row gets a `DELETE` of its own, which matches the primary key and the values the user saw. A row that somebody has changed meanwhile stays, and so does one that the database refuses to delete, while the others go. A foreign key can delete rows of other tables with it.
 - **Set `readOnly`** on Studio, a table or a column to hide the controls. The API must still refuse the change.
 
 ## Structure

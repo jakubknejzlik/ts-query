@@ -218,14 +218,31 @@ test("adds a row, finds it and deletes it", async ({ page }) => {
   await expect(await cell(page, 1, "id")).toHaveText("1241");
   await expect(await cell(page, 1, "status")).toHaveText("new");
   await expect(await cell(page, 1, "note")).toHaveText("NULL");
-  await page.getByLabel("Edit row 1", { exact: true }).click();
-  await page.getByRole("button", { name: "Delete row" }).click();
+  await page.getByLabel("Delete row 1", { exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete orders 1241?" });
   await dialog.getByRole("button", { name: "Delete row" }).click();
   await expect(page.getByText("Row deleted")).toBeVisible();
   await expect(await cell(page, 1, "id")).toHaveText("1240");
   await expect(page.getByRole("button", { name: /^orders 1,240/ })).toBeVisible();
   await expect(page.getByRole("complementary")).toHaveCount(0);
+});
+
+test("deletes the selected rows", async ({ page }) => {
+  await page.goto(story("playground"));
+  await page.getByLabel("Select row 2", { exact: true }).check();
+  await page.getByLabel("Select row 5", { exact: true }).click({
+    modifiers: ["Shift"],
+  });
+  await expect(page.getByText("4 selected")).toBeVisible();
+  await page.getByRole("button", { name: "Delete rows" }).click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "Delete 4 rows of orders?",
+  });
+  await dialog.getByRole("button", { name: "Delete 4 rows" }).click();
+  await expect(page.getByText("4 rows deleted")).toBeVisible();
+  await expect(await cell(page, 2, "id")).toHaveText("6");
+  await expect(page.getByRole("button", { name: /^orders 1,236/ })).toBeVisible();
+  await expect(page.getByText("4 selected")).toHaveCount(0);
 });
 
 test("builds a table, changes it and drops it again", async ({ page }) => {

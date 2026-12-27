@@ -72,6 +72,7 @@ interface TableView {
   page: number;
   hidden: string[];
 }
+const NONE: ReadonlySet<string> = new Set();
 const EMPTY_VIEW: TableView = { filters: [], sort: null, page: 0, hidden: [] };
 
 export function DataStudio(props: DataStudioProps) {
@@ -106,7 +107,10 @@ function Studio(props: DataStudioProps) {
   // The row as it was opened. It stays when the rows behind it load again.
   const [openRow, setOpenRow] = useState<StudioRow | null>(null);
   const [adding, setAdding] = useState(false);
-  const [deleting, setDeleting] = useState<StudioRow | null>(null);
+  const [deleting, setDeleting] = useState<StudioRow[] | null>(null);
+  const [progress, setProgress] = useState(0);
+  // Keys of rows on this page. Another page or filter starts from nothing.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(NONE);
   const [opened, setOpened] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [leaving, setLeaving] = useState<{ then: () => void } | null>(null);
@@ -318,8 +322,15 @@ function Studio(props: DataStudioProps) {
   const problem =
     save && panelRow && columns ? rowProblem(columns, panelRow) : null;
 
+  const selectedRows =
+    (columns &&
+      save &&
+      rows?.filter((row) => selected.has(rowKey(columns, row) ?? ""))) ||
+    [];
+
   const change = (patch: Partial<TableView>) => {
     setView((current) => ({ ...current, page: 0, ...patch }));
+    setSelected(NONE);
     if (!dirty) showRow(null);
   };
   const clear = () => {
@@ -341,6 +352,7 @@ function Studio(props: DataStudioProps) {
       return;
     }
     setTable(name);
+    setSelected(NONE);
     setEditing(null);
     setView(EMPTY_VIEW);
     setSearchInput("");
@@ -467,6 +479,15 @@ function Studio(props: DataStudioProps) {
         onOpenRow={(row) => row !== openRow && guard(() => showRow(row))}
         onSave={save}
         onLost={lost}
+        selected={selected}
+        onSelect={(keys, on) =>
+          setSelected((current) => {
+            const next = new Set(current);
+            for (const key of keys) on ? next.add(key) : next.delete(key);
+            return next;
+          })
+        }
+        onDelete={save && ((row) => setDeleting([row]))}
       />
     );
   }
@@ -542,6 +563,7 @@ function Studio(props: DataStudioProps) {
                     mode !== item &&
                     guard(() => {
                       showRow(null);
+                      setSelected(NONE);
                       setMode(item);
                     })
                   }
@@ -718,6 +740,28 @@ function Studio(props: DataStudioProps) {
 
           {!structure && (
           <footer className="tsqs-bar">
+            {selectedRows.length > 0 ? (
+              <div className="tsqs-selection">
+                <span role="status">{selectedRows.length} selected</span>
+                <button
+                  type="button"
+                  className="tsqs-button tsqs-danger"
+                  onClick={() => setDeleting(selectedRows)}
+                >
+                  <Icon name="trash" />
+                  {selectedRows.length === 1 ? "Delete row" : "Delete rows"}
+                </button>
+                <button
+                  type="button"
+                  className="tsqs-button tsqs-ghost tsqs-icon"
+                  aria-label="Clear selection"
+                  title="Clear selection"
+                  onClick={() => setSelected(NONE)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            ) : (
             <label className="tsqs-page-size">
               {!narrow && "Rows per page"}
               <select
@@ -734,6 +778,7 @@ function Studio(props: DataStudioProps) {
                 ))}
               </select>
             </label>
+            )}
             <div className="tsqs-actions">
               <span aria-live="polite">
                 {!error && rows && rows.length > 0 &&
@@ -834,7 +879,7 @@ function Studio(props: DataStudioProps) {
           onClose={() => guard(() => showRow(null))}
           onSave={problem ? undefined : savePanel}
           onDelete={
-            save && !problem ? () => setDeleting(panelRow) : undefined
+            save && !problem ? () => setDeleting([panelRow]) : undefined
           }
           problem={problem}
         />
@@ -859,21 +904,42 @@ function Studio(props: DataStudioProps) {
 
       {deleting && columns && (
         <ConfirmDialog
-          title={`Delete ${table} ${columns
-            .filter((column) => column.primaryKey)
-            .map(({ name }) => formatValue(deleting[name]))
-            .join(", ")}?`}
-          text="This deletes the row. A foreign key may delete or change rows of other tables with it. It cannot be undone."
-          action="Delete row"
-          running="Deleting…"
+          title={
+            deleting.length === 1
+              ? `Delete ${table} ${columns
+                  .filter((column) => column.primaryKey)
+                  .map(({ name }) => formatValue(deleting[0]![name]))
+                  .join(", ")}?`
+              : `Delete ${deleting.length} rows of ${table}?`
+          }
+          text={`This deletes the ${
+            deleting.length === 1 ? "row" : "selected rows"
+          }. A foreign key may delete or change rows of other tables too. It cannot be undone.`}
+          action={
+            deleting.length === 1 ? "Delete row" : `Delete ${deleting.length} rows`
+          }
+          running={
+            deleting.length === 1
+              ? "Deleting…"
+              : `Deleting ${progress + 1} of ${deleting.length}…`
+          }
           failed="Not deleted"
           onConfirm={async () => {
-            const failed = await writes.remove(table!, columns, deleting);
-            if (failed !== null) return failed;
-            setDeleting(null);
-            showRow(null);
-            recount();
-            return null;
+            const { deleted, kept, error } = await writes.remove(
+              table!,
+              columns,
+              deleting,
+              setProgress
+            );
+            if (deleted.length) {
+              recount();
+              if (deleted.some((row) => rowKey(columns, row) === openKey))
+                showRow(null);
+            }
+            // The dialog goes on with the rows that are left.
+            setDeleting(kept.length ? kept : null);
+            if (!error || deleting.length === 1) return error;
+            return `${kept.length} of ${deleting.length} rows. ${error[0]!.toUpperCase()}${error.slice(1)}`;
           }}
           onClose={() => setDeleting(null)}
         />

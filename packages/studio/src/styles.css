@@ -435,13 +435,51 @@
 .tsqs .tsqs-table thead th[data-focused] {
   background: var(--tsqs-selected);
 }
+/* Stays in view when a wide table is scrolled to the side. */
 .tsqs .tsqs-table tr > :first-child {
-  width: 44px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 1px;
+}
+.tsqs .tsqs-table thead tr > :first-child {
+  z-index: 2;
+}
+.tsqs[data-narrow] .tsqs-table tr > :first-child {
+  left: auto;
+}
+.tsqs .tsqs-row-actions {
+  display: flex;
+  min-width: 44px;
+  padding: 0 4px;
+}
+.tsqs .tsqs-row-actions label {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: var(--tsqs-row);
+}
+.tsqs .tsqs-row-actions input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-row-delete:hover:not(:disabled) {
+  color: var(--tsqs-danger);
+}
+/* Selecting the row, or opening it, leads to the same on a phone. */
+.tsqs[data-narrow] .tsqs-button.tsqs-row-delete {
+  display: none;
+}
+.tsqs .tsqs-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .tsqs .tsqs-table tbody tr:hover td {
   background: var(--tsqs-hover);
 }
-.tsqs .tsqs-table tbody tr[data-open] td {
+.tsqs .tsqs-table tbody tr:is([data-open], [data-selected]) td {
   background: var(--tsqs-selected);
 }
 .tsqs .tsqs-table td > span {

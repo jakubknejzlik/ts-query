@@ -21,7 +21,15 @@ export interface Toast {
   undo?: () => void;
 }
 
+export interface RemoveResult {
+  deleted: StudioRow[];
+  kept: StudioRow[];
+  /** Why the first of the rows that were kept was not deleted. */
+  error: string | null;
+}
+
 const TOAST_TIME = 7000;
+const CHANGED = "the row has changed since it was loaded.";
 
 /** Says why a change was refused, to follow "Not saved: ". */
 export const describeFailure = (reason: unknown) =>
@@ -74,7 +82,7 @@ export function useRowWrites(
     let done = true;
     try {
       if (!(await write()))
-        error = "the row has changed since it was loaded.";
+        error = CHANGED;
     } catch (reason) {
       done = false;
       if (reason instanceof ManyRowsChangedError)
@@ -117,18 +125,51 @@ export function useRowWrites(
     return null;
   };
 
-  /** Deletes a row. Resolves to what went wrong, or `null`. */
+  /**
+   * Deletes rows, each with a statement of its own, so that a row somebody has
+   * changed stays and one refused row does not keep the others.
+   */
   const remove = async (
     table: string,
     columns: StudioColumn[],
-    row: StudioRow
-  ): Promise<string | null> => {
+    rows: StudioRow[],
+    onProgress: (count: number) => void
+  ): Promise<RemoveResult> => {
     setToast(null);
-    const { error, done } = await send(table, () =>
-      source.deleteRow(buildRowDelete(table, columns, row))
-    );
-    if (!error && done) notify("Row deleted");
-    return error;
+    const deleted: StudioRow[] = [];
+    const kept: StudioRow[] = [];
+    let error: string | null = null;
+    for (const [index, row] of rows.entries()) {
+      onProgress(index);
+      try {
+        if (await source.deleteRow(buildRowDelete(table, columns, row))) {
+          deleted.push(row);
+          continue;
+        }
+        error ??= CHANGED;
+      } catch (reason) {
+        if (reason instanceof ManyRowsChangedError) {
+          // The key is not unique after all, so nothing else may be deleted.
+          warn(`Check table ${table}: ${reason.message}`);
+          deleted.push(row);
+          kept.push(...rows.slice(index + 1));
+          if (kept.length) error ??= "the primary key is not unique.";
+          break;
+        }
+        error ??= describeFailure(reason);
+        if (reason instanceof AccessDeniedError) {
+          kept.push(...rows.slice(index));
+          break;
+        }
+      }
+      kept.push(row);
+    }
+    settled.current(table, null);
+    if (deleted.length && !error)
+      notify(
+        deleted.length === 1 ? "Row deleted" : `${deleted.length} rows deleted`
+      );
+    return { deleted, kept, error };
   };
 
   /** Adds a row. Resolves to what went wrong, or `null`. */
