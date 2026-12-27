@@ -401,6 +401,8 @@
   background: var(--tsqs-side);
 }
 .tsqs .tsqs-scroll {
+  /* A focused control must not end up under the columns that stay in view. */
+  scroll-padding-inline: 48px 88px;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -435,34 +437,45 @@
 .tsqs .tsqs-table thead th[data-focused] {
   background: var(--tsqs-selected);
 }
-/* Stays in view when a wide table is scrolled to the side. */
-.tsqs .tsqs-table tr > :first-child {
+/* Both stay in view when a wide table is scrolled to the side. */
+.tsqs .tsqs-table :is(.tsqs-row-select, .tsqs-row-actions) {
   position: sticky;
-  left: 0;
   z-index: 1;
   width: 1px;
 }
-.tsqs .tsqs-table thead tr > :first-child {
+.tsqs .tsqs-table thead :is(.tsqs-row-select, .tsqs-row-actions) {
   z-index: 2;
 }
-.tsqs[data-narrow] .tsqs-table tr > :first-child {
+.tsqs .tsqs-table .tsqs-row-select {
+  left: 0;
+}
+.tsqs[data-narrow] .tsqs-table .tsqs-row-select {
   left: auto;
 }
-.tsqs .tsqs-row-actions {
-  display: flex;
-  min-width: 44px;
-  padding: 0 4px;
-}
-.tsqs .tsqs-row-actions label {
+.tsqs .tsqs-row-select label {
   display: grid;
   place-items: center;
-  width: 32px;
+  width: 40px;
   height: var(--tsqs-row);
 }
-.tsqs .tsqs-row-actions input {
+.tsqs .tsqs-row-select input {
   width: 15px;
   height: 15px;
   accent-color: var(--tsqs-focus);
+}
+.tsqs .tsqs-table .tsqs-row-actions {
+  right: 0;
+  box-shadow: -1px 0 0 var(--tsqs-line);
+}
+.tsqs .tsqs-row-actions > div {
+  display: flex;
+  padding: 0 4px;
+}
+.tsqs .tsqs-row-actions button {
+  width: 34px;
+  height: var(--tsqs-row);
+  padding: 0;
+  color: var(--tsqs-muted);
 }
 .tsqs .tsqs-row-delete:hover:not(:disabled) {
   color: var(--tsqs-danger);
@@ -502,14 +515,6 @@
 .tsqs [data-null] {
   color: var(--tsqs-muted);
   font-style: italic;
-}
-.tsqs .tsqs-button.tsqs-row-open {
-  display: flex;
-  width: 34px;
-  height: var(--tsqs-row);
-  margin: 0 auto;
-  padding: 0;
-  color: var(--tsqs-muted);
 }
 .tsqs .tsqs-head {
   display: flex;

@@ -6,7 +6,7 @@ const story = (name: string) =>
 
 /** One cell of the grid, by row number and column name. */
 async function cell(page: Page, row: number, column: string) {
-  // The row actions come first, so more than one header means loaded columns.
+  // The checkboxes come first, so more than one header means loaded columns.
   await expect(page.getByRole("columnheader").nth(1)).toBeVisible();
   const headers = await page
     .getByRole("columnheader")

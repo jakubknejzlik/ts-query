@@ -109,9 +109,9 @@ export function RowsGrid(props: RowsGridProps) {
     <table className="tsqs-table" aria-busy={props.busy}>
       <thead>
         <tr>
-          <th scope="col" aria-label="Row actions">
-            {onDelete && keys.length > 0 && (
-              <div className="tsqs-row-actions">
+          {onDelete && (
+            <th scope="col" className="tsqs-row-select" aria-label="Selection">
+              {keys.length > 0 && (
                 <label>
                   <input
                     type="checkbox"
@@ -125,9 +125,9 @@ export function RowsGrid(props: RowsGridProps) {
                     onChange={(event) => onSelect(keys, event.target.checked)}
                   />
                 </label>
-              </div>
-            )}
-          </th>
+              )}
+            </th>
+          )}
           {columns.map((column) => {
             const { name } = column;
             const kind = columnKind(column);
@@ -180,6 +180,11 @@ export function RowsGrid(props: RowsGridProps) {
               </th>
             );
           })}
+          <th
+            scope="col"
+            className="tsqs-row-actions"
+            aria-label="Row actions"
+          />
         </tr>
       </thead>
       <tbody>
@@ -194,9 +199,8 @@ export function RowsGrid(props: RowsGridProps) {
               data-open={open || undefined}
               data-selected={(key !== null && selected.has(key)) || undefined}
             >
-              <td>
-                <div className="tsqs-row-actions">
-                {onDelete && (
+              {onDelete && (
+                <td className="tsqs-row-select">
                   <label>
                     <input
                       type="checkbox"
@@ -212,30 +216,8 @@ export function RowsGrid(props: RowsGridProps) {
                       }
                     />
                   </label>
-                )}
-                <button
-                  type="button"
-                  className="tsqs-button tsqs-ghost tsqs-row-open"
-                  aria-label={`${action} ${index + 1}`}
-                  title={action}
-                  onClick={() => props.onOpenRow(row)}
-                >
-                  <Icon name={onSave ? "edit" : "open"} />
-                </button>
-                {onDelete && (
-                  <button
-                    type="button"
-                    className="tsqs-button tsqs-ghost tsqs-row-open tsqs-row-delete"
-                    aria-label={`Delete row ${index + 1}`}
-                    title="Delete row"
-                    disabled={key === null}
-                    onClick={() => onDelete(row)}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                )}
-                </div>
-              </td>
+                </td>
+              )}
               {columns.map((column) => {
                 const value = row[column.name];
                 const text = formatValue(value);
@@ -284,6 +266,31 @@ export function RowsGrid(props: RowsGridProps) {
                   </td>
                 );
               })}
+              <td className="tsqs-row-actions">
+                <div>
+                  <button
+                    type="button"
+                    className="tsqs-button tsqs-ghost"
+                    aria-label={`${action} ${index + 1}`}
+                    title={action}
+                    onClick={() => props.onOpenRow(row)}
+                  >
+                    <Icon name={onSave ? "edit" : "open"} />
+                  </button>
+                  {onDelete && (
+                    <button
+                      type="button"
+                      className="tsqs-button tsqs-ghost tsqs-row-delete"
+                      aria-label={`Delete row ${index + 1}`}
+                      title="Delete row"
+                      disabled={key === null}
+                      onClick={() => onDelete(row)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  )}
+                </div>
+              </td>
             </tr>
           );
         })}
