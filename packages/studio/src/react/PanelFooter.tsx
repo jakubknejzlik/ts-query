@@ -24,7 +24,11 @@ export function PanelFooter(props: PanelFooterProps) {
         </p>
       )}
       <span className="tsqs-muted" role="status">
-        {leaving ? props.question : props.status}
+        {!leaving
+          ? props.status
+          : saving
+          ? "Still saving. Leave now?"
+          : props.question}
       </span>
       {leaving ? (
         <>
@@ -35,7 +39,7 @@ export function PanelFooter(props: PanelFooterProps) {
             autoFocus
             onClick={onStay}
           >
-            Keep editing
+            {saving ? "Stay" : "Keep editing"}
           </button>
           <button
             key="discard"
@@ -43,7 +47,7 @@ export function PanelFooter(props: PanelFooterProps) {
             className="tsqs-button tsqs-error"
             onClick={onLeave}
           >
-            Discard
+            {saving ? "Leave" : "Discard"}
           </button>
         </>
       ) : (

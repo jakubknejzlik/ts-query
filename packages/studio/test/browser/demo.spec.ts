@@ -107,6 +107,27 @@ test("saves a cell when the user clicks elsewhere", async ({ page }) => {
   await expect(total).toHaveText("99.5");
 });
 
+test("keeps an invalid value next to the cell that is edited then", async ({
+  page,
+}) => {
+  await page.goto(story("playground"));
+  await (await cell(page, 2, "total")).dblclick();
+  await page.keyboard.type("12x");
+  await (await cell(page, 5, "note")).dblclick();
+  const note = page.getByLabel("Edit note");
+  await expect(note).toBeFocused();
+  await expect(page.getByLabel("Edit total")).toHaveValue("12x");
+  await page.keyboard.type("Call first");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Saved note")).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    'total "12x": Enter a number'
+  );
+  await page.getByRole("button", { name: "Dismiss warning" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("edits a row in the form and guards unsaved changes", async ({ page }) => {
   await page.goto(story("playground"));
   await page.getByLabel("Edit row 1", { exact: true }).click();

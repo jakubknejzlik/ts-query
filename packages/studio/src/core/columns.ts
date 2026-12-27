@@ -33,8 +33,25 @@ export const isSearchable = (column: StudioColumn) =>
     column.type.trim()
   );
 
+/** PostgreSQL cannot order these types, nor their arrays. */
+const UNORDERED = /^(xml|point|line|lseg|box|path|polygon|circle|[xc]id)\b/i;
+
+/** Whether the user may sort by the column. */
 export const isSortable = (column: StudioColumn) =>
-  columnKind(column) !== "json";
+  columnKind(column) !== "json" &&
+  !/^json/i.test(column.type.trim()) &&
+  !UNORDERED.test(column.type.trim());
+
+const ORDERED =
+  /^(time|interval|bytea|inet|cidr|macaddr|bit|(var)?binary|(tiny|medium|long)?blob)\b(?!.*\[\])/i;
+
+/**
+ * Whether every database can order the column, so that Studio may sort by it
+ * on its own. An unknown type would make the table impossible to open.
+ */
+export const isOrdered = (column: StudioColumn) =>
+  isSortable(column) &&
+  (columnKind(column) !== "other" || ORDERED.test(column.type.trim()));
 
 const NULL_CHECKS: FilterOperator[] = ["isNull", "isNotNull"];
 

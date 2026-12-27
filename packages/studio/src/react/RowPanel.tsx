@@ -22,9 +22,10 @@ export interface RowPanelProps {
   onStay: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
-  onSaved: () => void;
-  /** Absent when the row cannot be edited. */
+  /** Absent when the row cannot be edited. The panel is closed after a save. */
   onSave?: SaveRow;
+  /** Why the row cannot be edited, when the others can. */
+  problem?: string | null;
 }
 
 /** Changed fields only, as typed. `null` stands for NULL. */
@@ -83,9 +84,9 @@ export function RowPanel(props: RowPanelProps) {
   const save = async () => {
     setSaving(true);
     const error = await onSave!(row, set);
-    if (!error) return props.onSaved();
+    if (!error) return;
     setSaving(false);
-    setFailure(error);
+    setFailure(`Not saved: ${error}`);
   };
 
   const field = (column: StudioColumn) => {
@@ -204,7 +205,14 @@ export function RowPanel(props: RowPanelProps) {
           if (count > 0 && !Object.keys(errors).length && !saving) void save();
         }}
       >
-        <div className="tsqs-fields">{columns.map(field)}</div>
+        <div className="tsqs-fields">
+          {props.problem && (
+            <p className="tsqs-problem" role="note">
+              This row is read-only: {props.problem}
+            </p>
+          )}
+          {columns.map(field)}
+        </div>
         {onSave && (
           <PanelFooter
             failure={failure}

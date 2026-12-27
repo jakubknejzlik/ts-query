@@ -37,7 +37,11 @@ export function useAsync<T>(
           if (!signal.aborted) setResult({ run, data });
         },
         (error: unknown) => {
-          if (!signal.aborted) setResult({ run, error });
+          if (!signal.aborted)
+            setResult({
+              run,
+              error: error ?? new Error("The data source did not answer."),
+            });
         }
       );
     return () => controller.abort();

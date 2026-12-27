@@ -1,5 +1,5 @@
 import { Cond, Q, type Condition, type SelectQuery } from "@jakub.knejzlik/ts-query";
-import { isSearchable, isSortable } from "./columns.js";
+import { isOrdered, isSearchable } from "./columns.js";
 import type {
   RowsRequest,
   StudioColumn,
@@ -20,14 +20,14 @@ const MAX_ORDER_COLUMNS = 8;
 
 /**
  * Orders by the chosen column, then by the primary key. Without a key it uses
- * other sortable columns, so equal rows do not move between pages.
+ * other columns, so equal rows do not move between pages.
  */
 function stableOrder(
   columns: StudioColumn[],
   sort: StudioSort | null
 ): StudioSort[] {
   const keys = columns.filter((column) => column.primaryKey);
-  const rest = keys.length ? keys : columns.filter(isSortable);
+  const rest = keys.length ? keys : columns.filter(isOrdered);
   return [
     ...(sort ? [sort] : []),
     ...rest
@@ -58,6 +58,16 @@ export function buildRowsRequest(
   };
 }
 
+/** Finds the text as it was typed: `%` and `_` stand for themselves. */
+function matchText(column: string, text: string, before: "" | "%"): Condition {
+  const escaped = text.replace(/[!%_]/g, "!$&");
+  return Cond.ilike(
+    column,
+    `${before}${escaped}%`,
+    escaped === text ? undefined : { escape: "!" }
+  );
+}
+
 export function filterCondition({ column, operator, value }: StudioFilter): Condition {
   switch (operator) {
     case "isNull":
@@ -73,9 +83,9 @@ export function filterCondition({ column, operator, value }: StudioFilter): Cond
     throw new Error(`Filter on ${column} needs a value`);
   switch (operator) {
     case "contains":
-      return Cond.ilike(column, `%${value}%`);
+      return matchText(column, String(value), "%");
     case "startsWith":
-      return Cond.ilike(column, `${value}%`);
+      return matchText(column, String(value), "");
     case "equals":
       return Cond.equal(column, value);
     case "notEquals":
@@ -102,7 +112,7 @@ export function toSelectQuery(request: RowsRequest): SelectQuery {
   if (search)
     query = query.where(
       Cond.or(
-        search.columns.map((column) => Cond.ilike(column, `%${search.text}%`))
+        search.columns.map((column) => matchText(column, search.text, "%"))
       )
     );
   for (const { column, direction } of request.orderBy)

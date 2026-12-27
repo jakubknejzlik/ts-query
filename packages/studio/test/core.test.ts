@@ -7,10 +7,12 @@ import {
   columnKind,
   filterOperators,
   isSearchable,
+  isSortable,
   needsValue,
   parseCellValue,
   parseFilterValue,
   readBooleans,
+  rowProblem,
   toCsv,
   toUpdateMutation,
   valueText,
@@ -181,6 +183,37 @@ describe("against SQLite", () => {
         ],
       })
     ).toEqual([]);
+  });
+
+  it("finds % and _ as they are typed", async () => {
+    const note = async (text: string) =>
+      source.updateRow({
+        table: "orders",
+        key: { id: 1 },
+        set: { note: text },
+        expected: {},
+      });
+    const [before] = (await select({
+      filters: [{ column: "id", operator: "equals", value: 1 }],
+    })) as { note: string | null }[];
+    await note("100% wool_x!");
+    const ids = async (patch: Partial<ViewState>) =>
+      (await select(patch)).map((row) => row.id);
+    const filter = (operator: FilterOperator, value: string) => ({
+      filters: [{ column: "note", operator, value }],
+    });
+    for (const search of ["100%", "L_X", "x!", "%"])
+      expect(await ids({ search }), search).toEqual([1]);
+    expect(await ids({ search: "1%w" })).toEqual([]);
+    expect(await ids(filter("contains", "0%"))).toEqual([1]);
+    expect(await ids(filter("startsWith", "100%"))).toEqual([1]);
+    expect(await ids(filter("startsWith", "1_0"))).toEqual([]);
+    await source.updateRow({
+      table: "orders",
+      key: { id: 1 },
+      set: { note: before!.note },
+      expected: {},
+    });
   });
 
   it("runs every operator offered for every column", async () => {
@@ -359,6 +392,69 @@ describe("row updates", () => {
   });
 });
 
+describe("rows that cannot be told apart", () => {
+  const key = (type: string): StudioColumn[] => [
+    { name: "id", type, primaryKey: true },
+    { name: "name", type: "text" },
+  ];
+  it.each([
+    ["bigint", 1, null],
+    ["bigint", "9007199254740993", null],
+    ["bigint", 9007199254740993n, null],
+    ["bigint", Number.MAX_SAFE_INTEGER, null],
+    ["bigint", 9007199254740992, "rounded"],
+    ["bigint", -9007199254740992, "rounded"],
+    ["decimal(30,20)", 0.5, null],
+    ["decimal(30,20)", 0.12345678901234568, "rounded"],
+    ["timestamptz", "2026-01-01 10:00:00.123456+00", null],
+    ["timestamptz", "2026-01-01T10:00:00.123Z", "rounded"],
+    ["timestamptz", new Date(0), "rounded"],
+    ["binary(16)", { type: "Buffer", data: [1] }, "cannot look up"],
+    ["text", "", null],
+    ["text", null, "NULL"],
+    ["text", undefined, "NULL"],
+  ])("%s %s: %s", (type, id, problem) => {
+    const row = { id, name: "a" };
+    const found = rowProblem(key(type), row);
+    if (problem === null) expect(found).toBeNull();
+    else {
+      expect(found).toContain(problem);
+      expect(() => buildRowUpdate("t", key(type), row, { name: "b" })).toThrow(
+        problem
+      );
+    }
+  });
+});
+
+describe("order without a primary key", () => {
+  const order = (types: string[]) =>
+    buildRowsRequest(
+      { table: "t", filters: [], search: "", sort: null, page: 0, pageSize: 1 },
+      types.map((type) => ({ name: type, type }))
+    ).orderBy.map((item) => item.column);
+  it("leaves out types that a database cannot order", () => {
+    expect(
+      order([
+        "point",
+        "json[]",
+        "ARRAY",
+        "USER-DEFINED",
+        "xml",
+        "polygon",
+        "integer",
+        "bytea",
+        "time without time zone",
+        "text",
+      ])
+    ).toEqual(["integer", "bytea", "time without time zone", "text"]);
+    expect(isSortable(column("point"))).toBe(false);
+    expect(isSortable(column("json[]"))).toBe(false);
+    // The user may still try these.
+    expect(isSortable(column("USER-DEFINED"))).toBe(true);
+    expect(isSortable(column("ARRAY"))).toBe(true);
+  });
+});
+
 describe("isSearchable", () => {
   it.each([
     ["text", true],
@@ -415,6 +511,14 @@ describe("createSource", () => {
       { type: "describe_table", tableName: "orders" },
       { type: "show_primary_key", tableName: "orders" },
     ]);
+  });
+
+  it("reports when more than one row was changed", async () => {
+    const { source } = answer({ affectedRows: 2 });
+    const update = { table: "t", key: { id: 1 }, set: { a: 1 }, expected: {} };
+    await expect(source.updateRow(update)).rejects.toThrow(
+      "2 rows were changed instead of one"
+    );
   });
 
   it("does not take an unclear answer for success", async () => {

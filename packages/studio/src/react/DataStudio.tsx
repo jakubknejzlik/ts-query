@@ -13,7 +13,9 @@ import {
   collectRows,
   createSource,
   DEFAULT_MAX_LIMIT,
+  formatValue,
   readBooleans,
+  rowProblem,
   structureOptions,
   toCsv,
   type DataAdapter,
@@ -121,8 +123,10 @@ function Studio(props: DataStudioProps) {
   const columns = table === null ? undefined : (listed ?? schema.columns[table]);
   const loadColumns = schema.load;
   useEffect(() => {
-    if (table !== null && !listed && tables.data) loadColumns(table);
-  }, [table, listed, tables.data, loadColumns]);
+    // A table can be opened even when the list of tables cannot be read.
+    if (table !== null && !listed && (tables.data || tables.error))
+      loadColumns(table);
+  }, [table, listed, tables.data, tables.error, loadColumns]);
 
   const known = useMemo(() => {
     const all = { ...schema.columns };
@@ -175,6 +179,18 @@ function Studio(props: DataStudioProps) {
     guard(() => showPanel(null, form));
   /** Asks first when the side panel holds changes that were not saved. */
   const guard = (then: () => void) => (dirty ? setLeaving({ then }) : then());
+  // What is on the screen when an answer arrives, maybe long after the click.
+  const now = useRef({ opened, table, leaving });
+  useEffect(() => {
+    now.current = { opened, table, leaving };
+  });
+  /** Closes the panel after its work is done, then does what was waiting. */
+  const finishPanel = () => {
+    const { leaving } = now.current;
+    showRow(null);
+    leaving?.then();
+    return leaving !== null;
+  };
 
   const writes = useRowWrites(source, (update, written) => {
     if (answer.data?.table !== update.table || !columns) return;
@@ -207,20 +223,23 @@ function Studio(props: DataStudioProps) {
     }
   };
   const structureChanged = ({ text, open: created, columns: changed }: Done) => {
-    showRow(null);
+    // The user may have moved on while the statement was running.
+    const left = now.current.opened !== opened || finishPanel();
     setDropping(null);
     writes.notify(text);
     setRevision((count) => count + 1);
     tables.reload();
     if (changed) {
       // Filters and sorting may name a column that is gone.
-      setView(EMPTY_VIEW);
+      if (now.current.table === table) setView(EMPTY_VIEW);
       if (!listed) loadColumns(table!, true);
     }
     if (created) {
       schema.forget(created);
-      show(created);
-      setMode("structure");
+      if (!left) {
+        show(created);
+        setMode("structure");
+      }
     }
   };
   const tableDropped = () => {
@@ -236,6 +255,28 @@ function Studio(props: DataStudioProps) {
       ? (row, set) => writes.save(table!, columns!, row, set)
       : undefined;
 
+  /** Reports a change that failed after its cell or form was gone. */
+  const lost = (row: StudioRow, set: StudioRow, reason: string) => {
+    const key = columns!
+      .filter((column) => column.primaryKey)
+      .map(({ name }) => formatValue(row[name]));
+    const values = Object.entries(set).map(([name, value]) =>
+      value === null ? `${name} NULL` : `${name} "${formatValue(value)}"`
+    );
+    writes.warn(
+      `Not saved in ${table} ${key.join(", ")}, ${values.join(", ")}: ${reason}`
+    );
+  };
+  const savePanel: SaveRow | undefined =
+    save &&
+    (async (row, set) => {
+      const error = await save(row, set);
+      const here = now.current.opened === opened;
+      if (!error && here) finishPanel();
+      if (error && !here) lost(row, set, error);
+      return error;
+    });
+
   // Until something is typed, the panel follows the rows behind it.
   const openKey = openRow && columns && rowKey(columns, openRow);
   const panelRow =
@@ -243,6 +284,8 @@ function Studio(props: DataStudioProps) {
       openKey &&
       rows?.find((item) => rowKey(columns!, item) === openKey)) ||
     openRow;
+  const problem =
+    save && panelRow && columns ? rowProblem(columns, panelRow) : null;
 
   const change = (patch: Partial<TableView>) => {
     setView((current) => ({ ...current, page: 0, ...patch }));
@@ -387,6 +430,7 @@ function Studio(props: DataStudioProps) {
         }}
         onOpenRow={(row) => row !== openRow && guard(() => showRow(row))}
         onSave={save}
+        onLost={lost}
       />
     );
   }
@@ -690,6 +734,8 @@ function Studio(props: DataStudioProps) {
           onSubmit={async (query, done) => {
             const failed = await changeStructure(query);
             if (failed === null) structureChanged(done);
+            else if (now.current.opened !== opened)
+              writes.warn(`Not saved: ${failed}`);
             return failed;
           }}
         />
@@ -738,24 +784,38 @@ function Studio(props: DataStudioProps) {
             setDirty(next);
           }}
           onClose={() => guard(() => showRow(null))}
-          onSaved={() => showRow(null)}
-          onSave={save}
+          onSave={problem ? undefined : savePanel}
+          problem={problem}
         />
       )}
 
-      {writes.toast && (
-        <div className="tsqs-toast" role="status">
-          <span>{writes.toast.text}</span>
-          {writes.toast.undo && (
-            <button type="button" onClick={writes.toast.undo}>
-              Undo
+      <div className="tsqs-toasts">
+        {writes.warnings.map((text, index) => (
+          <div key={index} className="tsqs-toast" role="alert">
+            <span>{text}</span>
+            <button
+              type="button"
+              aria-label="Dismiss warning"
+              onClick={() => writes.dismissWarning(index)}
+            >
+              <Icon name="close" />
             </button>
-          )}
-          <button type="button" aria-label="Dismiss" onClick={writes.dismiss}>
-            <Icon name="close" />
-          </button>
-        </div>
-      )}
+          </div>
+        ))}
+        {writes.toast && (
+          <div className="tsqs-toast" role="status">
+            <span>{writes.toast.text}</span>
+            {writes.toast.undo && (
+              <button type="button" onClick={writes.toast.undo}>
+                Undo
+              </button>
+            )}
+            <button type="button" aria-label="Dismiss" onClick={writes.dismiss}>
+              <Icon name="close" />
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

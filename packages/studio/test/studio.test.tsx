@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ import type {
   StructureQuery,
   StudioRow,
 } from "../src/core/index.js";
+import { ManyRowsChangedError } from "../src/core/types.js";
 import {
   AccessDeniedError,
   DataStudio as RealDataStudio,
@@ -285,6 +286,17 @@ describe("DataStudio", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
+  it("opens the default table when the list of tables fails", async () => {
+    const adapter = fakeAdapter({
+      listTables: vi.fn(async () => {
+        throw new Error("no list");
+      }),
+    });
+    render(<DataStudio adapter={adapter} defaultTable="people" />);
+    await screen.findByText("Person 1");
+    expect(screen.getByText("no list")).toBeTruthy();
+  });
+
   it("ignores a late answer of a table that was left", async () => {
     const user = userEvent.setup();
     let answer!: (rows: typeof people) => void;
@@ -528,6 +540,179 @@ describe("editing", () => {
     await screen.findByLabelText("Open row 1");
     expect(screen.queryByText(/^Read only/)).toBeNull();
   });
+
+  describe("with a slow backend", () => {
+    /** Holds every answer to a save until the test gives it. */
+    const slow = async () => {
+      const all = await setup();
+      const write = all.updateRow.getMockImplementation()!;
+      const waiting: (() => void)[] = [];
+      all.updateRow.mockImplementation(async (update) => {
+        const refused = await new Promise<string | void>((resolve) =>
+          waiting.push(resolve)
+        );
+        if (refused) throw new Error(refused);
+        return write(update);
+      });
+      const answer = (refused?: string) =>
+        act(async () => {
+          (waiting.shift()! as (refused?: string) => void)(refused);
+          // Lets the reload that follows finish too.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      return { ...all, answer };
+    };
+
+    it("keeps the next cell open when the previous one is saved", async () => {
+      const { user, rows, answer } = await slow();
+      await user.dblClick(screen.getByText("Ann"));
+      await user.keyboard("Eva");
+      await user.dblClick(screen.getByText("40"));
+      await user.keyboard("4");
+      await answer();
+      expect(rows[0]!.name).toBe("Eva");
+      expect(screen.queryByLabelText("Edit name")).toBeNull();
+      const age = screen.getByLabelText<HTMLInputElement>("Edit age");
+      expect(document.activeElement).toBe(age);
+      await user.keyboard("1{Enter}");
+      await answer();
+      expect(rows[1]!.age).toBe(41);
+    });
+
+    it("keeps the form of the next row open when the previous one is saved", async () => {
+      const { user, rows, answer } = await slow();
+      await user.click(screen.getByLabelText("Edit row 1"));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await user.click(screen.getByLabelText("Edit row 2"));
+      await user.click(screen.getByRole("button", { name: "Leave" }));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "by");
+      await answer();
+      expect(rows[0]!.name).toBe("Anna");
+      expect(screen.getByDisplayValue("Bobby")).toBeTruthy();
+    });
+
+    it("opens the row that waited for the save", async () => {
+      const { user, answer } = await slow();
+      await user.click(screen.getByLabelText("Edit row 1"));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await user.click(screen.getByLabelText("Edit row 2"));
+      expect(screen.getByText("Still saving. Leave now?")).toBeTruthy();
+      await answer();
+      expect(screen.getByRole("heading", { name: "users 2" })).toBeTruthy();
+    });
+
+    it("keeps a refused cell open next to the one being edited", async () => {
+      const { user, answer } = await slow();
+      await user.dblClick(screen.getByText("Ann"));
+      await user.keyboard("Eva");
+      await user.dblClick(screen.getByText("40"));
+      await user.keyboard("41");
+      await answer("name must be unique");
+      expect(screen.getByText("Not saved: name must be unique")).toBeTruthy();
+      expect(screen.getByDisplayValue("Eva")).toBeTruthy();
+      expect(screen.getByDisplayValue("41")).toBeTruthy();
+    });
+
+    it("reports a refused cell and form after the user has left the table", async () => {
+      const { user, answer } = await slow();
+      await user.dblClick(screen.getByText("Ann"));
+      await user.keyboard("Eva");
+      await user.click(screen.getByRole("button", { name: /^log/ }));
+      await answer("name must be unique");
+      const cell =
+        'Not saved in users 1, name "Eva": name must be unique';
+      expect(screen.getByText(cell)).toBeTruthy();
+
+      await user.click(screen.getByRole("button", { name: /^users/ }));
+      await user.click(await screen.findByLabelText("Edit row 2"));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "by");
+      await user.click(screen.getByRole("button", { name: "Save row" }));
+      await user.click(screen.getByRole("button", { name: /^log/ }));
+      await user.click(screen.getByRole("button", { name: "Leave" }));
+      await answer("too late");
+      expect(
+        screen.getByText('Not saved in users 2, name "Bobby": too late')
+      ).toBeTruthy();
+      // The older problem stays until it is dismissed.
+      expect(screen.getByText(cell)).toBeTruthy();
+      await user.click(
+        screen.getAllByRole("button", { name: "Dismiss warning" })[0]!
+      );
+      expect(screen.queryByText(cell)).toBeNull();
+    });
+  });
+
+  it("never drops an invalid value in silence", async () => {
+    const { user, updateRow } = await setup();
+    await user.dblClick(screen.getByText("30"));
+    await user.keyboard("12x");
+    await user.dblClick(screen.getByText("Bob"));
+    expect(screen.getByDisplayValue("12x")).toBeTruthy();
+    expect(screen.getByText("Enter a number")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByLabelText("Edit name"));
+    await user.click(screen.getByRole("button", { name: /^log/ }));
+    await screen.findByText('Not saved in users 1, age "12x": Enter a number');
+    expect(updateRow).not.toHaveBeenCalled();
+  });
+
+  it("does not open a cell again when the user comes back to its page", async () => {
+    const user = userEvent.setup();
+    const adapter = fakeAdapter({
+      updateRow: vi.fn(async () => {
+        throw new Error("name is taken");
+      }),
+    });
+    render(<DataStudio adapter={adapter} defaultTable="people" />);
+    await user.dblClick(await screen.findByText("Person 1"));
+    await user.keyboard("Eva{Enter}");
+    await screen.findByText("Not saved: name is taken");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("Person 26");
+    await user.click(screen.getByRole("button", { name: "Previous" }));
+    await screen.findByText("Person 1");
+    expect(screen.queryByLabelText("Edit name")).toBeNull();
+    expect(screen.getAllByRole("alert").map((item) => item.textContent)).toEqual(
+      ['Not saved in people 1, name "Eva": name is taken']
+    );
+  });
+
+  it.each([
+    ["is NULL", null],
+    ["may be rounded", 9007199254740992],
+  ])("shows a row whose key %s as read-only", async (reason, id) => {
+    const user = userEvent.setup();
+    const { adapter, rows, updateRow } = editableAdapter();
+    rows[0]!.id = id;
+    rows.push({ ...rows[0]!, name: "Cyd" });
+    render(<DataStudio adapter={adapter} defaultTable="users" />);
+    await user.dblClick(await screen.findByText("Ann"));
+    expect(screen.queryByLabelText("Edit name")).toBeNull();
+    const panel = screen.getByRole("complementary");
+    expect(within(panel).getByRole("note").textContent).toContain(
+      `This row is read-only: id ${reason}`
+    );
+    expect(within(panel).queryByRole("textbox")).toBeNull();
+    // Only the row that was opened is marked, although the keys look the same.
+    expect(document.querySelectorAll("tr[data-open]")).toHaveLength(1);
+    // The other rows can still be edited.
+    await user.dblClick(screen.getByText("Bob"));
+    await user.keyboard("Bea{Enter}");
+    await screen.findByText("Saved name");
+    expect(updateRow).toHaveBeenCalledOnce();
+  });
+
+  it("says when more than one row was changed", async () => {
+    const { user, updateRow } = await setup();
+    updateRow.mockRejectedValueOnce(new ManyRowsChangedError(2));
+    await user.dblClick(screen.getByText("Ann"));
+    await user.keyboard("Eva{Enter}");
+    await screen.findByText(
+      "Check table users: 2 rows were changed instead of one."
+    );
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
 });
 
 describe("structure", () => {
@@ -647,6 +832,31 @@ describe("structure", () => {
     expect(panel.getByText("Discard this form?")).toBeTruthy();
     await user.click(button("Discard"));
     await screen.findByRole("heading", { name: "empty" });
+  });
+
+  it("keeps the next form open when a slow change is done or refused", async () => {
+    const waiting: { resolve: () => void; reject: (reason: Error) => void }[] = [];
+    const { user } = await setup({
+      changeStructure: () =>
+        new Promise<void>((resolve, reject) => waiting.push({ resolve, reject })),
+    });
+    const add = async (name: string) => {
+      await user.click(button("Add column"));
+      if (screen.queryByText("Still saving. Leave now?"))
+        await user.click(button("Leave"));
+      const panel = submit("Add column to people");
+      await user.type(panel.getByRole("textbox", { name: "Name" }), name);
+      return () => user.click(panel.getByRole("button", { name: "Add column" }));
+    };
+    await (await add("one"))();
+    await (await add("two"))();
+    await add("three");
+    waiting[0]!.resolve();
+    await screen.findByText("Added column one");
+    expect(screen.getByDisplayValue("three")).toBeTruthy();
+    waiting[1]!.reject(new Error("no more columns"));
+    await screen.findByText("Not saved: no more columns");
+    expect(screen.getByDisplayValue("three")).toBeTruthy();
   });
 
   it("adds a foreign key of two columns", async () => {

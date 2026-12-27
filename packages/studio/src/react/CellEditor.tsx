@@ -14,6 +14,8 @@ export interface CellEditorProps {
   above: boolean;
   onSave: SaveRow;
   onClose: () => void;
+  /** The cell went away before the typed value could be saved. */
+  onLost: (row: StudioRow, set: StudioRow, reason: string) => void;
 }
 
 /** Edits one cell. Enter or leaving the cell saves, Escape cancels. */
@@ -24,13 +26,32 @@ export function CellEditor(props: CellEditorProps) {
   const initial = valueText(column, row[column.name]);
   const [text, setText] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+  // Tells a value that was sent and refused from one that does not fit.
+  const [refused, setRefused] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   const input = useRef<HTMLInputElement>(null);
+  const mounted = useRef(false);
+  const lose = () =>
+    props.onLost(
+      row,
+      { [column.name]: text },
+      error ?? "the row is no longer shown."
+    );
+  const unsaved = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    unsaved.current = text === initial ? null : lose;
+  });
 
   useEffect(() => {
+    mounted.current = true;
     input.current?.focus();
     input.current?.select();
+    return () => {
+      mounted.current = false;
+      // While a save is running, its answer decides.
+      if (!busy.current) unsaved.current?.();
+    };
   }, []);
 
   const close = () => {
@@ -49,17 +70,22 @@ export function CellEditor(props: CellEditorProps) {
     setSaving(true);
     const failed = await props.onSave(row, { [column.name]: value });
     if (!failed) return close();
+    if (!mounted.current)
+      return props.onLost(row, { [column.name]: value }, failed);
     busy.current = false;
     setSaving(false);
     setError(failed);
+    setRefused(true);
   };
 
   const commit = () => {
     if (busy.current) return;
     if (text === initial) return close();
     const parsed = parseCellValue(column, text);
-    if (parsed.error !== undefined) setError(parsed.error);
-    else void write(parsed.value);
+    if (parsed.error !== undefined) {
+      setError(parsed.error);
+      setRefused(false);
+    } else void write(parsed.value);
   };
 
   const hint = `${column.name}-hint`;
@@ -92,7 +118,11 @@ export function CellEditor(props: CellEditorProps) {
       />
       <div className="tsqs-cell-hint" data-above={props.above || undefined}>
         <span id={hint} role="status" className={error ? "tsqs-error" : ""}>
-          {error ?? (saving ? "Saving…" : "Enter saves, Esc cancels")}
+          {error
+            ? `${refused ? "Not saved: " : ""}${error}`
+            : saving
+            ? "Saving…"
+            : "Enter saves, Esc cancels"}
         </span>
         {column.nullable && !saving && (
           <button

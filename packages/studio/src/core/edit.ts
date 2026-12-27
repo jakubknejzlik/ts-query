@@ -104,6 +104,41 @@ function isComparable(column: StudioColumn, value: unknown): boolean {
   }
 }
 
+/** Whether the value may differ from the stored one because it was rounded. */
+function isRounded(column: StudioColumn, value: unknown): boolean {
+  if (value instanceof Date) return true;
+  if (typeof value === "number")
+    return Number.isInteger(value)
+      ? !Number.isSafeInteger(value)
+      : String(value).replace(/e.*|\D/g, "").replace(/^0+/, "").length > 15;
+  // A `Date` that travelled as JSON.
+  return (
+    columnKind(column) === "datetime" && /\.\d{3}Z$/.test(String(value))
+  );
+}
+
+/**
+ * Why the row cannot be told apart from the others by its primary key, or
+ * `null` when it can. An update of such a row could change another one.
+ */
+export function rowProblem(
+  columns: StudioColumn[],
+  row: StudioRow
+): string | null {
+  for (const column of columns) {
+    if (!column.primaryKey) continue;
+    const { name } = column;
+    const value = row[name];
+    if (isMissing(value))
+      return `${name} is NULL, so other rows may have the same primary key.`;
+    if (isRounded(column, value))
+      return `${name} may be rounded, so the primary key could belong to another row. The API has to send large numbers and times as text.`;
+    if (typeof value === "object")
+      return `${name} has a value that Studio cannot look up.`;
+  }
+  return null;
+}
+
 const pick = (columns: StudioColumn[], row: StudioRow): StudioRow =>
   Object.fromEntries(
     columns.map(({ name }) => [name, isMissing(row[name]) ? null : row[name]])
@@ -116,6 +151,8 @@ export function buildRowUpdate(
   row: StudioRow,
   set: StudioRow
 ): RowUpdate {
+  const problem = rowProblem(columns, row);
+  if (problem) throw new Error(problem);
   const changed = columns.filter((column) => column.name in set);
   return {
     table,

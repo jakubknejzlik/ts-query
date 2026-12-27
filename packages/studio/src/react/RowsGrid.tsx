@@ -4,12 +4,13 @@ import {
   formatValue,
   isEditable,
   isSortable,
+  rowProblem,
   type StudioColumn,
   type StudioFilter,
   type StudioRow,
   type StudioSort,
 } from "../core/index.js";
-import { CellEditor } from "./CellEditor.js";
+import { CellEditor, type CellEditorProps } from "./CellEditor.js";
 import { Icon } from "./icons.js";
 import type { SaveRow } from "./useRowWrites.js";
 
@@ -29,12 +30,13 @@ export interface RowsGridProps {
   onOpenRow: (row: StudioRow) => void;
   /** Absent when the rows cannot be edited. */
   onSave?: SaveRow;
+  onLost: CellEditorProps["onLost"];
 }
 
-/** The primary key as text, or `null` when the table has none. */
+/** The primary key as text, or `null` when it does not identify the row. */
 export function rowKey(columns: StudioColumn[], row: StudioRow) {
   const key = columns.filter((column) => column.primaryKey);
-  return key.length
+  return key.length && !rowProblem(columns, row)
     ? JSON.stringify(key.map((column) => formatValue(row[column.name])))
     : null;
 }
@@ -58,15 +60,25 @@ const SORT_HINT = {
 };
 
 export function RowsGrid(props: RowsGridProps) {
-  const { rows, sort, filters, openRow, focusColumn, onSave } = props;
+  const { rows, sort, filters, openRow, focusColumn } = props;
   const columns = props.columns.filter(
     ({ name }) => !props.hidden.includes(name)
   );
   const openKey = openRow && rowKey(props.columns, openRow);
-  const [editing, setEditing] = useState<{
-    row: string;
-    column: string;
-  } | null>(null);
+  // A cell that is still saving, or was refused, stays open next to a new one.
+  const [editing, setEditing] = useState<{ row: string; column: string }[]>([]);
+  const isEditing = (row: string | null, column: string) =>
+    editing.some((cell) => cell.row === row && cell.column === column);
+  useEffect(() => {
+    // Without this a cell would open again when the user comes back to its page.
+    const keys = new Set(rows.map((row) => rowKey(props.columns, row)));
+    setEditing((cells) => {
+      const left = cells.filter(
+        (cell) => keys.has(cell.row) && !props.hidden.includes(cell.column)
+      );
+      return left.length === cells.length ? cells : left;
+    });
+  }, [rows, props.columns, props.hidden]);
   const focused = useRef<HTMLTableCellElement>(null);
   useEffect(() => {
     focused.current?.scrollIntoView?.({ block: "nearest", inline: "center" });
@@ -135,6 +147,7 @@ export function RowsGrid(props: RowsGridProps) {
         {rows.map((row, index) => {
           const key = rowKey(props.columns, row);
           const open = row === openRow || (key !== null && key === openKey);
+          const onSave = key === null ? undefined : props.onSave;
           const action = onSave ? "Edit row" : "Open row";
           return (
             <tr key={key ?? index} data-open={open || undefined}>
@@ -152,11 +165,7 @@ export function RowsGrid(props: RowsGridProps) {
               {columns.map((column) => {
                 const value = row[column.name];
                 const text = formatValue(value);
-                if (
-                  onSave &&
-                  editing?.row === key &&
-                  editing.column === column.name
-                )
+                if (onSave && isEditing(key, column.name))
                   return (
                     <td key={column.name} data-kind={columnKind(column)}>
                       <CellEditor
@@ -164,7 +173,15 @@ export function RowsGrid(props: RowsGridProps) {
                         row={row}
                         above={index > 1 && index >= rows.length - 2}
                         onSave={onSave}
-                        onClose={() => setEditing(null)}
+                        onClose={() =>
+                          setEditing((cells) =>
+                            cells.filter(
+                              (cell) =>
+                                cell.row !== key || cell.column !== column.name
+                            )
+                          )
+                        }
+                        onLost={props.onLost}
                       />
                     </td>
                   );
@@ -181,7 +198,10 @@ export function RowsGrid(props: RowsGridProps) {
                       key !== null &&
                       isEditable(column) &&
                       fitsCell(column, value)
-                        ? setEditing({ row: key, column: column.name })
+                        ? setEditing((cells) => [
+                            ...cells,
+                            { row: key, column: column.name },
+                          ])
                         : props.onOpenRow(row)
                     }
                   >

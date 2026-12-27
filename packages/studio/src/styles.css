@@ -639,6 +639,17 @@
   height: 26px;
   padding: 0 8px;
 }
+.tsqs .tsqs-cell-editor:focus-within .tsqs-cell-hint {
+  /* Over the hint of a cell that is still saving or was refused. */
+  z-index: 3;
+}
+.tsqs .tsqs-problem {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--tsqs-line);
+  border-radius: var(--tsqs-radius);
+  background: var(--tsqs-side);
+}
 .tsqs .tsqs-badge {
   padding: 3px 8px;
   border: 1px solid var(--tsqs-line);
@@ -646,25 +657,34 @@
   color: var(--tsqs-muted);
   font-size: 12px;
 }
-.tsqs .tsqs-toast {
+.tsqs .tsqs-toasts {
   position: absolute;
   /* Over the free middle of the footer, so it hides no row. */
   bottom: 5px;
   left: 50%;
   z-index: 20;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   width: max-content;
   max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+.tsqs .tsqs-toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
   padding: 6px 8px 6px 14px;
   border-radius: var(--tsqs-radius);
   background: var(--tsqs-ink);
   color: var(--tsqs-bg);
   box-shadow: var(--tsqs-shadow);
-  transform: translateX(-50%);
 }
-.tsqs[data-narrow] .tsqs-toast {
+.tsqs[data-narrow] .tsqs-toasts {
   bottom: 68px;
 }
 .tsqs .tsqs-toast button {

@@ -115,10 +115,12 @@ async function openPostgres(): Promise<Database> {
   };
 }
 
+const MYSQL_URL =
+  process.env.MYSQL_URL ?? "mysql://root:studio@127.0.0.1:53306/studio";
+
 async function openMySQL(): Promise<Database> {
   const connection = await mysql.createConnection({
-    uri:
-      process.env.MYSQL_URL ?? "mysql://root:studio@127.0.0.1:53306/studio",
+    uri: MYSQL_URL,
     multipleStatements: true,
     supportBigNumbers: true,
     dateStrings: true,
@@ -190,6 +192,24 @@ const TYPED: Record<string, string> = {
   ref: "c2d6a1de-8a63-4a53-8d3e-6f1b8f0b7c21",
 };
 
+it("does not edit a row whose key mysql2 has rounded", async () => {
+  const db = await openMySQL();
+  const rounding = await mysql.createConnection(MYSQL_URL);
+  try {
+    await db.reset();
+    const [rows] = await rounding.query("SELECT * FROM samples ORDER BY id");
+    const row = (rows as StudioRow[])[0]!;
+    // The database holds …993, and …992 may be another row.
+    expect(row.id).toBe(9007199254740992);
+    expect(() =>
+      buildRowUpdate("samples", db.columns, row, { name: "Eva" })
+    ).toThrow("may be rounded");
+  } finally {
+    await rounding.end();
+    await db.close();
+  }
+});
+
 describe.each([
   ["PostgreSQL", openPostgres],
   ["MySQL", openMySQL],
@@ -249,6 +269,54 @@ describe.each([
     );
     expect(await names({ search: "o'h" })).toEqual(["O'Hara"]);
     expect(await names({ page: 1, pageSize: 2 })).toEqual(["O'Hara"]);
+  });
+
+  it("finds % and _ as they are typed", async () => {
+    const [row] = await rows();
+    await write(
+      buildRowUpdate("samples", db.columns, row!, { body: "100% wool_x! \\" })
+    );
+    const found = async (state: Partial<ViewState>) =>
+      (await rows(state)).map(({ body }) => body);
+    for (const search of ["100%", "L_X", "%", "!", "! \\"])
+      expect(await found({ search }), search).toHaveLength(1);
+    expect(await found({ search: "1%w" })).toEqual([]);
+    const startsWith = (value: string) => ({
+      filters: [{ column: "body", operator: "startsWith" as const, value }],
+    });
+    expect(await found(startsWith("100%"))).toHaveLength(1);
+    expect(await found(startsWith("1_0"))).toEqual([]);
+  });
+
+  it("opens a table without a key, whatever its types", async () => {
+    const postgres = db.flavor === Q.flavors.postgres;
+    await db.run("DROP TABLE IF EXISTS plain", []);
+    await db.run(
+      `CREATE TABLE plain (a point, b ${
+        postgres ? "json[], c xml, d int[], e polygon, f bytea" : "json, f blob"
+      }, g integer)`,
+      []
+    );
+    try {
+      await db.run("INSERT INTO plain (g) VALUES (2), (1)", []);
+      const columns = await source.describeTable("plain", { signal });
+      const request = buildRowsRequest(
+        {
+          table: "plain",
+          filters: [],
+          search: "",
+          sort: null,
+          page: 0,
+          pageSize: 25,
+        },
+        columns
+      );
+      expect(
+        (await source.selectRows(request, { signal })).map(({ g }) => g)
+      ).toEqual([1, 2]);
+    } finally {
+      await db.run("DROP TABLE plain", []);
+    }
   });
 
   it("runs every filter offered for every column", async () => {

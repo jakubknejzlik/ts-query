@@ -1,6 +1,7 @@
 import { Q } from "@jakub.knejzlik/ts-query";
 import { toUpdateMutation } from "./edit.js";
 import { toSelectQuery } from "./request.js";
+import { ManyRowsChangedError } from "./types.js";
 import type {
   DataAdapter,
   RequestOptions,
@@ -25,7 +26,10 @@ export interface Source {
     request: RowsRequest,
     options: RequestOptions
   ): Promise<StudioRow[]>;
-  /** Resolves to `false` when no row matched. */
+  /**
+   * Resolves to `false` when no row matched. Throws `ManyRowsChangedError` when
+   * the update has reached more than one.
+   */
   updateRow(update: RowUpdate): Promise<boolean>;
   listIndexes(table: string, options: RequestOptions): Promise<StudioIndex[]>;
   listForeignKeys(
@@ -104,7 +108,8 @@ export function createSource(adapter: DataAdapter): Source {
         throw new Error(
           "the data source did not say whether the row was changed."
         );
-      return affectedRows > 0;
+      if (affectedRows > 1) throw new ManyRowsChangedError(affectedRows);
+      return affectedRows === 1;
     },
 
     async listIndexes(table, options) {

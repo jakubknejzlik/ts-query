@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessDeniedError,
   buildRowUpdate,
+  ManyRowsChangedError,
   type RowUpdate,
   type Source,
   type StudioColumn,
@@ -37,8 +38,19 @@ export function useRowWrites(
   onSettled: (update: RowUpdate, written: boolean) => void
 ) {
   const [toast, setToast] = useState<Toast | null>(null);
+  // Problems stay until the user dismisses them, whatever is saved meanwhile.
+  const [warnings, setWarnings] = useState<string[]>([]);
   const dismiss = useCallback(() => setToast(null), []);
   const notify = useCallback((text: string) => setToast({ text }), []);
+  const warn = useCallback(
+    (text: string) => setWarnings((all) => [...all, text]),
+    []
+  );
+  const dismissWarning = useCallback(
+    (index: number) =>
+      setWarnings((all) => all.filter((_, at) => at !== index)),
+    []
+  );
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(dismiss, TOAST_TIME);
@@ -51,17 +63,23 @@ export function useRowWrites(
     settled.current = onSettled;
   });
 
-  const send = async (update: RowUpdate): Promise<string | null> => {
-    let error: string | null;
+  /** `done` is false when the change reached rows that it was not meant for. */
+  const send = async (
+    update: RowUpdate
+  ): Promise<{ error: string | null; done: boolean }> => {
+    let error: string | null = null;
+    let done = true;
     try {
-      error = (await source.updateRow(update))
-        ? null
-        : "the row has changed since it was loaded.";
+      if (!(await source.updateRow(update)))
+        error = "the row has changed since it was loaded.";
     } catch (reason) {
-      error = describeFailure(reason);
+      done = false;
+      if (reason instanceof ManyRowsChangedError)
+        warn(`Check table ${update.table}: ${reason.message}`);
+      else error = describeFailure(reason);
     }
     settled.current(update, error === null);
-    return error;
+    return { error, done };
   };
 
   const save = async (
@@ -72,15 +90,19 @@ export function useRowWrites(
   ): Promise<string | null> => {
     setToast(null);
     const names = Object.keys(set);
-    const error = await send(buildRowUpdate(table, columns, row, set));
-    if (error) return `Not saved: ${error}`;
+    const { error, done } = await send(
+      buildRowUpdate(table, columns, row, set)
+    );
+    if (error) return error;
+    if (!done) return null;
     const before = Object.fromEntries(names.map((name) => [name, row[name]]));
     const undo = async () => {
       setToast(null);
-      const failed = await send(
+      const undone = await send(
         buildRowUpdate(table, columns, { ...row, ...set }, before)
       );
-      setToast({ text: failed ? `Not undone: ${failed}` : "Change undone" });
+      if (undone.error) warn(`Not undone: ${undone.error}`);
+      else if (undone.done) notify("Change undone");
     };
     setToast({
       text: names.length === 1 ? `Saved ${names[0]}` : "Row saved",
@@ -89,5 +111,5 @@ export function useRowWrites(
     return null;
   };
 
-  return { toast, dismiss, notify, save };
+  return { toast, dismiss, notify, warnings, warn, dismissWarning, save };
 }

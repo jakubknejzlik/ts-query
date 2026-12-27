@@ -12,6 +12,7 @@ export {
 export {
   buildRowUpdate,
   isEditable,
+  rowProblem,
   parseCellValue,
   toUpdateMutation,
   valueText,

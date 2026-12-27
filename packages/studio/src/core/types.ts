@@ -202,3 +202,11 @@ export class AccessDeniedError extends Error {
     this.name = "AccessDeniedError";
   }
 }
+
+/** The change was written, but not only to the row it was meant for. */
+export class ManyRowsChangedError extends Error {
+  constructor(count: number) {
+    super(`${count} rows were changed instead of one.`);
+    this.name = "ManyRowsChangedError";
+  }
+}
