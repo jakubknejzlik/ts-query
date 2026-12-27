@@ -164,6 +164,15 @@ This change affects results:
   `data_type`, such as `enum('new', 'paid')`. Before, it was `USER-DEFINED`. If you look for that
   text to find enums, look for `enum(` instead.
 
+If you send serialized queries between services:
+
+- The service that runs the query decides what `data_type` contains, also for queries from clients
+  with an older version.
+- Upgrade the services that run the queries before the clients that send `alterColumn`. Version 0.17
+  rejects it with `invalid_node`.
+- If `allowedNodes` contains `alter_table`, clients can now change existing columns too. Check
+  `query.getAction().kind` if they may only make some of the changes.
+
 This change affects TypeScript types only:
 
 - `AlterTableAction` and `DdlOperation` have the new member `alterColumn`. Handle it in
