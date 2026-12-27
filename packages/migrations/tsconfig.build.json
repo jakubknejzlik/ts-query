@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    // The package also runs in Workers, so its source must not use Node.
+    "types": []
+  },
+  "include": ["src"]
+}
