@@ -160,7 +160,7 @@ describe("MySQLFlavor", () => {
         Q.S`Unknown`
       ).toSQL(flavor);
       expect(result).toEqual(
-        'IFNULL(CONCAT(`firstName`," ",`lastName`),"Unknown")'
+        `IFNULL(CONCAT(COALESCE(\`firstName\`,'')," ",COALESCE(\`lastName\`,'')),"Unknown")`
       );
     });
   });
@@ -185,7 +185,7 @@ describe("MySQLFlavor", () => {
         Q.S`N/A`
       ).toSQL(flavor);
       expect(result).toEqual(
-        'IFNULL(CONCAT(YEAR(`date`),"-",MONTH(`date`)),"N/A")'
+        `IFNULL(CONCAT(COALESCE(YEAR(\`date\`),''),"-",COALESCE(MONTH(\`date\`),'')),"N/A")`
       );
     });
 
@@ -220,7 +220,7 @@ describe("MySQLFlavor", () => {
 
     it("should handle CONCAT", () => {
       expect(Fn.concat("a", "b", "c").toSQL(flavor)).toEqual(
-        "CONCAT(`a`,`b`,`c`)"
+        `CONCAT(COALESCE(\`a\`,''),COALESCE(\`b\`,''),COALESCE(\`c\`,''))`
       );
     });
 

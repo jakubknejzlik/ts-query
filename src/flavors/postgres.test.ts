@@ -180,12 +180,16 @@ describe("PostgresFlavor", () => {
           .field(Q.value(1))
           .field(Fn.multiply(Q.value(2), Q.value(3)))
           .field(Fn.concat("name", Q.value("x")));
+        const concat = (text: string) =>
+          name === "sqlite"
+            ? `(COALESCE(\`name\`,'') || ${text})`
+            : `CONCAT(COALESCE(${quote}name${quote},''),${text})`;
         expect(query.toSQLWithBindings(other)).toEqual({
-          sql: `SELECT ?, (? * ?), CONCAT(${quote}name${quote},?) `,
+          sql: `SELECT ?, (? * ?), ${concat("?")} `,
           bindings: [1, 2, 3, "x"],
         });
         expect(query.toSQL(other)).toBe(
-          `SELECT 1, (2 * 3), CONCAT(${quote}name${quote},${stringQuote}x${stringQuote}) `
+          `SELECT 1, (2 * 3), ${concat(`${stringQuote}x${stringQuote}`)} `
         );
       }
     );

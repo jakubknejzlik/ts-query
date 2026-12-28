@@ -9,6 +9,7 @@ import {
   OperationExpression,
 } from "../Expression";
 import { DateDiffArguments, parseDateDiff } from "../date-diff";
+import { literalNumber, literalValue } from "../literals";
 import { ISQLFlavor } from "../Flavor";
 import { UnionType } from "../Query";
 
@@ -30,6 +31,13 @@ export class DefaultFlavor implements ISQLFlavor {
   protected backslashEscapes = false;
   /** Whether the database drops the decimal part when it divides integers. */
   protected integerDivision = false;
+  /**
+   * Whether dividing by zero always returns NULL. MySQL does so in SELECT, but
+   * fails in INSERT and UPDATE.
+   */
+  protected divisionByZeroIsNull = false;
+  /** Whether SUBSTRING counts a negative start from the end of the text. */
+  protected negativeSubstringStart = false;
 
   constructor(public options?: FlavorOptions) {
     this.options = options;
@@ -189,7 +197,56 @@ export class DefaultFlavor implements ISQLFlavor {
         this.bindValue ? this.bindValue(interval) : interval
       } ${intervalType.toUpperCase()})`;
     }
+    if (name === "CONCAT") return this.escapeConcat(fn, args);
+    if (name === "SUBSTRING") return this.escapeSubstring(fn, args);
     return `${fn.name}(${args.join(",")})`;
+  }
+  /** CONCAT skips NULL, which MySQL and Timestream would return instead. */
+  protected escapeConcat(fn: FunctionExpression, args: string[]): string {
+    return `${fn.name}(${this.nullsAsText(fn, args).join(",")})`;
+  }
+  protected nullsAsText(fn: FunctionExpression, args: string[]): string[] {
+    return args.map((arg, i) =>
+      (literalValue(fn.value[i]) ?? null) === null ? `COALESCE(${arg},'')` : arg
+    );
+  }
+  /**
+   * The first character is 1 and a negative start counts from the end. Characters
+   * before the text are empty, so the last 4 characters of "abc" are "abc".
+   */
+  protected escapeSubstring(fn: FunctionExpression, args: string[]): string {
+    if (fn.value.length !== 3) return `${fn.name}(${args.join(",")})`;
+    const start = literalNumber(fn.value[1]);
+    const length = literalNumber(fn.value[2]);
+    const position = (value: number | undefined, arg: string) =>
+      value === undefined ? arg : this.escapeInteger(value);
+    if (start === 0) {
+      throw new Error(
+        "Invalid SUBSTRING start: 0. The first character is 1, and a negative start counts from the end"
+      );
+    }
+    if (length !== undefined && length < 0) {
+      throw new Error(`Invalid SUBSTRING length: ${length}`);
+    }
+    if (start === undefined || start > 0 || this.negativeSubstringStart) {
+      return `${fn.name}(${args[0]},${position(start, args[1])},${position(
+        length,
+        args[2]
+      )})`;
+    }
+    if (length === undefined) {
+      throw new Error("SUBSTRING with a negative start needs a literal length");
+    }
+    // Count from the end by reading the reversed text from its beginning.
+    const fromEnd = -start;
+    const count = Math.min(length, fromEnd);
+    return `REVERSE(${fn.name}(REVERSE(${args[0]}),${this.escapeInteger(
+      fromEnd - count + 1
+    )},${this.escapeInteger(count)}))`;
+  }
+  /** A number where the database must not guess the type of a placeholder. */
+  protected escapeInteger(value: number): string {
+    return this.escapeValue(value);
   }
   protected escapeDateDiff(
     { date1, date2, unit }: DateDiffArguments,
@@ -210,16 +267,26 @@ export class DefaultFlavor implements ISQLFlavor {
     options?: ISequelizableOptions
   ): string {
     return this.joinOperands(
-      fn.operation,
+      fn,
       fn.value.map((x) => Expression.deserialize(x).toSQL(this, options))
     );
   }
-  protected joinOperands(operation: string, operands: string[]): string {
-    if (operation === "/" && this.integerDivision && operands.length > 1) {
-      // Unlike a cast, this keeps the precision of decimal operands.
-      operands = [`${operands[0]} * 1.0`, ...operands.slice(1)];
+  protected joinOperands(fn: OperationExpression, operands: string[]): string {
+    if (fn.operation === "/") {
+      operands = operands.map((operand, i) => {
+        if (i > 0) {
+          if (this.divisionByZeroIsNull) return operand;
+          const divisor = literalNumber(fn.value[i]);
+          if (divisor === undefined) return `NULLIF(${operand}, 0)`;
+          return divisor === 0 ? "NULL" : operand;
+        }
+        // Unlike a cast, this keeps the precision of decimal operands.
+        return this.integerDivision && operands.length > 1
+          ? `${operand} * 1.0`
+          : operand;
+      });
     }
-    return `(${operands.join(` ${operation} `)})`;
+    return `(${operands.join(` ${fn.operation} `)})`;
   }
   escapeUnion(unionType: UnionType, leftSQL: string, rightSQL: string): string {
     return `(${leftSQL}) ${unionType} (${rightSQL})`;

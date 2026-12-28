@@ -50,7 +50,7 @@ describe("DuckDBFlavor", () => {
         lastYearColumn: "previous_price",
       }).toSQL(flavor)
     ).toBe(
-      'CASE WHEN ("current_price" = 0 AND "previous_price" = 0) THEN +0 ELSE CASE WHEN "previous_price" = 0 THEN NULL ELSE CASE WHEN "current_price" = 0 THEN -1 ELSE (("current_price" - "previous_price") / ABS("previous_price")) END END END'
+      'CASE WHEN ("current_price" = 0 AND "previous_price" = 0) THEN +0 ELSE CASE WHEN "previous_price" = 0 THEN NULL ELSE CASE WHEN "current_price" = 0 THEN -1 ELSE (("current_price" - "previous_price") / NULLIF(ABS("previous_price"), 0)) END END END'
     );
   });
   it("renders literals, NULLs and mutations", () => {

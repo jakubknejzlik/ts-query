@@ -13,6 +13,7 @@ export class DuckDBFlavor extends DefaultFlavor {
   readonly capabilities = flavorCapabilities.duckdb;
   protected columnQuotes = '"';
   protected stringQuotes = "'";
+  protected negativeSubstringStart = true;
   onBindingCast?: (placeholder: string, cast: string) => void;
   parameterPlaceholder(index: number): string {
     return `$${index}`;
@@ -62,7 +63,7 @@ export class DuckDBFlavor extends DefaultFlavor {
         )
       )
         throw new Error("Invalid DATEADD interval type");
-      const date = ExpressionBase.deserialize(fn.value[0]).toSQL(this, options);
+      const date = this.escapeDate(fn.value[0], options);
       if (this.bindValue) {
         const placeholder = this.bindValue(`${amount} ${unit}`);
         const sql = `CAST(${placeholder} AS INTERVAL)`;
@@ -80,6 +81,7 @@ export class DuckDBFlavor extends DefaultFlavor {
       return `CASE WHEN ${condition} THEN ${thenValue} ELSE ${elseValue} END`;
     }
     if (name === "IFNULL") return `COALESCE(${args().join(",")})`;
+    if (name === "SUBSTRING") return this.escapeSubstring(fn, args());
     return `${fn.name}(${args().join(",")})`;
   }
   /** Untyped literals would not resolve to a date function or operator. */
