@@ -1,9 +1,10 @@
 import { Cond, Q, type Condition, type SelectQuery } from "@jakub.knejzlik/ts-query";
-import { isOrdered, isSearchable } from "./columns.js";
+import { columnKind, isOrdered, isSearchable } from "./columns.js";
 import type {
   RowsRequest,
   StudioColumn,
   StudioFilter,
+  StudioIndex,
   StudioSort,
 } from "./types.js";
 
@@ -18,28 +19,83 @@ export interface ViewState {
 
 const MAX_ORDER_COLUMNS = 8;
 
+/** The order an index keeps, or `null` when it cannot serve every row. */
+function indexOrder(
+  index: StudioIndex,
+  columns: StudioColumn[]
+): StudioSort[] | null {
+  if (!index.columns || index.where) return null;
+  const order: StudioSort[] = [];
+  for (const part of index.columns.split(", ")) {
+    // Anything else is an expression or has an order of its own.
+    const [, name, descending] = /^(.+?)( DESC)?$/.exec(part)!;
+    const column = columns.find((item) => item.name === name);
+    if (!column || !isOrdered(column)) return null;
+    order.push({ column: column.name, direction: descending ? "desc" : "asc" });
+  }
+  return order;
+}
+
+/**
+ * The order of a table without a primary key. A unique index without NULL is as
+ * good as a key. Any other index goes before the rest of the columns:
+ * PostgreSQL then reads only the start of it, not the whole table.
+ */
+function keylessOrder(
+  columns: StudioColumn[],
+  indexes: StudioIndex[]
+): StudioSort[] {
+  const usable = indexes.flatMap((index) => {
+    const order = indexOrder(index, columns);
+    return order ? [{ unique: index.unique, order }] : [];
+  });
+  const required = ({ column }: StudioSort) =>
+    columns.some((item) => item.name === column && item.nullable === false);
+  const key = usable.find((item) => item.unique && item.order.every(required));
+  if (key) return key.order;
+  // Many rows share a text such as a status, but few share a time or a number.
+  const first =
+    usable.find(({ unique }) => unique) ??
+    usable.find(({ order }) =>
+      columns.some(
+        (item) => item.name === order[0]!.column && columnKind(item) !== "text"
+      )
+    ) ??
+    usable[0];
+  const order = first?.order ?? [];
+  return [
+    ...order,
+    ...columns
+      .filter((item) => isOrdered(item))
+      .filter(({ name }) => !order.some(({ column }) => column === name))
+      .map(({ name }) => ({ column: name, direction: "asc" as const })),
+  ].slice(0, Math.max(MAX_ORDER_COLUMNS, order.length));
+}
+
 /**
  * Orders by the chosen column, then by the primary key. Without a key it uses
  * other columns, so equal rows do not move between pages.
  */
 function stableOrder(
   columns: StudioColumn[],
-  sort: StudioSort | null
+  sort: StudioSort | null,
+  indexes: StudioIndex[]
 ): StudioSort[] {
-  const keys = columns.filter((column) => column.primaryKey);
-  const rest = keys.length ? keys : columns.filter(isOrdered);
-  return [
-    ...(sort ? [sort] : []),
-    ...rest
-      .filter((column) => column.name !== sort?.column)
-      .map((column) => ({ column: column.name, direction: "asc" as const })),
-  ].slice(0, Math.max(MAX_ORDER_COLUMNS, keys.length + 1));
+  const keys = columns
+    .filter((column) => column.primaryKey)
+    .map(({ name }) => ({ column: name, direction: "asc" as const }));
+  const rest = keys.length ? keys : keylessOrder(columns, indexes);
+  return sort
+    ? [sort, ...rest.filter(({ column }) => column !== sort.column)]
+    : rest;
 }
 
 /** Asks for one row more than a page holds, to learn whether another follows. */
 export function buildRowsRequest(
   state: ViewState,
-  columns: StudioColumn[]
+  columns: StudioColumn[],
+  /** Indexes of a table without a primary key, when they are known. */
+  indexes: StudioIndex[] = []
 ): RowsRequest {
   const text = state.search.trim();
   const searchable = columns
@@ -52,7 +108,7 @@ export function buildRowsRequest(
     ...(text && searchable.length
       ? { search: { text, columns: searchable } }
       : {}),
-    orderBy: stableOrder(columns, state.sort),
+    orderBy: stableOrder(columns, state.sort, indexes),
     limit: state.pageSize + 1,
     offset: state.page * state.pageSize,
   };

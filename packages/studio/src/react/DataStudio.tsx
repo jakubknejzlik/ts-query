@@ -14,7 +14,8 @@ import {
   createSource,
   DEFAULT_MAX_LIMIT,
   formatValue,
-  readBooleans,
+  readRows,
+  rowKeyOf,
   rowProblem,
   structureOptions,
   toCsv,
@@ -24,6 +25,7 @@ import {
   type StructureQuery,
   type StudioColumn,
   type StudioFilter,
+  type StudioIndex,
   type StudioRow,
   type StudioSort,
 } from "../core/index.js";
@@ -43,7 +45,13 @@ import {
 import { StructureView } from "./StructureView.js";
 import { TableTree } from "./TableTree.js";
 import { useAsync } from "./useAsync.js";
-import { describeFailure, useRowWrites, type SaveRow } from "./useRowWrites.js";
+import { useFocusReturn } from "./useFocusReturn.js";
+import {
+  CHANGED,
+  describeFailure,
+  useRowWrites,
+  type SaveRow,
+} from "./useRowWrites.js";
 
 export interface DataStudioProps {
   /** Keep the same object between renders: a new one loads everything again. */
@@ -73,6 +81,7 @@ interface TableView {
   hidden: string[];
 }
 const NONE: ReadonlySet<string> = new Set();
+const NO_INDEXES: StudioIndex[] = [];
 const EMPTY_VIEW: TableView = { filters: [], sort: null, page: 0, hidden: [] };
 
 export function DataStudio(props: DataStudioProps) {
@@ -97,6 +106,7 @@ function Studio(props: DataStudioProps) {
   const source = useMemo(() => createSource(adapter), [adapter]);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(root);
+  useFocusReturn(root);
   const [showTables, setShowTables] = useState(defaultTable === undefined);
 
   const [table, setTable] = useState<string | null>(defaultTable ?? null);
@@ -145,9 +155,31 @@ function Studio(props: DataStudioProps) {
 
   const maxLimit = source.maxLimit ?? DEFAULT_MAX_LIMIT;
   const size = Math.min(pageSize, maxLimit - 1);
+  // Without a primary key an index saves the database from sorting every row.
+  const keyless =
+    table !== null &&
+    mode === "rows" &&
+    !!columns &&
+    !columns.some((column) => column.primaryKey);
+  const indexes = useAsync(
+    keyless ? JSON.stringify([table, revision]) : null,
+    async (signal) => {
+      try {
+        return { table, items: await source.listIndexes(table!, { signal }) };
+      } catch {
+        // The rows can be read without them, only slower.
+        return { table, items: NO_INDEXES };
+      }
+    }
+  );
+  const orderIndexes = !keyless
+    ? NO_INDEXES
+    : indexes.data?.table === table && !indexes.loading
+    ? indexes.data.items
+    : null;
   const request = useMemo(
     () =>
-      table !== null && columns && mode === "rows"
+      table !== null && columns && orderIndexes && mode === "rows"
         ? buildRowsRequest(
             {
               table,
@@ -157,16 +189,28 @@ function Studio(props: DataStudioProps) {
               search,
               pageSize: size,
             },
-            columns
+            columns,
+            orderIndexes
           )
         : null,
-    [table, columns, mode, view.filters, view.sort, view.page, search, size]
+    [
+      table,
+      columns,
+      orderIndexes,
+      mode,
+      view.filters,
+      view.sort,
+      view.page,
+      search,
+      size,
+    ]
   );
   const answer = useAsync(request && JSON.stringify(request), async (signal) => ({
     table: request!.table,
-    rows: readBooleans(
+    rows: readRows(
       columns!,
-      await source.selectRows(request!, { signal })
+      await source.selectRows(request!, { signal }),
+      source.dialect
     ),
   }));
   // Rows of the previous table must not appear under the columns of this one.
@@ -288,14 +332,36 @@ function Studio(props: DataStudioProps) {
       `Not saved in ${table} ${key.join(", ")}, ${values.join(", ")}: ${reason}`
     );
   };
+  /** The row as it is stored now, `null` when it is gone. */
+  const readAgain = async (row: StudioRow) => {
+    try {
+      const key = rowKeyOf(columns!, row);
+      const found = await source.selectRow({ table: table!, key }, columns!);
+      return found && readRows(columns!, [found], source.dialect)[0]!;
+    } catch {
+      // Why the change was refused is worth more than this.
+      return undefined;
+    }
+  };
   const savePanel: SaveRow | undefined =
     save &&
     (async (row, set) => {
       const error = await save(row, set);
-      const here = now.current.opened === opened;
-      if (!error && here) finishPanel();
-      if (error && !here) lost(row, set, error);
-      return error;
+      const isHere = () => now.current.opened === opened;
+      if (!error) {
+        if (isHere()) finishPanel();
+        return null;
+      }
+      const found = error === CHANGED ? await readAgain(row) : undefined;
+      if (!isHere()) {
+        lost(row, set, error);
+        return error;
+      }
+      if (found === null) return "the row no longer exists.";
+      if (!found) return error;
+      // The next save starts from what is stored now.
+      setOpenRow(found);
+      return `${CHANGED} The form now shows what is stored. Save again to replace it with your changes.`;
     });
 
   const recount = () => {
@@ -942,6 +1008,18 @@ function Studio(props: DataStudioProps) {
             );
             if (deleted.length) {
               recount();
+              // Their buttons must not get the focus when the dialog closes.
+              const gone = new Set(deleted.map((row) => rowKey(columns, row)));
+              answer.patch((data) =>
+                data.table === table
+                  ? {
+                      ...data,
+                      rows: data.rows.filter(
+                        (row) => !gone.has(rowKey(columns, row))
+                      ),
+                    }
+                  : data
+              );
               if (deleted.some((row) => rowKey(columns, row) === openKey))
                 showRow(null);
             }
@@ -1188,7 +1266,7 @@ function useExport(source: Source, maxRows: number) {
         maxRows,
         signal
       );
-      download(`${request.table}.csv`, toCsv(request.columns, readBooleans(columns, rows)));
+      download(`${request.table}.csv`, toCsv(request.columns, readRows(columns, rows, source.dialect)));
       const count = `${rows.length.toLocaleString("en-US")} ${rows.length === 1 ? "row" : "rows"}`;
       setMessage(
         limited

@@ -22,6 +22,7 @@ export type ColumnKind =
   | "boolean"
   | "date"
   | "datetime"
+  | "time"
   | "json"
   | "other";
 
@@ -138,7 +139,15 @@ export interface RowUpdate {
    * values cannot be compared reliably, such as JSON, are left out.
    */
   expected: StudioRow;
+  /**
+   * Columns of `expected` that hold text. The database may take values for
+   * equal that differ in letter case or accents, so they are compared exactly.
+   */
+  text?: string[];
 }
+
+/** One row, by its primary key. */
+export type RowKey = Pick<RowUpdate, "table" | "key">;
 
 /** The row to delete, before it becomes a ts-query DELETE. */
 export type RowDelete = Omit<RowUpdate, "set">;

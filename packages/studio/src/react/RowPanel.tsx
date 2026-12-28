@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   columnKind,
   columnValues,
@@ -17,6 +17,7 @@ import type { SaveRow } from "./useRowWrites.js";
 export interface RowPanelProps {
   table: string;
   columns: StudioColumn[];
+  /** Changes when the row was read again after a conflict. */
   row: StudioRow;
   /** The user asked for something that would lose the changes. */
   leaving: boolean;
@@ -44,7 +45,9 @@ const startText = (column: StudioColumn) =>
 export function RowPanel(props: RowPanelProps) {
   const { table, columns, row, onSave } = props;
   const id = useId();
-  const [draft, setDraft] = useState<Draft>({});
+  const [typed, setTyped] = useState<Draft>({});
+  // The row that the last save was based on.
+  const [refused, setRefused] = useState<StudioRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -53,14 +56,23 @@ export function RowPanel(props: RowPanelProps) {
     ? key.map((column) => formatValue(row[column.name])).join(", ")
     : "row";
 
+  const isStored = (column: StudioColumn, text: string | null) => {
+    const value = row[column.name];
+    return isNull(value) ? text === null : text === editorText(column, value);
+  };
+  // Somebody else may have stored the same value meanwhile.
+  const draft: Draft = {};
+  for (const column of columns) {
+    const text = typed[column.name];
+    if (text !== undefined && !isStored(column, text)) draft[column.name] = text;
+  }
+
   const put = (column: StudioColumn, text: string | null) => {
     const { [column.name]: _, ...rest } = draft;
-    const value = row[column.name];
-    const same = isNull(value)
-      ? text === null
-      : text === editorText(column, value);
-    const next = same ? rest : { ...rest, [column.name]: text };
-    setDraft(next);
+    const next = isStored(column, text)
+      ? rest
+      : { ...rest, [column.name]: text };
+    setTyped(next);
     setFailure(null);
     props.onStay();
     props.onDirtyChange(Object.keys(next).length > 0);
@@ -83,6 +95,12 @@ export function RowPanel(props: RowPanelProps) {
     else set[column.name] = parsed.value;
   }
   const count = Object.keys(draft).length;
+  const { onDirtyChange } = props;
+  useEffect(() => {
+    if (count === 0) onDirtyChange(false);
+    // Only a new row can take changes away here; `put` reports the others.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row]);
   const changes = `${count} ${count === 1 ? "change" : "changes"}`;
 
   const save = async () => {
@@ -90,6 +108,7 @@ export function RowPanel(props: RowPanelProps) {
     const error = await onSave!(row, set);
     if (!error) return;
     setSaving(false);
+    setRefused(row);
     setFailure(`Not saved: ${error}`);
   };
 
@@ -101,6 +120,11 @@ export function RowPanel(props: RowPanelProps) {
     const empty = text === null;
     const editable = onSave && isEditable(column);
     const error = errors[name];
+    const overtaken =
+      name in draft &&
+      refused !== null &&
+      formatValue(refused[name]) !== formatValue(value);
+    const stored = isNull(value) ? "NULL" : editorText(column, value);
     const note = !onSave
       ? null
       : column.primaryKey
@@ -108,8 +132,10 @@ export function RowPanel(props: RowPanelProps) {
       : !editable
       ? "Cannot be edited here"
       : error ??
-        (name in draft
-          ? `Was: ${isNull(value) ? "NULL" : editorText(column, value)}`
+        (overtaken
+          ? `Changed meanwhile to: ${stored}`
+          : name in draft
+          ? `Was: ${stored}`
           : null);
     const isBoolean = columnKind(column) === "boolean";
     // A list offers NULL itself.
@@ -200,7 +226,7 @@ export function RowPanel(props: RowPanelProps) {
         {note && (
           <small
             id={`${id}-${name}-note`}
-            className={error ? "tsqs-error" : "tsqs-muted"}
+            className={error || overtaken ? "tsqs-error" : "tsqs-muted"}
           >
             {note}
           </small>

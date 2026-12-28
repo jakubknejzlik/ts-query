@@ -345,6 +345,37 @@ test("shows one pane at a time when it is narrow", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "customers" })).toBeVisible();
 });
 
+test("gives the focus back when a form or a dialog closes", async ({ page }) => {
+  await page.goto(story("playground"));
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Edit row 3").click();
+  await page.getByRole("textbox", { name: "note" }).focus();
+  await button("Cancel").click();
+  await expect(button("Edit row 3")).toBeFocused();
+
+  // Long texts open the form with a double click, which focuses nothing.
+  await (await cell(page, 2, "metadata")).dblclick();
+  await button("Close row").click();
+  await expect(button("Edit row 2")).toBeFocused();
+
+  await button("Delete row 4").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(button("Delete row 4")).toBeFocused();
+  const next = await (await cell(page, 5, "id")).innerText();
+  await page.keyboard.press("Enter");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete row" }).click();
+  await expect(page.getByText("Row deleted")).toBeVisible();
+  await expect(await cell(page, 4, "id")).toHaveText(next);
+  await expect(button("Delete row 4")).toBeFocused();
+
+  // The user has left, so nothing takes the focus again.
+  await page.getByRole("heading", { name: "orders" }).click();
+  await button("Dismiss").click();
+  await page.getByRole("heading", { name: "orders" }).click();
+  await expect(page.locator("body")).toBeFocused();
+});
+
 test.describe("on a phone", () => {
   test.use({
     viewport: { width: 390, height: 760 },
@@ -364,6 +395,9 @@ test.describe("on a phone", () => {
     await page.getByLabel("Edit row 1", { exact: true }).tap();
     await expect(page.getByRole("textbox", { name: "metadata" })).toBeVisible();
     expect(await sizes()).toEqual(["16px"]);
+    // The rows were not on the screen, so their buttons are new ones.
+    await page.getByLabel("Close row", { exact: true }).tap();
+    await expect(page.getByLabel("Edit row 1", { exact: true })).toBeFocused();
   });
 });
 

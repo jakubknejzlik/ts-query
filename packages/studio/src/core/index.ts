@@ -10,13 +10,16 @@ export {
   needsValue,
   parseFilterValue,
   pickedDate,
+  pickedTime,
   pickerValue,
   readBooleans,
+  readRows,
 } from "./columns.js";
 export {
   buildRowDelete,
   buildRowUpdate,
   isEditable,
+  rowKeyOf,
   rowProblem,
   parseCellValue,
   toDeleteMutation,
