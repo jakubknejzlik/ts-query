@@ -32,6 +32,7 @@ const HINTS: Record<string, string> = {
   number: "Number",
   date: "2026-12-31",
   datetime: "2026-12-31 14:30",
+  time: "14:30",
 };
 
 export function FilterForm(props: FilterFormProps) {

@@ -9,6 +9,7 @@ import {
   columnValues,
   isWhole,
   pickedDate,
+  pickedTime,
   pickerValue,
   type StudioColumn,
 } from "../core/index.js";
@@ -40,7 +41,7 @@ const optionOf = (value: string | null | undefined) =>
 
 /**
  * The field that suits the type of a column: a list for an enum, the numeric
- * keyboard for numbers, and a calendar next to dates. Everything but a list
+ * keyboard for numbers, and a picker next to dates and times. Everything but a list
  * stays a text field, so that no digit is rounded and any exact value fits.
  */
 export function ValueField(props: ValueFieldProps) {
@@ -116,7 +117,7 @@ export function ValueField(props: ValueFieldProps) {
       </span>
     );
 
-  if (kind === "date" || kind === "datetime")
+  if (kind === "date" || kind === "datetime" || kind === "time")
     return (
       <span className="tsqs-value-field">
         <input
@@ -126,18 +127,22 @@ export function ValueField(props: ValueFieldProps) {
           onChange={(event) => onChange(event.target.value)}
         />
         <span className="tsqs-date">
-          <Icon name="calendar" />
+          <Icon name={kind === "time" ? "clock" : "calendar"} />
           {/* Invisible above the icon: a tap opens the picker of the phone. */}
           <input
-            type={kind === "date" ? "date" : "datetime-local"}
+            type={kind === "datetime" ? "datetime-local" : kind}
             // The text field does the same with the keyboard.
             tabIndex={-1}
-            aria-label={`Pick a date for ${column.name}`}
+            aria-label={`Pick a ${kind === "time" ? "time" : "date"} for ${
+              column.name
+            }`}
             disabled={field.disabled || field.readOnly}
             value={pickerValue(column, text)}
             onClick={(event) => openPicker(event.currentTarget)}
             onChange={({ target }) => {
-              if (target.value) onChange(pickedDate(text, target.value));
+              if (!target.value) return;
+              const pick = kind === "time" ? pickedTime : pickedDate;
+              onChange(pick(text, target.value));
             }}
           />
         </span>

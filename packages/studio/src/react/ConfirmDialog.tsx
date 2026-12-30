@@ -25,7 +25,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const [typed, setTyped] = useState("");
   const [running, setRunning] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  // The browser keeps the focus inside and gives it back afterwards.
+  // The browser keeps the focus inside. Studio gives it back afterwards.
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();

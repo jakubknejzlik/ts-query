@@ -258,17 +258,23 @@ export function RowsGrid(props: RowsGridProps) {
                         cell.title = text;
                       else cell.removeAttribute("title");
                     }}
-                    onDoubleClick={() =>
-                      onSave &&
-                      key !== null &&
-                      isEditable(column) &&
-                      fitsCell(column, value)
-                        ? setEditing((cells) => [
-                            ...cells,
-                            { row: key, column: column.name },
-                          ])
-                        : props.onOpenRow(row)
-                    }
+                    onDoubleClick={({ currentTarget }) => {
+                      if (
+                        onSave &&
+                        key !== null &&
+                        isEditable(column) &&
+                        fitsCell(column, value)
+                      )
+                        return setEditing((cells) => [
+                          ...cells,
+                          { row: key, column: column.name },
+                        ]);
+                      // The focus comes back here when the panel closes.
+                      currentTarget.parentElement
+                        ?.querySelector<HTMLElement>(".tsqs-row-actions button")
+                        ?.focus({ preventScroll: true });
+                      props.onOpenRow(row);
+                    }}
                   >
                     {/* A cell shows about 40 characters; the row panel has all. */}
                     <span>{text.length > 300 ? text.slice(0, 300) : text}</span>

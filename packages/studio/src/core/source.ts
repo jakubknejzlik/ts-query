@@ -2,6 +2,7 @@ import { Q } from "@jakub.knejzlik/ts-query";
 import {
   toDeleteMutation,
   toInsertMutation,
+  toRowQuery,
   toUpdateMutation,
 } from "./edit.js";
 import { toSelectQuery } from "./request.js";
@@ -11,6 +12,7 @@ import type {
   RequestOptions,
   RowsRequest,
   RowDelete,
+  RowKey,
   RowUpdate,
   StructureQuery,
   StudioColumn,
@@ -31,6 +33,8 @@ export interface Source {
     request: RowsRequest,
     options: RequestOptions
   ): Promise<StudioRow[]>;
+  /** Reads one row again. Resolves to `null` when it is gone. */
+  selectRow(row: RowKey, columns: StudioColumn[]): Promise<StudioRow | null>;
   /**
    * Resolves to `false` when no row matched. Throws `ManyRowsChangedError` when
    * the update has reached more than one.
@@ -129,8 +133,16 @@ export function createSource(adapter: DataAdapter): Source {
 
     selectRows: (request, options) => rowsOf(toSelectQuery(request), options),
 
-    updateRow: async (update) => writeOne(toUpdateMutation(update), "changed"),
-    deleteRow: async (row) => writeOne(toDeleteMutation(row), "deleted"),
+    async selectRow(row, columns) {
+      const { signal } = new AbortController();
+      const query = toRowQuery(row, columns, adapter.dialect);
+      return (await rowsOf(query, { signal }))[0] ?? null;
+    },
+
+    updateRow: async (update) =>
+      writeOne(toUpdateMutation(update, adapter.dialect), "changed"),
+    deleteRow: async (row) =>
+      writeOne(toDeleteMutation(row, adapter.dialect), "deleted"),
     async insertRow(table, values) {
       await write(toInsertMutation(table, values));
     },

@@ -26,6 +26,7 @@ import {
   parseCellValue,
   parseFilterValue,
   readBooleans,
+  readRows,
   renameColumn,
   valueText,
   type FilterOperator,
@@ -59,11 +60,11 @@ const key = { nullable: false, primaryKey: true };
 const ROWS = `
   (9007199254740993, 1, 'Ann', 'line one\nline two', 10, 1234.5600, 0.1, 0.1,
     true, '2026-02-28', '2026-02-28 10:20:30.123456', '{"a": 1, "b": [1, 2]}', 'new',
-    '0b8f7f3e-52a5-4c0e-9d55-0a4c6f1f2a10'),
+    '0b8f7f3e-52a5-4c0e-9d55-0a4c6f1f2a10', '10:20:30.123456'),
   (9007199254740993, 2, 'Bob', NULL, NULL, NULL, NULL, NULL,
-    NULL, NULL, NULL, NULL, NULL, NULL),
+    NULL, NULL, NULL, NULL, NULL, NULL, NULL),
   (9007199254740994, 1, 'O''Hara', '', -5, -0.0001, 1e10, 3.14,
-    false, '1999-12-31', '1999-12-31 23:59:59', '[]', 'Paid', NULL)`;
+    false, '1999-12-31', '1999-12-31 23:59:59', '[]', 'Paid', NULL, '23:59:59')`;
 
 async function openPostgres(): Promise<Database> {
   const client = new pg.Client({
@@ -96,6 +97,7 @@ async function openPostgres(): Promise<Database> {
       column("meta", "jsonb"),
       column("status", "enum('new', 'Paid', 'it''s', 'a\\b', '')"),
       column("ref", "uuid"),
+      column("clock", "time without time zone"),
     ],
     async reset() {
       await client.query(`
@@ -106,7 +108,7 @@ async function openPostgres(): Promise<Database> {
           id bigint, line integer, name varchar(50) NOT NULL, body text,
           qty integer, price numeric(14,4), ratio double precision, ratio4 real,
           active boolean, day date, at timestamptz, meta jsonb,
-          status sample_status, ref uuid, PRIMARY KEY (id, line)
+          status sample_status, ref uuid, clock time, PRIMARY KEY (id, line)
         );
         INSERT INTO samples VALUES ${ROWS};`);
     },
@@ -145,6 +147,7 @@ async function openMySQL(): Promise<Database> {
       column("meta", "json"),
       column("status", "enum('new','Paid','it''s','a\\b','')"),
       column("ref", "char(36)"),
+      column("clock", "time(6)"),
     ],
     async reset() {
       await connection.query(`
@@ -153,7 +156,7 @@ async function openMySQL(): Promise<Database> {
           id bigint, line int, name varchar(50) NOT NULL, body text,
           qty int, price decimal(14,4), ratio double, ratio4 float,
           active tinyint(1), day date, at datetime(6), meta json,
-          status enum('new','Paid','it''s','a\\\\b',''), ref char(36), PRIMARY KEY (id, line)
+          status enum('new','Paid','it''s','a\\\\b',''), ref char(36), clock time(6), PRIMARY KEY (id, line)
         );
         INSERT INTO samples VALUES ${ROWS.replace(/\n(?=line)/, "\\n")};`);
     },
@@ -199,6 +202,7 @@ const TYPED: Record<string, string> = {
   meta: '{"a": {"b": "it\'s"}}',
   status: "Paid",
   ref: "c2d6a1de-8a63-4a53-8d3e-6f1b8f0b7c21",
+  clock: "08:09:10.5",
 };
 
 it("does not edit a row whose key mysql2 has rounded", async () => {
@@ -220,9 +224,9 @@ it("does not edit a row whose key mysql2 has rounded", async () => {
 });
 
 describe.each([
-  ["PostgreSQL", openPostgres],
-  ["MySQL", openMySQL],
-])("%s", (_, open) => {
+  ["PostgreSQL", "postgres", openPostgres],
+  ["MySQL", "mysql", openMySQL],
+] as const)("%s", (_, dialect, open) => {
   let db: Database;
   beforeAll(async () => {
     db = await open();
@@ -232,6 +236,7 @@ describe.each([
 
   const { signal } = new AbortController();
   const source = createSource({
+    dialect,
     execute: async (query) => overHttp(await api(db, query.serialize())),
   });
   const select = async (request: RowsRequest) =>
@@ -436,7 +441,7 @@ describe.each([
     }
   });
 
-  it.each(["name", "body", "qty", "price", "active", "day", "at", "status", "ref"])(
+  it.each(["name", "body", "qty", "price", "active", "day", "at", "status", "ref", "clock"])(
     "does not overwrite a newer %s",
     async (name) => {
       const [row] = await rows();
@@ -457,12 +462,117 @@ describe.each([
         at: "2026-02-28 10:20:30.123457",
         status: null,
         ref: null,
+        clock: "10:20:30.123457",
       }[name]!;
       expect(await write({ ...mine, expected: {}, set: { [name]: theirs } })).toBe(true);
       expect(await write(mine)).toBe(false);
       expect((await rows())[0]![name]).not.toEqual(mine.set[name]);
     }
   );
+
+  it.each([
+    ["name", "ANN"],
+    ["name", "Ann "],
+    ["name", "Ánn"],
+    ["status", "Paid"],
+  ])("sees that %s was changed to '%s'", async (name, theirs) => {
+    const [row] = await rows();
+    const mine = buildRowUpdate("samples", db.columns, row!, { [name]: "it's" });
+    const all = buildRowDelete("samples", db.columns, row!);
+    expect(await write({ ...mine, expected: {}, set: { [name]: theirs } })).toBe(true);
+    expect(await write(mine)).toBe(false);
+    expect(await source.deleteRow(all)).toBe(false);
+    const { key } = mine;
+    const fresh = await source.selectRow({ table: "samples", key }, db.columns);
+    expect(fresh![name]).toBe(theirs);
+    expect(
+      await write(buildRowUpdate("samples", db.columns, fresh!, { [name]: "it's" }))
+    ).toBe(true);
+  });
+
+  it("compares text of another character set", async () => {
+    const latin = dialect === "mysql" ? " CHARACTER SET latin1" : "";
+    await db.run("DROP TABLE IF EXISTS words", []);
+    await db.run(
+      `CREATE TABLE words (id int PRIMARY KEY, word varchar(20)${latin}, code char(5))`,
+      []
+    );
+    try {
+      await db.run("INSERT INTO words VALUES (1, 'Café', 'ab')", []);
+      const columns = await source.describeTable("words", { signal });
+      const key = { table: "words", key: { id: 1 } };
+      const row = await source.selectRow(key, columns);
+      expect(row!.word).toBe("Café");
+      const set = { word: "CAFÉ", code: "AB" };
+      expect(await write(buildRowUpdate("words", columns, row!, set))).toBe(true);
+      expect(await write(buildRowUpdate("words", columns, row!, set))).toBe(false);
+    } finally {
+      await db.run("DROP TABLE words", []);
+    }
+  });
+
+  it("edits and deletes rows with a binary key", async () => {
+    const postgres = db.flavor === Q.flavors.postgres;
+    await db.run("DROP TABLE IF EXISTS files", []);
+    await db.run(
+      `CREATE TABLE files (id ${postgres ? "bytea" : "binary(16)"} PRIMARY KEY, name varchar(20))`,
+      []
+    );
+    const id = (last: string) => Buffer.from(`00ff27${"5c".repeat(12)}${last}`, "hex");
+    const one = postgres ? "$1" : "?";
+    try {
+      await db.run(`INSERT INTO files VALUES (${one}, 'a')`, [id("01")]);
+      await db.run(`INSERT INTO files VALUES (${one}, 'b')`, [id("02")]);
+      const columns = await source.describeTable("files", { signal });
+      const read = async () =>
+        readRows(
+          columns,
+          await source.selectRows(
+            { table: "files", columns: ["id", "name"], filters: [], orderBy: [{ column: "id", direction: "asc" }], limit: 9, offset: 0 },
+            { signal }
+          ),
+          source.dialect
+        );
+      const [row] = await read();
+      expect(String(row!.id)).toBe(`0x${id("01").toString("hex")}`);
+      const update = buildRowUpdate("files", columns, row!, { name: "c" });
+      expect(await write(update)).toBe(true);
+      expect((await read()).map(({ name }) => name)).toEqual(["c", "b"]);
+      expect(await write(update)).toBe(false);
+      const [changed] = await read();
+      expect(await source.deleteRow(buildRowDelete("files", columns, changed!))).toBe(true);
+      expect((await read()).map(({ name }) => name)).toEqual(["b"]);
+    } finally {
+      await db.run("DROP TABLE files", []);
+    }
+  });
+
+  it("orders a table without a key by its index", async () => {
+    await db.run("DROP TABLE IF EXISTS log", []);
+    await db.run("CREATE TABLE log (actor varchar(20), at timestamp NOT NULL, n integer)", []);
+    try {
+      await db.run("CREATE INDEX log_at_idx ON log (at DESC)", []);
+      await db.run(
+        "INSERT INTO log VALUES ('b', '2026-01-01', 1), ('a', '2026-01-01', 2), ('c', '2026-01-02', 3)",
+        []
+      );
+      const columns = await source.describeTable("log", { signal });
+      const indexes = await source.listIndexes("log", { signal });
+      const state = { table: "log", filters: [], search: "", sort: null, page: 0, pageSize: 25 };
+      const request = buildRowsRequest(state, columns, indexes);
+      expect(request.orderBy[0]).toEqual({ column: "at", direction: "desc" });
+      const found = await source.selectRows(request, { signal });
+      expect(found.map(({ n }) => n)).toEqual([3, 2, 1]);
+      await db.run("CREATE UNIQUE INDEX log_key ON log (at, n)", []);
+      const unique = await source.listIndexes("log", { signal });
+      // A unique index can hold NULL several times, so it is no key by itself.
+      expect(buildRowsRequest(state, columns, unique).orderBy.map(({ column }) => column)).toEqual(
+        ["at", "n", "actor"]
+      );
+    } finally {
+      await db.run("DROP TABLE log", []);
+    }
+  });
 
   it("adds a row with every value and with only a few", async () => {
     const before = await rows();
@@ -480,7 +590,7 @@ describe.each([
       const item = db.columns.find((other) => other.name === name)!;
       const shown = valueText(item, full[name]);
       if (name === "meta") expect(JSON.parse(shown)).toEqual(JSON.parse(text));
-      else if (name === "at") expect(shown).toContain("08:09:10.5");
+      else if (name === "at" || name === "clock") expect(shown).toContain("08:09:10.5");
       else expect(shown).toBe(text);
     }
     const few = after.find((row) => String(row.id) === "5")!;
@@ -613,7 +723,6 @@ describe.each([
 
   it("creates, changes and drops structure", async () => {
     const mysql = db.flavor === Q.flavors.mysql;
-    const dialect = mysql ? "mysql" : "postgres";
     const run = async (build: () => StructureQuery) => {
       const { query, error } = checkStructure(build, dialect);
       if (!query) throw new Error(error);

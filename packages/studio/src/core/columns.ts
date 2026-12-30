@@ -1,5 +1,7 @@
+import { Bytes, isBinary, toBytes } from "./bytes.js";
 import type {
   ColumnKind,
+  Dialect,
   FilterOperator,
   StudioColumn,
   StudioRow,
@@ -11,6 +13,7 @@ const KINDS: [RegExp, ColumnKind][] = [
   [/^(bool|tinyint\(1\))/, "boolean"],
   [/^(timestamp|datetime)/, "datetime"],
   [/^date$/, "date"],
+  [/^time/, "time"],
   [
     /^(u?(tiny|small|medium|big|huge)?int(eger)?\d*\b|(big|small)?serial|numeric|decimal|real|double|float|number)/,
     "number",
@@ -68,7 +71,7 @@ export const isSortable = (column: StudioColumn) =>
   !UNORDERED.test(column.type.trim());
 
 const ORDERED =
-  /^(time|interval|bytea|inet|cidr|macaddr|bit|(var)?binary|(tiny|medium|long)?blob)\b(?!.*\[\])/i;
+  /^(interval|bytea|inet|cidr|macaddr|bit|(var)?binary|(tiny|medium|long)?blob)\b(?!.*\[\])/i;
 
 /**
  * Whether every database can order the column, so that Studio may sort by it
@@ -86,6 +89,7 @@ const OPERATORS: Record<ColumnKind, FilterOperator[]> = {
   boolean: ["isTrue", "isFalse", ...NULL_CHECKS],
   date: ["equals", "gte", "lte", ...NULL_CHECKS],
   datetime: ["gte", "lt", ...NULL_CHECKS],
+  time: ["gte", "lt", ...NULL_CHECKS],
   json: NULL_CHECKS,
   other: NULL_CHECKS,
 };
@@ -114,6 +118,19 @@ export const isWhole = (column: StudioColumn) =>
 export const DATETIME =
   /^(\d{4}-\d\d-\d\d)[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d(:?\d\d)?)?$/;
 
+/**
+ * Whether the text is a time for the column. MySQL also keeps spans of time in
+ * it, such as `-12:30:00` or `100:00:00`; other databases refuse those.
+ */
+export function isTime(column: StudioColumn, text: string): boolean {
+  const match =
+    /^-?\d{1,3}:[0-5]\d(:[0-5]\d(\.\d{1,9})?)?(Z|[+-]\d\d(:?\d\d){0,2})?$/.exec(
+      text
+    );
+  // Without a time zone in the column, databases ignore it.
+  return !!match && (!match[3] || /with time zone|timetz/i.test(column.type));
+}
+
 export const isUuid = (text: string) =>
   /^[\da-f]{8}(-?[\da-f]{4}){3}-?[\da-f]{12}$/i.test(text);
 
@@ -125,8 +142,10 @@ export const isCalendarDate = (value: string) => {
   );
 };
 
-/** The text of a field as the value of a native date picker. */
+/** The text of a field as the value of a native date or time picker. */
 export function pickerValue(column: StudioColumn, text: string): string {
+  if (columnKind(column) === "time")
+    return /^([01]\d|2[0-3]):[0-5]\d(?!\d)/.exec(text.trim())?.[0] ?? "";
   const [, date, time = "00:00"] =
     /^(\d{4}-\d\d-\d\d)(?:[ T](\d\d:\d\d).*)?$/.exec(text.trim()) ?? [];
   if (!date || !isCalendarDate(date)) return "";
@@ -134,17 +153,23 @@ export function pickerValue(column: StudioColumn, text: string): string {
 }
 
 /**
- * Puts a picked date into the text of a field. A picker knows no seconds and no
+ * Puts a picked time into the text of a field. A picker knows no seconds and no
  * time zone, so the text keeps its own unless another time was picked.
  */
+export function pickedTime(text: string, picked: string): string {
+  const minutes = picked.slice(0, 5);
+  const [, before, seconds = "", zone = ""] =
+    /^(\d\d:\d\d)(:[\d.]+)?(.*)$/.exec(text.trim()) ?? [];
+  return `${minutes}${before === minutes ? seconds : seconds && ":00"}${zone}`;
+}
+
+/** Puts a picked date, with or without a time, into the text of a field. */
 export function pickedDate(text: string, picked: string): string {
   const [date, time] = picked.split("T");
   if (!time) return date!;
-  const minutes = time.slice(0, 5);
-  const [, separator = " ", before, seconds = "", zone = ""] =
-    /^\S{10}([ T])(\d\d:\d\d)(:[\d.]+)?(.*)$/.exec(text.trim()) ?? [];
-  const rest = before === minutes ? seconds : seconds && ":00";
-  return `${date}${separator}${minutes}${rest}${zone}`;
+  const [, separator = " ", rest = ""] =
+    /^\S{10}([ T])(.*)$/.exec(text.trim()) ?? [];
+  return `${date}${separator}${pickedTime(rest, time)}`;
 }
 
 /**
@@ -179,6 +204,8 @@ export function parseFilterValue(
         return null;
       return text.replace("T", " ");
     }
+    case "time":
+      return isTime(column, text) ? text : null;
     default:
       if (/^uuid$/i.test(column.type)) return isUuid(text) ? text : null;
       return input;
@@ -204,9 +231,36 @@ export function readBooleans(
   }));
 }
 
+/**
+ * Rows as Studio works with them. Bytes are read only when the dialect is
+ * known, because each database takes them back in its own way.
+ */
+export function readRows(
+  columns: StudioColumn[],
+  rows: StudioRow[],
+  dialect?: Dialect
+): StudioRow[] {
+  const names = dialect
+    ? columns.filter(isBinary).map((column) => column.name)
+    : [];
+  return readBooleans(columns, rows).map((row) =>
+    names.length
+      ? {
+          ...row,
+          ...Object.fromEntries(
+            names
+              .filter((name) => name in row)
+              .map((name) => [name, toBytes(row[name]) ?? row[name]])
+          ),
+        }
+      : row
+  );
+}
+
 export function formatValue(value: unknown): string {
   if (value === null || value === undefined) return "NULL";
   if (value instanceof Date) return value.toISOString();
+  if (value instanceof Bytes) return value.toString();
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { Q } from "@jakub.knejzlik/ts-query";
 import {
   buildRowsRequest,
+  buildRowDelete,
   buildRowUpdate,
   collectRows,
   createSource,
@@ -10,12 +11,15 @@ import {
   filterOperators,
   isSearchable,
   isSortable,
+  isEditable,
   needsValue,
   parseCellValue,
   parseFilterValue,
   pickedDate,
+  pickedTime,
   pickerValue,
   readBooleans,
+  readRows,
   rowProblem,
   toCsv,
   toUpdateMutation,
@@ -26,6 +30,7 @@ import {
   type Source,
   type StudioColumn,
   type StudioFilter,
+  type StudioIndex,
   type ViewState,
 } from "../src/core/index.js";
 import { openDemoDatabase } from "../stories/demo/database.js";
@@ -51,6 +56,9 @@ describe("columnKind", () => {
     ["date", "date"],
     ["timestamp with time zone", "datetime"],
     ["datetime", "datetime"],
+    ["time", "time"],
+    ["time without time zone", "time"],
+    ["time[]", "other"],
     ["jsonb", "json"],
     ["bytea", "other"],
     ["tinyint(1)", "boolean"],
@@ -401,6 +409,7 @@ describe("row updates", () => {
         meta: '{"a":2}',
       },
       expected: { name: "a", note: null },
+      text: ["name"],
     });
   });
 
@@ -446,6 +455,53 @@ describe("row updates", () => {
       expect(db.selectValue("SELECT flag FROM flags")).toBe(stored);
       row = { ...row, flag };
     }
+  });
+
+  it("sees a change of letter case only", async () => {
+    const db = await openDemoDatabase();
+    db.exec("CREATE TABLE names (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE)");
+    db.exec("INSERT INTO names VALUES (1, 'Ann')");
+    const source = createSource(sqliteAdapter(db));
+    const names = await source.describeTable("names", { signal });
+    const row = { id: 1, name: "Ann" };
+    db.exec("UPDATE names SET name = 'ANN'");
+    expect(
+      await source.updateRow(buildRowUpdate("names", names, row, { name: "Eva" }))
+    ).toBe(false);
+    expect(await source.deleteRow(buildRowDelete("names", names, row))).toBe(false);
+    expect(db.selectValue("SELECT name FROM names")).toBe("ANN");
+    const fresh = await source.selectRow({ table: "names", key: { id: 1 } }, names);
+    expect(fresh).toEqual({ id: 1, name: "ANN" });
+    expect(
+      await source.updateRow(buildRowUpdate("names", names, fresh!, { name: "Eva" }))
+    ).toBe(true);
+    expect(await source.selectRow({ table: "names", key: { id: 2 } }, names)).toBeNull();
+  });
+
+  it("finds rows by a binary key", async () => {
+    const db = await openDemoDatabase();
+    db.exec("CREATE TABLE files (id BLOB PRIMARY KEY, name TEXT)");
+    db.exec("INSERT INTO files VALUES (x'00ff', 'a'), (x'00fe', 'b')");
+    const source = createSource(sqliteAdapter(db));
+    const files = await source.describeTable("files", { signal });
+    const read = async () =>
+      readRows(
+        files,
+        await source.selectRows(
+          { table: "files", columns: ["id", "name"], filters: [], orderBy: [{ column: "id", direction: "desc" }], limit: 9, offset: 0 },
+          { signal }
+        ),
+        "sqlite"
+      );
+    const [row] = await read();
+    expect(String(row!.id)).toBe("0x00ff");
+    expect(
+      await source.updateRow(buildRowUpdate("files", files, row!, { name: "c" }))
+    ).toBe(true);
+    expect((await read()).map(({ name }) => name)).toEqual(["c", "b"]);
+    const [changed] = await read();
+    expect(await source.deleteRow(buildRowDelete("files", files, changed!))).toBe(true);
+    expect((await read()).map(({ name }) => name)).toEqual(["b"]);
   });
 
   it("writes NULL and finds a value that was NULL", async () => {
@@ -504,7 +560,105 @@ describe("rows that cannot be told apart", () => {
   });
 });
 
+describe("readRows", () => {
+  const files: StudioColumn[] = [{ name: "id", type: "binary(2)", primaryKey: true }];
+  const read = (id: unknown, dialect?: "mysql") => {
+    const [row] = readRows(files, [{ id }], dialect);
+    return { text: String(row!.id), problem: rowProblem(files, row!) };
+  };
+  it.each([
+    ["Buffer as JSON", { type: "Buffer", data: [1, 255] }],
+    ["Uint8Array", new Uint8Array([1, 255])],
+    ["Uint8Array as JSON", JSON.parse(JSON.stringify(new Uint8Array([1, 255])))],
+    ["ArrayBuffer", new Uint8Array([1, 255]).buffer],
+    ["array", [1, 255]],
+  ])("reads the bytes of a key: %s", (_, id) => {
+    expect(read(id, "mysql")).toEqual({ text: "0x01ff", problem: null });
+    // Without a dialect Studio cannot send them back.
+    expect(read(id).problem).toContain("cannot look up");
+  });
+  it.each([[{}], [{ a: 1 }], [[256]], [["1"]]])("refuses %j", (id) => {
+    expect(read(id, "mysql").problem).toContain("cannot look up");
+  });
+});
+
+describe("a time", () => {
+  const time = column("time");
+  it.each(["10:20", "10:20:30", "10:20:30.123456", "24:00:00", "-12:30:00", "838:59:59"])(
+    "takes %s",
+    (text) => {
+      expect(parseCellValue(time, text)).toEqual({ value: text });
+      expect(parseFilterValue(time, text)).toBe(text);
+    }
+  );
+  it.each(["", "10", "10:60", "10:20:61", "10:20+02", "now"])(
+    "refuses '%s'",
+    (text) => {
+      expect(parseCellValue(time, text).error).toBe("Use HH:MM or HH:MM:SS");
+      expect(parseFilterValue(time, text)).toBeNull();
+    }
+  );
+  it("takes a time zone where the column has one", () => {
+    const zoned = column("time with time zone");
+    expect(parseCellValue(zoned, "10:20:30+05:30")).toEqual({
+      value: "10:20:30+05:30",
+    });
+    expect(isEditable(zoned)).toBe(true);
+    expect(parseCellValue(column("time without time zone"), "10:20+02").error).toBeTruthy();
+  });
+  it("is picked and keeps the exact rest", () => {
+    expect(pickerValue(time, "10:20:30.5")).toBe("10:20");
+    expect(pickerValue(time, "100:20:30")).toBe("");
+    expect(pickedTime("10:20:30.5+02", "10:20")).toBe("10:20:30.5+02");
+    expect(pickedTime("10:20:30.5+02", "11:20")).toBe("11:20:00+02");
+    expect(pickedTime("", "11:20")).toBe("11:20");
+    expect(pickedTime("-12:30:00", "11:20")).toBe("11:20");
+  });
+});
+
 describe("order without a primary key", () => {
+  const log: StudioColumn[] = [
+    { name: "actor", type: "text", nullable: false },
+    { name: "at", type: "timestamp", nullable: false },
+    { name: "code", type: "integer", nullable: true },
+    { name: "payload", type: "json" },
+  ];
+  const index = (columns: string, patch: Partial<StudioIndex> = {}) => ({
+    name: columns,
+    unique: false,
+    primaryKey: false,
+    columns,
+    ...patch,
+  });
+  const orderBy = (indexes: StudioIndex[], sort: ViewState["sort"] = null) =>
+    buildRowsRequest(
+      { table: "log", filters: [], search: "", sort, page: 0, pageSize: 1 },
+      log,
+      indexes
+    )
+      .orderBy.map(({ column, direction }) => `${column} ${direction}`)
+      .join(", ");
+  it.each([
+    ["no index", [], "actor asc, at asc, code asc"],
+    ["one index", [index("at DESC")], "at desc, actor asc, code asc"],
+    ["a time over a text", [index("actor"), index("at")], "at asc, actor asc, code asc"],
+    ["a unique index", [index("at"), index("actor, at", { unique: true })], "actor asc, at asc"],
+    ["a unique index with NULL", [index("code", { unique: true })], "code asc, actor asc, at asc"],
+    [
+      "indexes that cannot serve every row",
+      [index("at", { where: "code > 1" }), index("lower(actor)"), index("at DESC NULLS LAST")],
+      "actor asc, at asc, code asc",
+    ],
+  ])("uses %s", (_, indexes, expected) => {
+    expect(orderBy(indexes)).toBe(expected);
+  });
+  it("puts the column of the user first", () => {
+    const unique = index("actor, at", { unique: true });
+    expect(orderBy([unique], { column: "code", direction: "desc" })).toBe(
+      "code desc, actor asc, at asc"
+    );
+  });
+
   const order = (types: string[]) =>
     buildRowsRequest(
       { table: "t", filters: [], search: "", sort: null, page: 0, pageSize: 1 },

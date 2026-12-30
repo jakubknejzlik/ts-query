@@ -4,18 +4,23 @@ import {
   type Condition,
   type DeleteMutation,
   type InsertMutation,
+  type SelectQuery,
   type UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
+import { Bytes, isBinary } from "./bytes.js";
 import {
   DATETIME,
   columnKind,
   formatValue,
   isCalendarDate,
+  isTime,
   isUuid,
   isWhole,
 } from "./columns.js";
 import type {
+  Dialect,
   RowDelete,
+  RowKey,
   RowUpdate,
   StudioColumn,
   StudioRow,
@@ -80,6 +85,10 @@ export function parseCellValue(
         ? { value: text }
         : { error: "Use YYYY-MM-DD HH:MM" };
     }
+    case "time":
+      return isTime(column, text)
+        ? { value: text }
+        : { error: "Use HH:MM or HH:MM:SS" };
     case "json":
       try {
         JSON.parse(text);
@@ -144,8 +153,12 @@ export function rowProblem(
       return `${name} is NULL, so other rows may have the same primary key.`;
     if (isRounded(column, value))
       return `${name} may be rounded, so the primary key could belong to another row. The API has to send large numbers and times as text.`;
-    if (typeof value === "object")
-      return `${name} has a value that Studio cannot look up.`;
+    if (typeof value === "object" && !(value instanceof Bytes))
+      return `${name} has a value that Studio cannot look up.${
+        isBinary(column)
+          ? " The adapter has to set its dialect and return the bytes as a Buffer or an array."
+          : ""
+      }`;
   }
   return null;
 }
@@ -166,19 +179,28 @@ function identify(
   columns: StudioColumn[],
   row: StudioRow,
   seen: StudioColumn[]
-): Pick<RowUpdate, "key" | "expected"> {
+): Omit<RowUpdate, "table" | "set"> {
+  const comparable = seen.filter((column) =>
+    isComparable(column, row[column.name])
+  );
+  const text = comparable
+    .filter((column) => isText(column) && !isMissing(row[column.name]))
+    .map((column) => column.name);
+  return {
+    key: rowKeyOf(columns, row),
+    expected: pick(comparable, row),
+    ...(text.length ? { text } : {}),
+  };
+}
+
+/** The primary key of the row. Throws when it does not identify the row. */
+export function rowKeyOf(columns: StudioColumn[], row: StudioRow): StudioRow {
   const problem = rowProblem(columns, row);
   if (problem) throw new Error(problem);
-  return {
-    key: pick(
-      columns.filter((column) => column.primaryKey),
-      row
-    ),
-    expected: pick(
-      seen.filter((column) => isComparable(column, row[column.name])),
-      row
-    ),
-  };
+  return pick(
+    columns.filter((column) => column.primaryKey),
+    row
+  );
 }
 
 /** Describes a change of `row`, as it was read, to the values in `set`. */
@@ -215,35 +237,98 @@ export const buildRowDelete = (
   ),
 });
 
-const matches = ([column, value]: [string, unknown]): Condition =>
-  isMissing(value)
-    ? Cond.isNull(column)
-    : Cond.equal(column, value as string | number | boolean);
+const isText = (column: StudioColumn) =>
+  columnKind(column) === "text" && /char|text|enum|clob/i.test(column.type);
 
-/** The conditions that find one row, unless it is gone or has changed. */
-function conditions({ key, expected }: RowDelete): Condition[] {
+/** Calls a function of one database, which `Fn` does not offer. */
+const call = (name: string, ...args: string[]) =>
+  Q.expr(`FN(${JSON.stringify([name, ...args])})`);
+const literal = (value: unknown) => Q.value(String(value)).serialize();
+
+/**
+ * Functions that give different results for `Ann` and `ANN`, whatever the
+ * collation of the column. JSON_QUOTE also puts both sides into one character
+ * set and keeps spaces at the end. PostgreSQL compares exactly by itself, unless a
+ * column has a nondeterministic collation.
+ */
+const EXACT: Partial<Record<Dialect, string>> = {
+  mysql: "JSON_QUOTE",
+  sqlite: "HEX",
+  duckdb: "HEX",
+};
+
+/** Compares bytes without a function on the column, which would skip its index. */
+const fromHex = (hex: string, dialect: Dialect | undefined) =>
+  dialect === "postgres"
+    ? call("DECODE", literal(hex), literal("hex"))
+    : call("UNHEX", literal(hex));
+
+function matches(column: string, value: unknown, dialect?: Dialect): Condition {
+  if (isMissing(value)) return Cond.isNull(column);
+  if (value instanceof Bytes)
+    return Cond.columnEqual(column, fromHex(value.hex, dialect));
+  return Cond.equal(column, value as string | number | boolean);
+}
+
+/** The conditions that find a row by its key. */
+function keyConditions({ key }: Pick<RowKey, "key">, dialect?: Dialect) {
   const keys = Object.entries(key);
   // Without a key the statement would reach every row.
   if (keys.length === 0) throw new Error("The row needs a primary key");
-  return [...keys, ...Object.entries(expected)].map(matches);
+  return keys.map(([column, value]) => matches(column, value, dialect));
+}
+
+/** The conditions that find one row, unless it is gone or has changed. */
+function conditions(row: RowDelete, dialect?: Dialect): Condition[] {
+  const exact = dialect && EXACT[dialect];
+  return [
+    ...keyConditions(row, dialect),
+    ...Object.entries(row.expected).map(([column, value]) =>
+      exact && row.text?.includes(column)
+        ? Cond.columnEqual(call(exact, column), call(exact, literal(value)))
+        : matches(column, value, dialect)
+    ),
+  ];
+}
+
+/** Builds the ts-query SELECT that reads one row again. */
+export function toRowQuery(
+  row: RowKey,
+  columns: StudioColumn[],
+  dialect?: Dialect
+): SelectQuery {
+  let query = Q.select()
+    .from(row.table)
+    .addFields(columns.map(({ name }) => ({ name })));
+  for (const condition of keyConditions(row, dialect))
+    query = query.where(condition);
+  return query.limit(1);
 }
 
 /**
  * Builds the ts-query UPDATE for one row. It changes nothing when the row is
  * gone or when a changed column no longer has the value the user saw.
  */
-export function toUpdateMutation(update: RowUpdate): UpdateMutation {
+export function toUpdateMutation(
+  update: RowUpdate,
+  dialect?: Dialect
+): UpdateMutation {
   if (Object.keys(update.set).length === 0)
     throw new Error("An update needs at least one value");
   let query = Q.update(update.table).set(update.set as Record<string, string>);
-  for (const condition of conditions(update)) query = query.where(condition);
+  for (const condition of conditions(update, dialect))
+    query = query.where(condition);
   return query;
 }
 
 /** Builds the ts-query DELETE for one row. */
-export function toDeleteMutation(row: RowDelete): DeleteMutation {
+export function toDeleteMutation(
+  row: RowDelete,
+  dialect?: Dialect
+): DeleteMutation {
   let query = Q.delete(row.table);
-  for (const condition of conditions(row)) query = query.where(condition);
+  for (const condition of conditions(row, dialect))
+    query = query.where(condition);
   return query;
 }
 

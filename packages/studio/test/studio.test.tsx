@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   RowsRequest,
   RowDelete,
+  RowKey,
   RowUpdate,
   Source,
   StructureQuery,
@@ -417,6 +418,13 @@ describe("editing", () => {
         { name: "meta", type: "json", nullable: true },
       ],
       selectRows: vi.fn(async () => rows.map((row) => ({ ...row }))),
+      selectRow: vi.fn(async ({ key }: RowKey) => {
+        const row = rows.find((item) => item.id === key.id);
+        return row ? { ...row } : null;
+      }),
+      listIndexes: vi.fn(async () => [
+        { name: "log_age_idx", unique: false, primaryKey: false, columns: "age DESC" },
+      ]),
       updateRow,
     } satisfies TestSource;
     return { adapter, rows, updateRow };
@@ -446,6 +454,7 @@ describe("editing", () => {
       key: { id: 1 },
       set: { name: "Eva" },
       expected: { name: "Ann" },
+      text: ["name"],
     });
     expect(screen.queryByLabelText("Edit name")).toBeNull();
     expect(screen.getByText("Eva")).toBeTruthy();
@@ -973,6 +982,124 @@ describe("editing", () => {
       expected: { age: 30, note: null },
     });
     expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("shows a newer value in the form and saves over it when asked again", async () => {
+    const { user, rows, updateRow } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    const name = screen.getByRole<HTMLInputElement>("textbox", { name: "name" });
+    await user.clear(name);
+    await user.type(name, "Eva");
+    await user.type(screen.getByRole("textbox", { name: "age" }), "1");
+    Object.assign(rows[0]!, { name: "ANN", note: "theirs", age: 301 });
+    await user.click(screen.getByRole("button", { name: "Save row" }));
+    await screen.findByText(/^Not saved: the row has changed .* Save again/);
+    expect(name.value).toBe("Eva");
+    screen.getByText("Changed meanwhile to: ANN");
+    screen.getByDisplayValue("theirs");
+    // The same value was stored by somebody else, so it is no change any more.
+    screen.getByText("1 change");
+    expect(rows[0]!.name).toBe("ANN");
+    await user.click(screen.getByRole("button", { name: "Save row" }));
+    await screen.findByText("Saved name");
+    expect(rows[0]).toMatchObject({ name: "Eva", note: "theirs", age: 301 });
+    expect(updateRow.mock.lastCall![0].expected).toEqual({ name: "ANN" });
+  });
+
+  it("has nothing left to save when somebody has made the same change", async () => {
+    const { user, rows } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+    rows[0]!.name = "Anna";
+    await user.click(screen.getByRole("button", { name: "Save row" }));
+    await screen.findByText("No changes");
+    // Nothing would be lost, so the form closes without a question.
+    await user.click(screen.getByRole("button", { name: "Close row" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("says in the form that the row is gone", async () => {
+    const { user, rows } = await setup();
+    await user.click(screen.getByLabelText("Edit row 1"));
+    await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+    rows.shift();
+    await user.click(screen.getByRole("button", { name: "Save row" }));
+    await screen.findByText("Not saved: the row no longer exists.");
+    expect(screen.getByDisplayValue("Anna")).toBeTruthy();
+  });
+
+  it("orders a table without a key by its index", async () => {
+    const { adapter } = await setup("log");
+    expect(adapter.listIndexes).toHaveBeenCalled();
+    const [request] = vi.mocked(adapter.selectRows).mock.calls[0] as unknown as [RowsRequest];
+    expect(request.orderBy[0]).toEqual({ column: "age", direction: "desc" });
+    cleanup();
+    const other = await setup("users");
+    expect(other.adapter.listIndexes).not.toHaveBeenCalled();
+  });
+
+  describe("the focus", () => {
+    const focused = () => {
+      const element = document.activeElement!;
+      return element.getAttribute("aria-label") ?? element.textContent;
+    };
+    const expectFocus = (label: string) =>
+      waitFor(() => expect(focused()).toBe(label));
+
+    it("returns to the button that opened the form", async () => {
+      const { user } = await setup();
+      await user.click(screen.getByLabelText("Edit row 2"));
+      await user.click(screen.getByRole("textbox", { name: "note" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await expectFocus("Edit row 2");
+      await user.click(screen.getByRole("button", { name: "Add row" }));
+      await user.click(screen.getByLabelText("Close new row"));
+      await expectFocus("Add row");
+      // A double click focuses nothing by itself.
+      await user.dblClick(screen.getByText('{"a":1}'));
+      await user.click(screen.getByLabelText("Close row"));
+      await expectFocus("Edit row 1");
+    });
+
+    it("moves to the row that was asked for last", async () => {
+      const { user } = await setup();
+      await user.click(screen.getByLabelText("Edit row 1"));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+      await user.click(screen.getByLabelText("Edit row 2"));
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      await expectFocus("Edit row 2");
+    });
+
+    it("returns from a dialog, also when the row is gone", async () => {
+      const { user, rows } = await setup();
+      await user.click(screen.getByLabelText("Delete row 1"));
+      let dialog = within(screen.getByRole("alertdialog"));
+      await user.click(dialog.getByRole("button", { name: "Cancel" }));
+      await expectFocus("Delete row 1");
+      await user.click(screen.getByLabelText("Delete row 1"));
+      dialog = within(screen.getByRole("alertdialog"));
+      await user.click(dialog.getByRole("button", { name: "Delete row" }));
+      await screen.findByText("Row deleted");
+      expect(rows.map(({ id }) => id)).toEqual([2]);
+      await waitFor(() => expect(screen.queryByText("Ann")).toBeNull());
+      // The next row has moved up.
+      await expectFocus("Delete row 1");
+    });
+
+    it("stays where the user has moved it", async () => {
+      const { user } = await setup();
+      await user.click(screen.getByLabelText("Edit row 1"));
+      await user.type(screen.getByRole("textbox", { name: "name" }), "a");
+      await user.click(screen.getByLabelText("Search rows"));
+      await user.click(screen.getByLabelText("Close row"));
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      await expectFocus("Search rows");
+      act(() => (document.activeElement as HTMLElement).blur());
+      await user.click(screen.getByLabelText("Reload rows"));
+      act(() => (document.activeElement as HTMLElement).blur());
+      await user.click(document.body);
+      expect(document.activeElement).toBe(document.body);
+    });
   });
 
   it("asks before it drops changes, then does what was asked", async () => {

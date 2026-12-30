@@ -50,7 +50,7 @@ const adapter: DataAdapter = {
 
 `execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE` or a `DELETE`. An `INSERT` and a change of the structure need no answer.
 
-`dialect` is the database behind the API: `postgres`, `mysql`, `sqlite` or `duckdb`. Studio then leaves out what that database cannot do. Without it Studio offers everything and shows the error of the API.
+`dialect` is the database behind the API: `postgres`, `mysql`, `sqlite` or `duckdb`. Studio then leaves out what that database cannot do. Without it Studio offers everything and shows the error of the API. Studio also needs it to edit rows with a binary key and to notice every change of a text, see [Editing](#editing).
 
 The API decides what the user may do. Studio does not limit it, so check every statement:
 
@@ -87,6 +87,7 @@ return { rows, affectedRows: rowCount };
 
 - **Limit what one statement can touch.** `allowedNodes` allows a kind of statement, not a table. An `UPDATE` or a `DELETE` without a condition reaches every row, so check for the primary key when users may change or delete only single rows. See _Guarding untrusted queries_.
 - **Leave out the kinds a user may not send.** Studio then shows the error of the API. Dropping a table or a column cannot be undone.
+- **When you limit `functions`, allow the ones Studio calls while it edits** _(since version 0.4.0)_: `JSON_QUOTE` in MySQL, `HEX` in SQLite and DuckDB, and for binary keys `UNHEX`, or `DECODE` in PostgreSQL.
 - **`allowRaw: false` refuses names with spaces or accents.** Tables and columns with such names cannot be opened then.
 - **Send large integers and decimals as strings**, so they keep every digit.
 - **Send dates and times as the text the database prints.** Many drivers turn them into a JavaScript `Date`, which moves them to another time zone and cannot be saved back. Use `dateStrings: true` in mysql2 and `types.setTypeParser` in pg.
@@ -113,12 +114,17 @@ const adapter: DataAdapter = {
 ## Editing
 
 - **Editing and deleting need a primary key.** Without one Studio only shows the rows and adds new ones. Key columns cannot be edited.
-- **A row whose key does not identify it is read-only**, and Studio says why: a key that is `NULL`, or a number or time that may have been rounded on its way. Studio also warns when an `UPDATE` changed more than one row.
-- **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
-- **Enter or leaving a cell saves it**, Escape cancels. A boolean or a value of an enum is picked from a list, which has `NULL` where the column allows it, and the pick saves it. A calendar next to a date picks the day and keeps the seconds and the time zone that the text field shows. A message offers to undo the last change for a few seconds. A value that was not saved is never dropped in silence: its cell stays open, or a message shows it until you dismiss it.
+- **A row whose key does not identify it is read-only**, and Studio says why: a key that is `NULL`, or a number or time that may have been rounded on its way. A binary key, such as `BINARY(16)` or `bytea`, works since version 0.4.0 when `dialect` is set and the API returns the bytes as a `Buffer`, a `Uint8Array` or an array of numbers. Studio shows it as `0x…`. SQLite needs version 3.41 or newer for it. Studio also warns when an `UPDATE` changed more than one row.
+- **Changes of other people are kept.** The `UPDATE` matches the old values too. When `affectedRows` is 0, Studio says so and loads the rows again. The form then keeps what was typed, shows the newer value next to it, and saves over it only when asked again _(since version 0.4.0)_. JSON, floating-point and shortened time values cannot be compared reliably, so there the last change wins.
+- **Set `dialect` to notice a change of letter case** _(since version 0.4.0)_. MySQL takes `Ann` and `ANN` for equal by default, and so do columns with `NOCASE` in SQLite and DuckDB. With `dialect` set Studio compares the exact text. In PostgreSQL only columns with a nondeterministic collation are affected, and there the last change still wins.
+- **Enter or leaving a cell saves it**, Escape cancels. A boolean or a value of an enum is picked from a list, which has `NULL` where the column allows it, and the pick saves it. A calendar next to a date picks the day and keeps the seconds and the time zone that the text field shows. A `time` column has a clock in its place _(since version 0.4.0)_. A message offers to undo the last change for a few seconds. A value that was not saved is never dropped in silence: its cell stays open, or a message shows it until you dismiss it.
 - **A new row holds only what was filled in** _(since version 0.2.0)_. The database adds defaults and numbers the row. The form shows the default of each column and marks the ones that need a value, but it does not stop the user: the database decides. A table without a primary key takes new rows too. When `describeTable` or `listTables` comes from the adapter, return `nullable`, `default` and `autoIncrement` for these hints.
 - **Deleting a row asks first** _(since version 0.2.0)_ and cannot be undone. The bin next to the pencil deletes one row, the checkboxes select more rows of the page, with Shift a whole range. Each row gets a `DELETE` of its own, which matches the primary key and the values the user saw. A row that somebody has changed meanwhile stays, and so does one that the database refuses to delete, while the others go. A foreign key can delete rows of other tables with it.
 - **Set `readOnly`** on Studio, a table or a column to hide the controls. The API must still refuse the change.
+
+## Large tables
+
+Pages follow the primary key. A table without one has to be sorted by its columns, up to 8 of them, so that no row shows up on two pages, and the database reads the whole table for it. **Give a large table a primary key, or an index** _(used since version 0.4.0)_: Studio reads the indexes of a table without a key and sorts by one of them first. In PostgreSQL any index on plain columns without a condition helps, best one on a time or a number. MySQL and SQLite need a unique index on columns that are `NOT NULL`. The API has to allow `show_indexes`; without it the table opens as before.
 
 ## Structure
 

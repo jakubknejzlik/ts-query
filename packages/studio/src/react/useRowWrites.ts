@@ -29,7 +29,7 @@ export interface RemoveResult {
 }
 
 const TOAST_TIME = 7000;
-const CHANGED = "the row has changed since it was loaded.";
+export const CHANGED = "the row has changed since it was loaded.";
 
 /** Says why a change was refused, to follow "Not saved: ". */
 export const describeFailure = (reason: unknown) =>
