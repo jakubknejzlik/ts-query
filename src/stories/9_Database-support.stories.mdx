@@ -134,7 +134,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
 DuckDB and PostgreSQL, and index, key, foreign key and introspection SQL against SQLite.
 The tests of ts-query itself do not run on a
-MySQL server; the tests of ts-query Studio and of the migrations package do.
+MySQL server; the tests of ts-query Studio, which also check `Fn` functions, and of the migrations
+package do.
 
 Database references:
 
@@ -155,6 +156,31 @@ Database references:
   [defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html)
 
 ## Upgrade notes
+
+### 0.19.0
+
+These changes affect results:
+
+- `Fn.concat` skips `NULL` on MySQL and Timestream, as it already did on the other databases.
+  Before, one `NULL` made the whole result `NULL`. `Fn.ifnull(Fn.concat(...), ...)` therefore no
+  longer uses its second value. Check the columns instead, for example
+  `Fn.if(Cond.null('last_name'), Q.S('Unknown'), Fn.concat('first_name', Q.S(' '), 'last_name'))`.
+- `Fn.divide` by zero returns `NULL`. Before, PostgreSQL and Timestream could fail, DuckDB returned
+  infinity, and MySQL failed in `INSERT` and `UPDATE`.
+- `Fn.substring` with a negative start counts from the end on PostgreSQL too. When the start is
+  before the beginning of the text, MySQL returns the part that exists instead of an empty text.
+- `Fn.substring` with a start of `0` or a negative length throws an error. Use `1` for the first
+  character.
+- `Fn.substring` returned `NULL` on PostgreSQL with `toSQLWithBindings`. It now returns the text.
+- `Fn.dateAdd` with months or years returns the last day of the month on SQLite when the day does
+  not exist. Before, January 31 plus one month was March 3.
+- `Fn.dateAdd` accepts a date written as text on PostgreSQL and DuckDB. Before, it failed.
+- `Fn.concat` works on SQLite versions older than 3.44.
+- An index on an expression built by these functions may no longer be used, because their SQL has
+  changed. Recreate it with the new SQL.
+
+If you send serialized queries between services, the service that runs the query decides the result,
+also for queries from clients with an older version.
 
 ### 0.18.0
 

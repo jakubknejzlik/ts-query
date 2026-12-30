@@ -124,7 +124,7 @@ describe("AWSTimestreamFlavor", () => {
 
   it("keeps the decimal part when dividing integers", () => {
     expect(Fn.divide("a", "b", "c").toSQL(flavor)).toEqual(
-      '("a" * 1.0 / "b" / "c")'
+      '("a" * 1.0 / NULLIF("b", 0) / NULLIF("c", 0))'
     );
   });
 
@@ -192,7 +192,7 @@ describe("AWSTimestreamFlavor", () => {
         Q.S`Unknown`
       ).toSQL(flavor);
       expect(result).toEqual(
-        `IFNULL(CONCAT("firstName",' ',"lastName"),'Unknown')`
+        `IFNULL(CONCAT(COALESCE("firstName",''),' ',COALESCE("lastName",'')),'Unknown')`
       );
     });
   });
@@ -217,7 +217,7 @@ describe("AWSTimestreamFlavor", () => {
         Q.S`N/A`
       ).toSQL(flavor);
       expect(result).toEqual(
-        `IFNULL(CONCAT(YEAR("date"),'-',MONTH("date")),'N/A')`
+        `IFNULL(CONCAT(COALESCE(YEAR("date"),''),'-',COALESCE(MONTH("date"),'')),'N/A')`
       );
     });
 
@@ -252,7 +252,7 @@ describe("AWSTimestreamFlavor", () => {
 
     it("should handle CONCAT", () => {
       expect(Fn.concat("a", "b", "c").toSQL(flavor)).toEqual(
-        'CONCAT("a","b","c")'
+        `CONCAT(COALESCE("a",''),COALESCE("b",''),COALESCE("c",''))`
       );
     });
   });

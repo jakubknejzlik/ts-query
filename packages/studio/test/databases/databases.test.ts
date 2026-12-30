@@ -1,6 +1,6 @@
 import mysql from "mysql2/promise";
 import pg from "pg";
-import { Q, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
+import { Cond, Fn, Q, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addColumn,
@@ -302,6 +302,60 @@ describe.each([
     });
     expect(await found(startsWith("100%"))).toHaveLength(1);
     expect(await found(startsWith("1_0"))).toEqual([]);
+  });
+
+  // The tests of ts-query cannot run on MySQL, so its functions are checked here.
+  // Keep the cases in step with src/function-execution.test.ts.
+  it("gives functions the same result as the other databases", async () => {
+    const cases: [ReturnType<typeof Fn.concat> | ReturnType<typeof Fn.divide>, unknown][] = [
+      [Fn.divide("qty", Q.value(4)), 2.5],
+      [Fn.divide("qty", Q.value(0)), null],
+      [Fn.divide("qty", Fn.subtract("ratio", "ratio")), null],
+      [Fn.concat("name", Q.value("-"), "ref"), "Ann-"],
+      [Fn.concat("ref", "ref"), ""],
+      [Fn.substring("name", 2, 5), "nn"],
+      [Fn.substring("name", -2, 1), "n"],
+      [Fn.substring("name", -2, 9), "nn"],
+      [Fn.substring("name", -5, 3), "A"],
+      [Fn.substring("name", -5, 5), "Ann"],
+      [Fn.substring("name", -5, 2), ""],
+      ...(
+        [
+          ["2025-01-31 10:20:30", 1, "month", "2025-02-28 10:20:30"],
+          ["2024-03-31 23:59:59", -1, "month", "2024-02-29 23:59:59"],
+          ["2024-02-29 08:00:00", 1, "year", "2025-02-28 08:00:00"],
+        ] as const
+      ).map(([from, amount, unit, to]): [ReturnType<typeof Fn.concat>, unknown] => [
+        Fn.dateDiff("second", Q.value(to), Fn.dateAdd(Q.value(from), amount, unit)),
+        0,
+      ]),
+    ];
+    await db.run("UPDATE samples SET ref = NULL", []);
+    for (const [expression, expected] of cases) {
+      const query = Q.select()
+        .addField(expression, "value")
+        .from("samples")
+        .where(Cond.equal("name", "Ann"));
+      const bound = query.toSQLWithBindings(db.flavor);
+      for (const [sql, bindings] of [
+        [query.toSQL(db.flavor), []],
+        [bound.sql, bound.bindings],
+      ] as const) {
+        const value = (await db.run(sql, [...bindings])).rows![0]!.value;
+        // Drivers return decimal numbers as text.
+        expect(
+          typeof expected === "number" ? Number(value) : value,
+          sql
+        ).toEqual(expected);
+      }
+    }
+    // MySQL refuses a division by zero in UPDATE, unless the divisor is NULL.
+    const update = Q.update("samples").set({
+      ratio: Fn.divide("qty", Fn.subtract("qty", "qty")),
+    });
+    await db.run(update.toSQL(db.flavor), []);
+    const { rows: ratios } = await db.run("SELECT DISTINCT ratio FROM samples", []);
+    expect(ratios).toEqual([{ ratio: null }]);
   });
 
   it("opens a table without a key, whatever its types", async () => {

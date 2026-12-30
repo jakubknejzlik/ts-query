@@ -1,10 +1,10 @@
 import {
-  Expression,
   ExpressionBase,
   ExpressionValue,
   FunctionExpression,
   ValueExpression,
 } from "./Expression";
+import { literalValue } from "./literals";
 
 export const DATE_DIFF_UNITS = [
   "year",
@@ -52,15 +52,6 @@ export function parseDateDiff(
 
 /** Whether the argument renders as a literal, which has no date type in SQL. */
 export function isDateLiteral(value: ExpressionValue): boolean {
-  const expression = ExpressionBase.deserialize(value);
-  if (expression instanceof ValueExpression) {
-    return (
-      typeof expression.value === "string" || expression.value instanceof Date
-    );
-  }
-  return (
-    expression instanceof Expression &&
-    typeof expression.value === "string" &&
-    /^&[^#&]*&$/.test(expression.value)
-  );
+  const literal = literalValue(value);
+  return typeof literal === "string" || literal instanceof Date;
 }

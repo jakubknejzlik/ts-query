@@ -18,7 +18,9 @@ describe("Expression", () => {
     expect(Fn.multiply("foo", "blah").toSQL(flavor)).toEqual(
       "(`foo` * `blah`)"
     );
-    expect(Fn.divide("foo", "blah").toSQL(flavor)).toEqual("(`foo` / `blah`)");
+    expect(Fn.divide("foo", "blah").toSQL(flavor)).toEqual(
+      "(`foo` / NULLIF(`blah`, 0))"
+    );
     expect(Fn.ifnull("foo", Q.value(123)).toSQL(flavor)).toEqual(
       "IFNULL(`foo`,123)"
     );
@@ -106,11 +108,15 @@ describe("Expression", () => {
     const serialized =
       '{"type":"SelectQuery","tables":[],"unionQueries":[],"joins":[],"fields":[{"name":"((#foo# / #blah#) + #xyz#)"}],"where":[],"having":[],"orderBy":[],"groupBy":[]}';
 
-    const fn = Q.select().addField(Fn.add(Fn.divide("foo", "blah"), "xyz"));
     const fn2 = Q.deserialize(serialized);
-    // console.log("serialized test:", JSON.stringify(fn.serialize()));
 
-    expect(fn2.toSQL(flavor)).toEqual(fn.toSQL(flavor));
+    // This old format contains rendered SQL, so it keeps its original division.
+    expect(fn2.toSQL(flavor)).toEqual("SELECT ((`foo` / `blah`) + `xyz`) ");
+
+    const fn = Q.select().addField(Fn.add(Fn.divide("foo", "blah"), "xyz"));
+    expect(Q.deserialize(fn.serialize()).toSQL(flavor)).toEqual(
+      fn.toSQL(flavor)
+    );
 
     const fn3 = Q.select().addField(
       Fn.sum(
@@ -135,7 +141,7 @@ describe("Expression", () => {
       "blah"
     );
     expect(fn4.toSQL(flavor)).toEqual(
-      "SELECT IF((SUM(`price_this_year`) = 0 AND AVG(`price_last_year`) = 0),+0,IF(AVG(`price_last_year`) = 0,NULL,IF(SUM(`price_this_year`) = 0,-1,((SUM(`price_this_year`) - AVG(`price_last_year`)) / ABS(AVG(`price_last_year`)))))) AS `blah` "
+      "SELECT IF((SUM(`price_this_year`) = 0 AND AVG(`price_last_year`) = 0),+0,IF(AVG(`price_last_year`) = 0,NULL,IF(SUM(`price_this_year`) = 0,-1,((SUM(`price_this_year`) - AVG(`price_last_year`)) / NULLIF(ABS(AVG(`price_last_year`)), 0))))) AS `blah` "
     );
     expect(Q.deserialize(fn4.serialize()).toSQL(flavor)).toEqual(
       fn4.toSQL(flavor)
@@ -168,14 +174,14 @@ describe("Expression", () => {
   describe("concat", () => {
     it("should concatenate two values", () => {
       expect(Fn.concat("firstName", "lastName").toSQL(flavor)).toEqual(
-        "CONCAT(`firstName`,`lastName`)"
+        `CONCAT(COALESCE(\`firstName\`,''),COALESCE(\`lastName\`,''))`
       );
     });
 
     it("should concatenate multiple values", () => {
       expect(
         Fn.concat("firstName", Q.value(" "), "lastName").toSQL(flavor)
-      ).toEqual('CONCAT(`firstName`," ",`lastName`)');
+      ).toEqual(`CONCAT(COALESCE(\`firstName\`,'')," ",COALESCE(\`lastName\`,''))`);
     });
 
     it("should concatenate with string literals", () => {
@@ -189,13 +195,13 @@ describe("Expression", () => {
         Fn.concat("title", Q.S`: `, "description", Q.S` - `, Q.value(2024)).toSQL(
           flavor
         )
-      ).toEqual('CONCAT(`title`,": ",`description`," - ",2024)');
+      ).toEqual(`CONCAT(COALESCE(\`title\`,''),": ",COALESCE(\`description\`,'')," - ",2024)`);
     });
 
     it("should work with many arguments", () => {
       expect(
         Fn.concat("a", "b", "c", "d", "e").toSQL(flavor)
-      ).toEqual("CONCAT(`a`,`b`,`c`,`d`,`e`)");
+      ).toEqual(`CONCAT(COALESCE(\`a\`,''),COALESCE(\`b\`,''),COALESCE(\`c\`,''),COALESCE(\`d\`,''),COALESCE(\`e\`,''))`);
     });
 
     it("should work across different SQL flavors", () => {
@@ -203,10 +209,10 @@ describe("Expression", () => {
       const sqliteFlavor = Q.flavors.sqlite;
 
       expect(Fn.concat("a", "b").toSQL(mysqlFlavor)).toEqual(
-        "CONCAT(`a`,`b`)"
+        `CONCAT(COALESCE(\`a\`,''),COALESCE(\`b\`,''))`
       );
       expect(Fn.concat("a", "b").toSQL(sqliteFlavor)).toEqual(
-        "CONCAT(`a`,`b`)"
+        `(COALESCE(\`a\`,'') || COALESCE(\`b\`,''))`
       );
     });
 
@@ -215,7 +221,7 @@ describe("Expression", () => {
         Fn.concat(Fn.year("date"), Q.S`-`, Fn.month("date")).toSQL(
           flavor
         )
-      ).toEqual('CONCAT(YEAR(`date`),"-",MONTH(`date`))');
+      ).toEqual(`CONCAT(COALESCE(YEAR(\`date\`),''),"-",COALESCE(MONTH(\`date\`),''))`);
     });
 
     it("should work inside other functions", () => {
@@ -223,7 +229,7 @@ describe("Expression", () => {
         Fn.ifnull(Fn.concat("firstName", Q.S` `, "lastName"), Q.S`Unknown`).toSQL(
           flavor
         )
-      ).toEqual('IFNULL(CONCAT(`firstName`," ",`lastName`),"Unknown")');
+      ).toEqual(`IFNULL(CONCAT(COALESCE(\`firstName\`,'')," ",COALESCE(\`lastName\`,'')),"Unknown")`);
     });
 
     it("should support serialization", () => {
@@ -236,7 +242,7 @@ describe("Expression", () => {
 
       expect(deserialized.toSQL(flavor)).toEqual(query.toSQL(flavor));
       expect(deserialized.toSQL(flavor)).toEqual(
-        'SELECT CONCAT(`firstName`," ",`lastName`) AS `fullName` '
+        `SELECT CONCAT(COALESCE(\`firstName\`,'')," ",COALESCE(\`lastName\`,'')) AS \`fullName\` `
       );
     });
 

@@ -10,6 +10,8 @@ export class SQLiteFlavor extends MySQLFlavor {
   protected stringQuotes: string = "'";
   protected backslashEscapes = false;
   protected integerDivision = true;
+  protected divisionByZeroIsNull = true;
+  protected negativeSubstringStart = true;
   escapeFunction(
     fn: FunctionExpression,
     options?: ISequelizableOptions
@@ -56,16 +58,28 @@ export class SQLiteFlavor extends MySQLFlavor {
       if (!validIntervalTypes.includes(intervalType)) {
         throw new Error(`Invalid DATEADD interval type: ${intervalType}`);
       }
-      if (this.bindValue) {
-        return `DateTime(${renderArgs()[0]}, ${this.bindValue(
-          `${interval >= 0 ? "+" + interval : interval} ${intervalType}`
-        )})`;
-      }
-      return `DateTime(${renderArgs()[0]}, '${
-        interval >= 0 ? "+" + interval : interval
-      } ${intervalType}')`;
+      const date = renderArgs()[0];
+      const modifier = (amount: number, unit: string) => {
+        const text = `${amount >= 0 ? "+" + amount : amount} ${unit}`;
+        return this.bindValue ? this.bindValue(text) : `'${text}'`;
+      };
+      const added = `DateTime(${date}, ${modifier(interval, intervalType)})`;
+      if (!/^(year|month)s?$/.test(intervalType)) return added;
+      // SQLite moves a day that does not exist into the next month, so take the
+      // last day of the target month when that is earlier.
+      const months = intervalType.startsWith("year") ? interval * 12 : interval;
+      return `MIN(${added}, DateTime(${date}, 'start of month', ${modifier(
+        months + 1,
+        "month"
+      )}, '-1 day', time(${date})))`;
     }
     return super.escapeFunction(fn, options);
+  }
+  /** The function CONCAT needs SQLite 3.44, the operator works in every version. */
+  protected escapeConcat(fn: FunctionExpression, args: string[]): string {
+    const texts = this.nullsAsText(fn, args);
+    // Joining with an empty text turns a single value into text too.
+    return `(${(texts.length > 1 ? texts : ["''", ...texts]).join(" || ")})`;
   }
   protected escapeDateDiff(
     { date1, date2, unit }: DateDiffArguments,

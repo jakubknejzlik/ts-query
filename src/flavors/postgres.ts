@@ -73,6 +73,11 @@ export class PostgresFlavor extends DefaultFlavor {
     return sql;
   }
 
+  /** With untyped positions, PostgreSQL picks SUBSTRING with a text pattern. */
+  protected escapeInteger(value: number): string {
+    return this.escapeTypedLiteral(new ValueExpression(value));
+  }
+
   private renderArguments(
     values: ExpressionValue[],
     options?: ISequelizableOptions,
@@ -102,7 +107,7 @@ export class PostgresFlavor extends DefaultFlavor {
     options?: ISequelizableOptions
   ): string {
     return this.joinOperands(
-      fn.operation,
+      fn,
       this.renderArguments(fn.value, options)
     );
   }
@@ -137,7 +142,7 @@ export class PostgresFlavor extends DefaultFlavor {
       if (!validIntervalTypes.includes(intervalType)) {
         throw new Error(`Invalid DATEADD interval type: ${intervalType}`);
       }
-      const date = ExpressionBase.deserialize(fn.value[0]).toSQL(this, options);
+      const date = this.escapeDate(fn.value[0], options);
       if (this.bindValue) {
         const placeholder = this.bindValue(`${interval} ${intervalType}`);
         const sql = `CAST(${placeholder} AS INTERVAL)`;
@@ -171,6 +176,8 @@ export class PostgresFlavor extends DefaultFlavor {
     if (name === "IFNULL") {
       return `COALESCE(${renderArgs().join(",")})`;
     }
+
+    if (name === "SUBSTRING") return this.escapeSubstring(fn, renderArgs());
 
     return `${fn.name}(${renderArgs().join(",")})`;
   }

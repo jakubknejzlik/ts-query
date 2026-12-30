@@ -109,12 +109,16 @@ describe("SQLiteFlavor", () => {
   describe("DATEADD function", () => {
     it("should convert DATEADD to SQLite DateTime syntax", () => {
       const result = Fn.dateAdd("created_at", 12, "year").toSQL(flavor);
-      expect(result).toEqual("DateTime(`created_at`, '+12 year')");
+      expect(result).toEqual(
+        "MIN(DateTime(`created_at`, '+12 year'), DateTime(`created_at`, 'start of month', '+145 month', '-1 day', time(`created_at`)))"
+      );
     });
 
     it("should handle negative intervals", () => {
       const result = Fn.dateAdd("date", -5, "month").toSQL(flavor);
-      expect(result).toEqual("DateTime(`date`, '-5 month')");
+      expect(result).toEqual(
+        "MIN(DateTime(`date`, '-5 month'), DateTime(`date`, 'start of month', '-4 month', '-1 day', time(`date`)))"
+      );
     });
 
     it("should support standard interval types", () => {
@@ -142,7 +146,9 @@ describe("SQLiteFlavor", () => {
         "5; DROP TABLE users" as any,
         "year"
       ).toSQL(flavor);
-      expect(result).toEqual("DateTime(`date`, '+5 year')");
+      expect(result).toEqual(
+        "MIN(DateTime(`date`, '+5 year'), DateTime(`date`, 'start of month', '+61 month', '-1 day', time(`date`)))"
+      );
       expect(result).not.toContain("DROP TABLE");
     });
   });
@@ -211,7 +217,7 @@ describe("SQLiteFlavor", () => {
         Q.S`Unknown`
       ).toSQL(flavor);
       expect(result).toEqual(
-        "IFNULL(CONCAT(`firstName`,' ',`lastName`),'Unknown')"
+        `IFNULL((COALESCE(\`firstName\`,'') || ' ' || COALESCE(\`lastName\`,'')),'Unknown')`
       );
     });
   });
@@ -236,7 +242,7 @@ describe("SQLiteFlavor", () => {
         Q.S`N/A`
       ).toSQL(flavor);
       expect(result).toEqual(
-        "IFNULL(CONCAT(CAST(strftime('%Y', `date`) AS INTEGER),'-',CAST(strftime('%m', `date`) AS INTEGER)),'N/A')"
+        `IFNULL((COALESCE(CAST(strftime('%Y', \`date\`) AS INTEGER),'') || '-' || COALESCE(CAST(strftime('%m', \`date\`) AS INTEGER),'')),'N/A')`
       );
     });
 
@@ -271,7 +277,7 @@ describe("SQLiteFlavor", () => {
 
     it("should handle CONCAT", () => {
       expect(Fn.concat("a", "b", "c").toSQL(flavor)).toEqual(
-        "CONCAT(`a`,`b`,`c`)"
+        `(COALESCE(\`a\`,'') || COALESCE(\`b\`,'') || COALESCE(\`c\`,''))`
       );
     });
   });

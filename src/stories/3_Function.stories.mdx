@@ -47,6 +47,9 @@ every database since version 0.17. Earlier versions
 [return `3` on some of them](?path=/docs/9-database-support--docs#0170). For a whole number,
 use `Q.raw()` with the function of your database, such as `FLOOR`.
 
+Dividing by zero returns `NULL`, on every database since version 0.19. Earlier versions
+[return an error or infinity on some of them](?path=/docs/9-database-support--docs#0190).
+
 ### Aggregate Functions
 
 Compute a single result from a set of input values:
@@ -83,11 +86,24 @@ Manipulate text values:
 
 **Substring**
 
-<QueryPreview code={`Fn.substring('created_at',1,4);`} />
+<QueryPreview code={`Fn.substring('code',1,4);`} />
+<QueryPreview code={`Fn.substring('code',-4,4);`} />
+
+The first character is 1. A negative start counts from the end, so the second example returns the
+last 4 characters, or the whole text if it is shorter. A start of `0` or a negative length throws an
+error. If you pass the start as `Q.raw()`, ts-query cannot check it, and the result depends on the
+database.
+
+This applies since version 0.19. Earlier versions
+[return different results](?path=/docs/9-database-support--docs#0190).
 
 **Concat**
 
 <QueryPreview code={`Fn.concat('city', Q.S(', '), 'country');`} />
+
+`NULL` is skipped, so the result is never `NULL`, only an empty text when every value is `NULL`. This
+applies on every database since version 0.19. Earlier versions
+[return `NULL` on MySQL](?path=/docs/9-database-support--docs#0190).
 
 ### Date Functions
 
@@ -125,6 +141,10 @@ This applies since version 0.17. Earlier versions
 
 <QueryPreview code={`Fn.dateAdd('tax_date',14,'day');`} />
 <QueryPreview code={`Fn.dateAdd(Q.S('2024-01-01'),14,'year');`} />
+
+When the day does not exist in the target month, the result is its last day: January 31 plus one
+month is February 28, or 29 in a leap year. This applies on SQLite since version 0.19. Earlier
+versions [move into the next month](?path=/docs/9-database-support--docs#0190).
 
 ### Conditional Functions
 
@@ -172,9 +192,3 @@ Amazon Timestream was not checked; its rendering follows the AWS documentation.
 | Function | Difference |
 | --- | --- |
 | `Fn.divide` precision | `1 / 3` has 4 decimal places on MySQL, and 16 or more on the other databases |
-| `Fn.divide` by zero | `NULL` on MySQL and SQLite, infinity on DuckDB, an error on PostgreSQL |
-| `Fn.concat` with a `NULL` | The result is `NULL` on MySQL; the other databases skip the `NULL` |
-| `Fn.dateAdd` with months or years | When the day does not exist, SQLite moves into the next month: January 31 plus one month is March 3, not February 28 |
-| `Fn.substring` with a start below 1 | Start `0` returns an empty text on MySQL. A negative start counts from the end, except on PostgreSQL |
-
-`Fn.concat` on SQLite needs version 3.44 or newer.
