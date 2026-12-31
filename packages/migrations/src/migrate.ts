@@ -1,7 +1,17 @@
 import { checksum, render, type Migration } from "./migration.js";
+import { assertNoRaw } from "./raw.js";
 import type { Target } from "./target.js";
 
-export type MigrationErrorCode = "duplicate" | "changed" | "missing" | "unfinished" | "not_empty" | "empty" | "failed";
+export type MigrationErrorCode =
+  | "duplicate"
+  | "changed"
+  | "missing"
+  | "unfinished"
+  | "not_empty"
+  | "empty"
+  | "failed"
+  | "raw"
+  | "invalid";
 
 const messages: Record<MigrationErrorCode, string> = {
   duplicate: "is in the list twice",
@@ -11,6 +21,8 @@ const messages: Record<MigrationErrorCode, string> = {
   not_empty: "is already in the ledger, so this database cannot get a baseline",
   empty: "cannot be a baseline, because the database has no tables. Run `migrate` instead",
   failed: "failed",
+  raw: "is not allowed with `allowRaw: false`",
+  invalid: "does not fit the migrations before it",
 };
 
 export class MigrationError extends Error {
@@ -25,20 +37,40 @@ export class MigrationError extends Error {
   }
 }
 
-async function prepare(target: Target, list: readonly Migration[]) {
+export interface RawOptions {
+  /** `false` refuses migrations with raw SQL: strings, and `Q.raw` inside a statement. Default `true`. */
+  allowRaw?: boolean;
+}
+
+/** The migrations in the order in which they run. */
+export function ordered(list: readonly Migration[], { allowRaw = true }: RawOptions): Migration[] {
   const keys = new Set<string>();
   for (const { key } of list) {
     if (keys.has(key)) throw new MigrationError("duplicate", key);
     keys.add(key);
   }
+  const sorted = [...list].sort((a, b) => (a.key < b.key ? -1 : 1));
+  if (!allowRaw)
+    for (const { key, statements } of sorted)
+      statements.forEach((statement, index) => {
+        try {
+          assertNoRaw(statement);
+        } catch (error) {
+          throw new MigrationError("raw", key, {
+            cause: new Error(`statement ${index + 1}: ${(error as Error).message}`, { cause: error }),
+          });
+        }
+      });
+  return sorted;
+}
+
+async function prepare(target: Target, list: readonly Migration[], options: RawOptions) {
   return Promise.all(
-    [...list]
-      .sort((a, b) => (a.key < b.key ? -1 : 1))
-      .map(async (migration) => ({
-        key: migration.key,
-        row: { name: migration.key, checksum: await checksum(migration) },
-        sql: () => render(migration, target.flavor),
-      }))
+    ordered(list, options).map(async (migration) => ({
+      key: migration.key,
+      row: { name: migration.key, checksum: await checksum(migration) },
+      sql: () => render(migration, target.flavor),
+    }))
   );
 }
 
@@ -46,8 +78,8 @@ async function prepare(target: Target, list: readonly Migration[]) {
  * Applies every migration that the database does not have yet, in the order of
  * their keys. Returns the keys applied by this run.
  */
-export async function migrate(target: Target, list: readonly Migration[]): Promise<string[]> {
-  const migrations = await prepare(target, list);
+export async function migrate(target: Target, list: readonly Migration[], options: RawOptions = {}): Promise<string[]> {
+  const migrations = await prepare(target, list, options);
   await target.createLedger();
   return target.exclusively(async () => {
     // Check the whole history first: a run that must stop changes nothing.
@@ -86,8 +118,8 @@ export async function migrate(target: Target, list: readonly Migration[]): Promi
  * Records migrations as applied without running them. For a database that had
  * the schema before it had migrations. Compare the schemas first.
  */
-export async function baseline(target: Target, list: readonly Migration[]): Promise<void> {
-  const migrations = await prepare(target, list);
+export async function baseline(target: Target, list: readonly Migration[], options: RawOptions = {}): Promise<void> {
+  const migrations = await prepare(target, list, options);
   await target.createLedger();
   await target.exclusively(async () => {
     const [first] = await target.readLedger();

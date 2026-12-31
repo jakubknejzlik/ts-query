@@ -13,6 +13,8 @@ const addOrderTotal = migration("20261226193000_add_order_total", [
 await migrate(d1(env.DB), [addOrderTotal]);
 ```
 
+`schemaJson` computes the final schema from the same list without a database, as a file for people and agents to read.
+
 It needs ts-query 0.17 or newer. The rules and the whole documentation are in [Migrations](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs), a small example is in [test/example](https://github.com/jakubknejzlik/ts-query/tree/main/packages/migrations/test/example).
 
 ## Development
