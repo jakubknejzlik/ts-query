@@ -37,7 +37,10 @@ async function prepare(target: Target, list: readonly Migration[]) {
       .map(async (migration) => ({
         key: migration.key,
         row: { name: migration.key, checksum: await checksum(migration) },
-        sql: () => render(migration, target.flavor),
+        sql: () => {
+          const sql = render(migration, target.flavor);
+          return (!migration.allowReferencedDrop && target.guardDrops?.(sql)) || sql;
+        },
       }))
   );
 }

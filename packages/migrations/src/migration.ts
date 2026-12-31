@@ -7,14 +7,23 @@ export interface Migration {
   /** Unique, starts with a UTC time: `yyyymmddhhmmss_what_changes` */
   readonly key: string;
   readonly statements: readonly Statement[];
+  readonly allowReferencedDrop?: boolean;
+}
+
+export interface MigrationOptions {
+  /**
+   * SQLite and D1: let `DROP TABLE` delete or change rows of the tables that refer to the
+   * dropped one. Not part of the checksum, so it can be added to an applied migration.
+   */
+  allowReferencedDrop?: boolean;
 }
 
 /** Defines one migration. Once it is on the main branch, it must not change. */
-export function migration(key: string, statements: readonly Statement[]): Migration {
+export function migration(key: string, statements: readonly Statement[], options: MigrationOptions = {}): Migration {
   if (!/^\d{14}_[a-z0-9_]+$/.test(key) || key.length > 200)
     throw new Error(`Invalid migration key "${key}", expected something like 20261226193000_add_order_total`);
   if (!statements.length) throw new Error(`Migration ${key} has no statements`);
-  return { key, statements };
+  return { key, statements, ...options };
 }
 
 /** The SQL that a migration runs, for example to show it in a review. */
