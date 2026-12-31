@@ -12,6 +12,7 @@ const servers = [sqliteServer, d1Server(), ...(process.env.DATABASES ? [postgres
 
 describe.each(servers)("$name", (server: Server) => {
   const { flavor } = server;
+  const onSQLite = server.name === "SQLite" || server.name === "D1";
   const databases: Database[] = [];
   let db: Connection;
   let database: Database;
@@ -316,7 +317,7 @@ describe.each(servers)("$name", (server: Server) => {
     });
   }
 
-  if (server.name === "SQLite" || server.name === "D1")
+  if (onSQLite)
     describe("table rebuild", () => {
       const parent = (onDelete: string) =>
         migration("20260102100000_create_notes", [
@@ -415,7 +416,10 @@ describe.each(servers)("$name", (server: Server) => {
         expect(await tables(db)).toEqual(["lost"]);
       });
 
-      it("passes when the referencing table is set aside first", async () => {
+      it.each([
+        ["written by hand", rebuild],
+        ["automatic", [Q.alterTable("customers").alterColumn("email", T.string(), { nullable: true })]],
+      ])("passes when the referencing table is set aside first, %s", async (_, rebuild) => {
         await migrate(db, [
           customers,
           parent("ON DELETE CASCADE"),
@@ -445,8 +449,7 @@ describe.each(servers)("$name", (server: Server) => {
       });
     });
 
-  // SQLite and D1 have to rebuild the table instead.
-  describe.runIf(server.name === "PostgreSQL" || server.name === "MySQL")("a changed column", () => {
+  describe("a changed column", () => {
     const create = migration("20260101090000_create_notes", [
       Q.createTable("notes")
         .column("id", T.int32(), { primaryKey: true, autoIncrement: true })
@@ -484,7 +487,10 @@ describe.each(servers)("$name", (server: Server) => {
 
     it.each([
       ["a NULL does not fit", "points", T.int32(), { nullable: false }],
-      ["a text is too long", "text", T.string({ length: 3 }), { nullable: true }],
+      // SQLite does not enforce the length of a text, but it checks the type.
+      onSQLite
+        ? ["a text is not a number", "text", T.int32(), { nullable: true }]
+        : ["a text is too long", "text", T.string({ length: 3 }), { nullable: true }],
     ] as const)("keeps the data and fails when %s", async (_, name, type, options) => {
       await insert("text, points", "'x', NULL");
       await expect(alter(name, type, options)).rejects.toThrow();
@@ -492,6 +498,205 @@ describe.each(servers)("$name", (server: Server) => {
         { text: "abcde", points: 1 },
         { text: "x", points: null },
       ]);
+    });
+  });
+
+  it("adds and drops a foreign key", async () => {
+    const link = migration("20260103090000_add_customer_id", [
+      Q.alterTable("orders").addColumn("customer_id", T.int32(), { nullable: true }),
+    ]);
+    const add = migration("20260104090000_add_foreign_key", [
+      Q.alterTable("orders").addForeignKey(["customer_id"], { table: "customers", columns: ["id"], name: "order_customer", onDelete: "CASCADE" }),
+    ]);
+    const drop = migration("20260105090000_drop_foreign_key", [Q.alterTable("orders").dropForeignKey("order_customer")]);
+    const insert = (id: number, customer: number) => db.query(`INSERT INTO orders (id, customer_id) VALUES (${id}, ${customer})`);
+    await migrate(db, [...main, link]);
+    await insert(1, 7);
+    await expect(migrate(db, [...main, link, add])).rejects.toThrow(
+      onSQLite ? "orders has rows without a matching row in customers" : /foreign key constraint/i
+    );
+    expect(await db.query("SELECT id FROM orders")).toEqual([{ id: 1 }]);
+
+    await db.query("DELETE FROM orders");
+    await migrate(db, [...main, link, add]);
+    await expect(insert(2, 7)).rejects.toThrow(/foreign key constraint/i);
+    await migrate(db, [...main, link, add, drop]);
+    await insert(3, 7);
+    await verify({ create, base: [...main, link], migrations: [...main, link, add, drop] });
+  });
+
+  describe.runIf(onSQLite)("an automatic rebuild", () => {
+    const setup = (...statements: Migration["statements"]) => migration("20260101090000_setup", statements);
+    const change = (...statements: Migration["statements"]) => migration("20260102090000_change", statements);
+    const nullable = Q.alterTable("t").alterColumn("name", T.string(), { nullable: true });
+    const sql = async () => (await db.query("SELECT sql FROM sqlite_master WHERE lower(tbl_name) = 't' ORDER BY rowid")).map((r) => r.sql);
+    /** Runs the change and expects that nothing stays of it. */
+    const refused = async (first: Migration, second: Migration, message: string | RegExp) => {
+      await migrate(db, [first]);
+      const before = [await sql(), await ledger(db), await db.query("SELECT * FROM t")];
+      await expect(migrate(db, [first, second])).rejects.toThrow(message);
+      expect([await sql(), await ledger(db), await db.query("SELECT * FROM t")]).toEqual(before);
+    };
+
+    it("keeps everything else in the table", async () => {
+      const table = [
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, -- it's, (a note\n",
+        ` "na me" DECIMAL(10, 2) DEFAULT -1.5, total REAL AS (price * 2) STORED, price REAL DEFAULT 1.5e-3 NOT NULL,`,
+        ` name TEXT /* , */ COLLATE NOCASE CONSTRAINT "u q" UNIQUE NOT NULL CHECK (name <> 'NOT NULL') DEFAULT 'x' REFERENCES p (code) ON DELETE SET NULL ON UPDATE SET DEFAULT NOT DEFERRABLE,`,
+        ` UNIQUE (price, "na me") -- the end\n)`,
+      ].join("");
+      const others = [
+        "CREATE INDEX t_price ON t (price DESC) WHERE price > 1",
+        "CREATE TRIGGER t_insert AFTER INSERT ON t BEGIN INSERT INTO log VALUES (new.id); END",
+      ];
+      const first = setup(
+        "CREATE TABLE p (code TEXT PRIMARY KEY)",
+        "CREATE TABLE log (id INTEGER)",
+        table,
+        ...others,
+        "INSERT INTO p VALUES ('a')",
+        `INSERT INTO t (id, "na me", price, name) VALUES (5, 1.25, 3, 'a')`
+      );
+      await migrate(db, [first, change(nullable)]);
+      expect(await sql()).toEqual([
+        table.replace(
+          / name TEXT.*NOT DEFERRABLE/,
+          ` \`name\` TEXT NULL CONSTRAINT "u q" UNIQUE CHECK (name <> 'NOT NULL') REFERENCES p (code) ON DELETE SET NULL ON UPDATE SET DEFAULT NOT DEFERRABLE`
+        ),
+        null, // the index of the unique constraints
+        null,
+        ...others,
+      ]);
+      expect(await db.query("SELECT * FROM t")).toEqual([{ id: 5, "na me": 1.25, total: 6, price: 3, name: "a" }]);
+      // The trigger did not run for the copied rows.
+      expect(await db.query("SELECT id FROM log")).toEqual([{ id: 5 }]);
+      expect(await tables(db)).toEqual(["log", "p", "t"]);
+    });
+
+    it("keeps table options and does several changes at once, also with others in between", async () => {
+      const key = { table: "customers", columns: ["id"] };
+      await migrate(db, [
+        customers,
+        migration("20260102090000_setup", ["CREATE TABLE T (id INT PRIMARY KEY, name TEXT NOT NULL, c INT) STRICT, WITHOUT ROWID", "INSERT INTO t VALUES (1, 'a', NULL)"]),
+        migration("20260103090000_change", [
+          nullable,
+          Q.alterTable("t").addForeignKey(["c"], { ...key, name: "one" }),
+          Q.insert("customers").values([{ id: 1, email: "a" }]),
+          Q.update("t").set({ c: 1, name: null }),
+          Q.alterTable("main.t").alterColumn("c", T.int64(), { nullable: false }),
+          Q.alterTable("t").dropForeignKey("ONE"),
+          Q.alterTable("t").addForeignKey(["c"], { ...key, name: "two" }),
+        ]),
+      ]);
+      expect(await sql()).toEqual([
+        "CREATE TABLE T (id INT PRIMARY KEY, `name` TEXT NULL, `c` INTEGER NOT NULL, CONSTRAINT `two` FOREIGN KEY (`c`) REFERENCES `customers` (`id`)) STRICT, WITHOUT ROWID",
+      ]);
+      expect(await db.query("SELECT * FROM t")).toEqual([{ id: 1, name: null, c: 1 }]);
+    });
+
+    it("drops a foreign key declared with the column", async () => {
+      await migrate(db, [
+        customers,
+        migration("20260102090000_setup", [
+          Q.createTable("t").column("id", T.int32(), { primaryKey: true }),
+          Q.alterTable("t").addColumn("c", T.int32(), { nullable: true, references: { table: "customers", column: "id", name: "fk" } }),
+        ]),
+        migration("20260103090000_change", [Q.alterTable("t").dropForeignKey("fk")]),
+      ]);
+      expect(await sql()).toEqual(["CREATE TABLE `t` (`id` INTEGER NOT NULL PRIMARY KEY, `c` INTEGER NULL)"]);
+    });
+
+    it.each([
+      ["rows are left", "DELETE FROM t WHERE id = 9"],
+      ["no rows are left", "DELETE FROM t"],
+    ])("does not use the ID of a deleted row again when %s", async (_, remove) => {
+      const first = setup(
+        Q.createTable("t").column("id", T.int32(), { primaryKey: true, autoIncrement: true }).column("name", T.string(), { nullable: false }),
+        "INSERT INTO t VALUES (3, 'a'), (9, 'b')",
+        remove
+      );
+      await migrate(db, [first, change(nullable)]);
+      await db.query("INSERT INTO t (name) VALUES (NULL)");
+      expect(await db.query("SELECT max(id) AS id FROM t")).toEqual([{ id: 10 }]);
+      expect(await db.query("SELECT name, seq FROM sqlite_sequence")).toEqual([{ name: "t", seq: 10 }]);
+    });
+
+    it.each(["", "ON DELETE RESTRICT"])("keeps the rows that refer to the table with '%s'", async (action) => {
+      const first = setup(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+        `CREATE TABLE child (id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES t (id) ${action})`,
+        "INSERT INTO t VALUES (1, 'a')",
+        "INSERT INTO child VALUES (10, 1)"
+      );
+      await migrate(db, [first, change(nullable)]);
+      expect(await db.query("SELECT * FROM child")).toEqual([{ id: 10, t_id: 1 }]);
+      expect(await db.query("PRAGMA foreign_key_check")).toEqual([]);
+      await expect(db.query("DELETE FROM t")).rejects.toThrow(/foreign key/i);
+    });
+
+    it.each(["CASCADE", "SET NULL", "RESTRICT", "NO ACTION"])("keeps a tree that refers to itself with %s", async (action) => {
+      const first = setup(
+        `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent INTEGER REFERENCES t (id) ON DELETE ${action})`,
+        "INSERT INTO t VALUES (2, 'root', NULL), (1, 'leaf', 2)"
+      );
+      await migrate(db, [first, change(nullable)]);
+      expect(await db.query("SELECT id, parent FROM t")).toEqual([{ id: 1, parent: 2 }, { id: 2, parent: null }]);
+    });
+
+    it.each(["CASCADE", "SET NULL", "SET DEFAULT"])("is refused when another table refers to it with %s", async (action) => {
+      await refused(
+        setup(
+          "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+          `CREATE TABLE child (id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES t (id) ON DELETE ${action})`,
+          "INSERT INTO t VALUES (1, 'a')",
+          "INSERT INTO child VALUES (10, 1)"
+        ),
+        // This option is only for DROP TABLE that somebody wrote.
+        migration("20260102090000_change", [nullable], { allowReferencedDrop: true }),
+        "20260102090000_change failed: Rebuilding t would change rows in child"
+      );
+      expect(await db.query("SELECT * FROM child")).toEqual([{ id: 10, t_id: 1 }]);
+    });
+
+    const plain = setup(
+      "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n INTEGER AS (id) VIRTUAL, CONSTRAINT positive CHECK (id > 0))",
+      "INSERT INTO t VALUES (1, '1.5')"
+    );
+    const alter = Q.alterTable("t");
+    it.each<[string, Migration["statements"], string]>([
+      ["a value does not fit the type", [alter.alterColumn("name", T.int32(), { nullable: true })], "t.name has values that do not fit INTEGER"],
+      ["the table changed before", [alter.addColumn("x", T.int32()), nullable], "t was changed earlier in the same migration"],
+      ["an index was added before", ["CREATE INDEX i ON t (name)", nullable], "t was changed earlier in the same migration"],
+      ["the table changed between", [nullable, "ALTER TABLE t ADD COLUMN x", nullable], "t was changed earlier in the same migration"],
+      ["the table is new", [Q.createTable("u").column("id", T.int32()), Q.alterTable("u").alterColumn("id", T.string(), { nullable: true })], "Cannot rebuild u, because it was not a table before this migration"],
+      ["the column is missing", [alter.alterColumn("x", T.string(), { nullable: true })], "t has no column x"],
+      ["the column is generated", [alter.alterColumn("n", T.int32(), { nullable: true })], "Cannot change the generated column t.n"],
+      ["the primary key would be nullable", [alter.alterColumn("id", T.int32(), { nullable: true })], "t.id is in the primary key"],
+      ["the foreign key is missing", [alter.dropForeignKey("x")], "t has no foreign key x"],
+      ["the name belongs to a check", [alter.dropForeignKey("positive")], "t has no foreign key positive"],
+      ["the name is taken", [alter.addForeignKey(["id"], { table: "t", columns: ["id"], name: "positive" })], "t already has a constraint positive"],
+      ["automatic IDs are not on the key", [alter.alterColumn("name", T.int32(), { nullable: false, autoIncrement: true })], "t.name cannot be autoIncrement"],
+    ])("is refused when %s", (_, statements, message) => refused(plain, change(...statements), message));
+
+    it("stops before any change when the new type does not exist", async () => {
+      await expect(migrate(db, [plain, change(alter.alterColumn("name", T.json(), { nullable: true }))])).rejects.toThrow("type.json");
+      expect(await tables(db)).toEqual([]);
+    });
+
+    it("converts values that fit", async () => {
+      const first = setup("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, n REAL)", "INSERT INTO t VALUES (1, '1.5', 2.0), (2, NULL, NULL)");
+      await migrate(db, [first, change(alter.alterColumn("name", T.float64(), { nullable: true }), alter.alterColumn("n", T.int32(), { nullable: true }))]);
+      expect(await db.query("SELECT name, typeof(n) AS n FROM t")).toEqual([{ name: 1.5, n: "integer" }, { name: null, n: "null" }]);
+    });
+
+    it("gives the same schema from zero and from main", async () => {
+      await verify({ create, base: [plain], migrations: [plain, change(nullable)] });
+    });
+
+    it("runs once when two runners start together", async () => {
+      const other = await database.connect();
+      const all = [plain, change(nullable)];
+      expect((await Promise.all([migrate(db, all), migrate(other, all)])).flat().sort()).toEqual(all.map((m) => m.key));
     });
   });
 });

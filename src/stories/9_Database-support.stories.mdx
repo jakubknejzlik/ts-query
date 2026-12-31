@@ -122,7 +122,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
   `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
 - Check constraints, names for primary keys and unique constraints, and adding or dropping
   them on an existing table
-- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
+- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys
+- Rebuilding a SQLite table outside [migrations](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1)
 - Other collations and creating the PostgreSQL one
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns

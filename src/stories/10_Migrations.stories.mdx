@@ -175,7 +175,30 @@ PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOC
 
 ## Rebuilding a table on SQLite and D1
 
-SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied:
+SQLite cannot change a column or the foreign keys of an existing table. The table has to be created again and the rows copied. Since version 0.2.0, `migrate` does it for `alterColumn`, `addForeignKey` and `dropForeignKey`, so the same migration works on every database:
+
+```ts
+migration("20260105090000_nullable_email", [
+  Q.alterTable("customers").alterColumn("email", T.string(), { nullable: true }),
+]);
+```
+
+The new table is built from the definition that the database has right before the migration. Everything that the migration does not change stays: other columns, keys, checks, indexes, triggers, options such as `STRICT`, and the numbering of automatic IDs. Changes of one table that follow each other in a migration share one rebuild.
+
+The migration fails and changes nothing when:
+
+- **Another table refers to this one with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`.** See [below](#dropping-a-table-that-others-refer-to).
+- **A value does not fit the new type**, for example a text in a column that becomes a number. SQLite would keep the text there. It does convert `'007'` to `7`, and it does not enforce the length of a text.
+- **The same migration changed the structure of the table before**, for example with `addColumn` or `createIndex`. D1 cannot read the result in the middle of a migration. Split it into two migrations. Changes of data can stay in front.
+- **The database refuses the copied rows**, for example because of a `NULL` in a required column.
+
+`render` and `toSQL` throw for these changes on SQLite, because they do not know the table.
+
+All rows are copied twice in one transaction. [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) one batch to 30 seconds and warns about statements that change hundreds of thousands of rows, so try a large table on a copy first.
+
+### Rebuild a table yourself
+
+Other changes, such as a new check, need the rebuild in SQL:
 
 ```ts
 const rebuild = [
@@ -190,13 +213,15 @@ const rebuild = [
 
 This order keeps the rows of tables that refer to `customers` without an action. Indexes and triggers of the table disappear with it and have to be created again.
 
-**If another table refers to it with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`, SQLite deletes or changes those rows without an error when the old table is dropped.** Switching foreign key checks off does not prevent it on D1. Since version 0.2.0, `migrate` refuses such a migration on SQLite and D1, and nothing of it stays in the database:
+### Dropping a table that others refer to
+
+**If another table refers to the dropped one with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`, SQLite deletes or changes those rows without an error when the old table is dropped.** Switching foreign key checks off does not prevent it on D1. Since version 0.2.0, `migrate` refuses such a migration on SQLite and D1, and nothing of it stays in the database:
 
 ```
 Migration 20260105090000_nullable_email failed: DROP TABLE customers would change rows in notes
 ```
 
-- The check runs right before every `DROP TABLE`, from `Q.dropTable` or a string. It is not part of the migration, so `render` does not show it and checksums stay the same.
+- The check runs right before every `DROP TABLE`, from `Q.dropTable` or a string, and before every automatic rebuild. It is not part of the migration, so `render` does not show it and checksums stay the same.
 - It looks at the foreign keys, not at the rows, so the migration fails on an empty database [in CI](#check-in-ci) too.
 - On SQLite with `PRAGMA foreign_keys = OFF` nothing is refused, because dropping a table does not touch the others.
 
@@ -206,14 +231,14 @@ To rebuild `customers` anyway, set `notes` aside in the same migration:
 migration("20260105090000_nullable_email", [
   "CREATE TABLE notes_copy AS SELECT * FROM notes",
   "DROP TABLE notes",
-  ...rebuild,
+  Q.alterTable("customers").alterColumn("email", T.string(), { nullable: true }),
   "CREATE TABLE notes (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE)",
   "INSERT INTO notes (id, customer_id) SELECT id, customer_id FROM notes_copy",
   "DROP TABLE notes_copy",
 ]);
 ```
 
-A migration that was applied with an older version of the package cannot be edited, but new databases still have to run it. If the check refuses it, or if the other rows should really go, switch the check off for that migration. The option is not part of the checksum:
+A migration that was applied with an older version of the package cannot be edited, but new databases still have to run it. If the check refuses it, or if the other rows should really go, switch the check off for that migration. An automatic rebuild is still refused. The option is not part of the checksum:
 
 ```ts
 migration("20260105090000_nullable_email", rebuild, { allowReferencedDrop: true });

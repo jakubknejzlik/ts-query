@@ -52,7 +52,7 @@ export const sqliteServer: Server = {
 
 /** The local D1 of Miniflare, which `wrangler dev` uses too. */
 export function d1Server(): Server {
-  const names = Array.from({ length: 150 }, (_, i) => `DB${i}`);
+  const names = Array.from({ length: 250 }, (_, i) => `DB${i}`);
   const miniflare = new Miniflare({
     workers: [
       {
