@@ -4,6 +4,8 @@ import { toSQLWithBindings, SQLWithBindings } from "./bindings";
 import { Cond, Condition } from "./Condition";
 import { ISQLFlavor } from "./Flavor";
 import { indexConditionSQL } from "./index-condition";
+import { generatedColumnReferences } from "./generated-column";
+import { generatedColumnSQL } from "./generated-column-sql";
 import { MySQLFlavor } from "./flavors/mysql";
 import { MetadataOperationType, OperationType } from "./interfaces";
 import {
@@ -104,6 +106,11 @@ function requireKeyType(
   { dataType, options }: ColumnDefinition,
   caps: FlavorCapabilities
 ): void {
+  if (options.generated)
+    requireOption(
+      !!caps.generatedColumns?.[kind].includes(options.generated.storage),
+      `${kind}.generated.${options.generated.storage}`
+    );
   if (options.collation === "caseInsensitive")
     requireOption(
       caps.caseInsensitiveKeys,
@@ -211,6 +218,36 @@ function columnTypeSQL(
   }
   return sqlType;
 }
+function generatedSQL(
+  { options }: ColumnDefinition,
+  flavor: ISQLFlavor,
+  caps: FlavorCapabilities,
+  adding: boolean
+): string {
+  const { as, storage } = options.generated!;
+  requireOption(
+    !!caps.generatedColumns?.[adding ? "addColumn" : "createTable"].includes(
+      storage
+    ),
+    `${adding ? "addColumn" : "create_table"}.generated.${storage}`,
+    adding && caps.dialect === "sqlite"
+      ? "SQLite can add a stored column only to an empty table; use virtual"
+      : undefined
+  );
+  for (const key of ["nullable", "collation"] as const)
+    requireOption(
+      caps.generatedColumns.options || options[key] === undefined,
+      `generated.${key}`
+    );
+  // The column definition keeps the expression in its serialized form.
+  const sql = generatedColumnSQL(
+    as as string,
+    flavor,
+    (name) => identifierSQL(name, caps),
+    (value) => literalSQL(value, caps)
+  );
+  return ` GENERATED ALWAYS AS (${sql}) ${storage.toUpperCase()}`;
+}
 function columnSQL(
   column: ColumnDefinition,
   flavor: ISQLFlavor,
@@ -242,13 +279,19 @@ function columnSQL(
       caps.defaultTypes.includes(dataType.kind),
       `default.${dataType.kind}`
     );
-  if (adding && caps.notNullAddRequiresDefault && options.nullable === false)
+  if (
+    adding &&
+    caps.notNullAddRequiresDefault &&
+    options.nullable === false &&
+    !options.generated
+  )
     requireOption(
       options.default !== undefined && options.default.kind !== "null",
       "addColumn.notNullRequiresDefault"
     );
   return (
     `${identifierSQL(name, caps)} ${columnTypeSQL(column, caps)}` +
+    (options.generated ? generatedSQL(column, flavor, caps, adding) : "") +
     (options.nullable === false || options.primaryKey || inPrimaryKey
       ? " NOT NULL"
       : options.nullable === true
@@ -348,16 +391,20 @@ function foreignKeySQL(
 export class CreateTable extends DdlNode {
   private readonly columns: readonly ColumnDefinition[];
   private readonly flag: boolean;
+  private readonly withoutRowidFlag: boolean;
   private readonly constraints: TableConstraints;
   constructor(
     private readonly tableName: string,
-    options: { ifNotExists?: boolean } = {},
+    options: { ifNotExists?: boolean; withoutRowid?: boolean } = {},
     columns: readonly ColumnDefinition[] = [],
     constraints: TableConstraints = {}
   ) {
     super();
     ddlIdentifier(tableName, true);
-    ddlObject(options, ["ifNotExists"]);
+    ddlObject(options, ["ifNotExists", "withoutRowid"]);
+    this.withoutRowidFlag =
+      options.withoutRowid === undefined ? false : options.withoutRowid;
+    booleanFlag(this.withoutRowidFlag);
     this.flag = options.ifNotExists === undefined ? false : options.ifNotExists;
     booleanFlag(this.flag);
     this.columns = Object.freeze(
@@ -384,15 +431,25 @@ export class CreateTable extends DdlNode {
   }
   private with(changes: {
     ifNotExists?: boolean;
+    withoutRowid?: boolean;
     columns?: readonly ColumnDefinition[];
     constraints?: TableConstraints;
   }): CreateTable {
     return new CreateTable(
       this.tableName,
-      { ifNotExists: changes.ifNotExists ?? this.flag },
+      {
+        ifNotExists: changes.ifNotExists ?? this.flag,
+        withoutRowid: changes.withoutRowid ?? this.withoutRowidFlag,
+      },
       changes.columns ?? this.columns,
       { ...this.constraints, ...changes.constraints }
     );
+  }
+  /** WITHOUT ROWID needs the primary key, which might follow; toSQL checks it. */
+  private validated(): CreateTable {
+    const { withoutRowid, ...node } = this.toJSON();
+    validateSchemaNode(node);
+    return this;
   }
   column(
     name: string,
@@ -402,8 +459,7 @@ export class CreateTable extends DdlNode {
     const result = this.with({
       columns: [...this.columns, columnDefinition(name, dataType, options)],
     });
-    validateSchemaNode(result.toJSON());
-    return result;
+    return result.validated();
   }
   /** Table-level primary key; its columns must already be defined. */
   primaryKey(columns: readonly string[]): CreateTable {
@@ -412,8 +468,7 @@ export class CreateTable extends DdlNode {
     const result = this.with({
       constraints: { primaryKey: columnNames(columns) },
     });
-    validateSchemaNode(result.toJSON());
-    return result;
+    return result.validated();
   }
   /** Adds a unique constraint; its columns must already be defined. */
   unique(columns: readonly string[]): CreateTable {
@@ -422,8 +477,7 @@ export class CreateTable extends DdlNode {
         unique: [...this.getUniqueConstraints(), columnNames(columns)],
       },
     });
-    validateSchemaNode(result.toJSON());
-    return result;
+    return result.validated();
   }
   /** Adds a foreign key; its own columns must already be defined. */
   foreignKey(
@@ -438,12 +492,16 @@ export class CreateTable extends DdlNode {
         ],
       },
     });
-    validateSchemaNode(result.toJSON());
-    return result;
+    return result.validated();
   }
   ifNotExists(value = true): CreateTable {
     booleanFlag(value);
     return this.with({ ifNotExists: value });
+  }
+  /** SQLite only: keeps the rows directly under the primary key. */
+  withoutRowid(value = true): CreateTable {
+    booleanFlag(value);
+    return this.with({ withoutRowid: value });
   }
   clone(): CreateTable {
     return this.with({});
@@ -477,10 +535,19 @@ export class CreateTable extends DdlNode {
   getIfNotExists(): boolean {
     return this.flag;
   }
+  getWithoutRowid(): boolean {
+    return this.withoutRowidFlag;
+  }
   getOperationType(): MetadataOperationType {
     return MetadataOperationType.CREATE_TABLE;
   }
-  toJSON() {
+  toJSON(): {
+    type: OperationType.CREATE_TABLE;
+    tableName: string;
+    columns: readonly ColumnDefinition[];
+    ifNotExists: boolean;
+    withoutRowid?: true;
+  } & TableConstraints {
     return {
       type: OperationType.CREATE_TABLE,
       tableName: this.tableName,
@@ -488,6 +555,7 @@ export class CreateTable extends DdlNode {
       ifNotExists: this.flag,
       // Absent when unused, so existing payloads keep their exact bytes.
       ...this.constraints,
+      ...(this.withoutRowidFlag ? { withoutRowid: true as const } : {}),
     };
   }
   private requireConstraint(
@@ -517,6 +585,25 @@ export class CreateTable extends DdlNode {
     const caps = requireCapability(flavor, "create_table");
     if (this.flag)
       requireOption(caps.createIfNotExists, "CreateTable.ifNotExists");
+    if (this.withoutRowidFlag)
+      requireOption(
+        caps.withoutRowid,
+        "create_table.withoutRowid",
+        "Only SQLite has WITHOUT ROWID tables"
+      );
+    if (caps.dialect === "mysql") {
+      const automatic = this.columns.find((c) => c.options.autoIncrement);
+      for (const { options } of this.columns)
+        requireOption(
+          !automatic ||
+            !options.generated ||
+            !generatedColumnReferences(options.generated.as as string).includes(
+              automatic.name
+            ),
+          "generated.autoIncrement",
+          "MySQL cannot compute a generated column from an automatic ID"
+        );
+    }
     const { primaryKey, unique = [] } = this.constraints;
     // NOT NULL is explicit because SQLite allows NULL in table-level keys.
     const parts = this.columns.map((c) =>
@@ -533,7 +620,7 @@ export class CreateTable extends DdlNode {
     return `CREATE TABLE ${this.flag ? "IF NOT EXISTS " : ""}${identifierSQL(
       this.tableName,
       caps
-    )} (${parts.join(", ")})`;
+    )} (${parts.join(", ")})${this.withoutRowidFlag ? " WITHOUT ROWID" : ""}`;
   }
   static fromJSON(node: any): CreateTable {
     validateSchemaNode(node);
@@ -541,7 +628,7 @@ export class CreateTable extends DdlNode {
       invalidDdl("Expected CreateTable");
     return new CreateTable(
       node.tableName,
-      { ifNotExists: node.ifNotExists },
+      { ifNotExists: node.ifNotExists, withoutRowid: node.withoutRowid },
       node.columns,
       {
         primaryKey: node.primaryKey,
@@ -671,6 +758,7 @@ export class AlterTable extends DdlNode {
       "autoIncrement",
       "default",
       "collation",
+      "generated",
       "references",
     ]);
     const { references, ...columnOptions } = options;

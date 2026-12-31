@@ -52,6 +52,8 @@ describe("Schema deserialization guard", () => {
     [Q.showIndexes("t"), "show_indexes"],
     [Q.showForeignKeys("t"), "show_foreign_keys"],
     [Q.showCollations("t"), "show_collations"],
+    [Q.showGeneratedColumns("t"), "show_generated_columns"],
+    [Q.showTableOptions("t"), "show_table_options"],
   ] as const)(
     "uses snake_case metadata, wire kinds and allowlists for %s",
     (node, kind) => {

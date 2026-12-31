@@ -1,4 +1,6 @@
 import { DeserializeError, isIdentifier } from "./deserialize";
+import type { ExpressionValue } from "./Expression";
+import { GeneratedColumnStorage, generatedColumn } from "./generated-column";
 
 export type ColumnTypeName =
   | "boolean"
@@ -31,6 +33,15 @@ export type DdlLiteral =
   | { readonly kind: "string"; readonly value: string };
 /** How a string column compares text, including in its unique keys and indexes. */
 export type ColumnCollation = "caseInsensitive" | "caseSensitive";
+export interface GeneratedColumn {
+  /**
+   * The expression the database computes. A string is a column name. It accepts
+   * columns, literals and some Fn functions, but no raw SQL.
+   */
+  readonly as: ExpressionValue;
+  /** `virtual` is computed on read, `stored` on write. */
+  readonly storage: GeneratedColumnStorage;
+}
 export interface ColumnOptions {
   nullable?: boolean;
   primaryKey?: boolean;
@@ -39,10 +50,12 @@ export interface ColumnOptions {
   default?: DdlLiteral;
   /** Omitted means the default of the database, which ignores case on MySQL. */
   collation?: ColumnCollation;
+  /** The database computes the value; it cannot be inserted or updated. */
+  generated?: GeneratedColumn;
 }
 /** The complete new definition of an existing column. */
 export interface AlterColumnOptions
-  extends Omit<ColumnOptions, "nullable" | "primaryKey"> {
+  extends Omit<ColumnOptions, "nullable" | "primaryKey" | "generated"> {
   /** Required, because an omitted value would remove NOT NULL. */
   nullable: boolean;
   /** Keeps the automatic IDs of a column that already has them. */
@@ -194,6 +207,7 @@ export function columnDefinition(
     "autoIncrement",
     "default",
     "collation",
+    "generated",
   ]);
   for (const flag of [
     options.nullable,
@@ -232,6 +246,16 @@ export function columnDefinition(
     if (options.default !== undefined)
       invalidDdl("An autoIncrement column cannot have a default");
   }
+  const generated =
+    options.generated === undefined
+      ? undefined
+      : generatedColumn(options.generated);
+  if (generated) {
+    if (options.default !== undefined)
+      invalidDdl("A generated column cannot have a default");
+    if (options.autoIncrement)
+      invalidDdl("A generated column cannot be autoIncrement");
+  }
   return Object.freeze({
     name,
     dataType: Object.freeze({ ...dataType }),
@@ -240,6 +264,7 @@ export function columnDefinition(
       ...(options.default === undefined
         ? {}
         : { default: Object.freeze({ ...options.default }) }),
+      ...(generated === undefined ? {} : { generated }),
     }),
   });
 }
@@ -332,6 +357,20 @@ export function requireNullableForSetNull(
 ): void {
   if (nonNull && [onDelete, onUpdate].includes("SET NULL"))
     invalidDdl("SET NULL requires nullable foreign key columns");
+}
+/** The database cannot write to a generated column. */
+export function requireNoWriteToGenerated(
+  { onDelete, onUpdate }: ForeignKeyOptions,
+  generated: boolean
+): void {
+  if (
+    generated &&
+    ([onDelete, onUpdate].some(
+      (a) => a === "SET NULL" || a === "SET DEFAULT"
+    ) ||
+      onUpdate === "CASCADE")
+  )
+    invalidDdl("A foreign key action cannot change a generated column");
 }
 function type(kind: Exclude<ColumnTypeName, "decimal" | "string">): ColumnType {
   return Object.freeze({ kind });

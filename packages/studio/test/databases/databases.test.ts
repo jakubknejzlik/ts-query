@@ -1,6 +1,6 @@
 import mysql from "mysql2/promise";
 import pg from "pg";
-import { Cond, Fn, Q, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
+import { Cond, Fn, Q, T, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addColumn,
@@ -363,6 +363,66 @@ describe.each([
     expect(ratios).toEqual([{ ratio: null }]);
   });
 
+  it.each(["virtual", "stored"] as const)("computes and lists %s columns", async (storage) => {
+    const text = T.string({ length: 100 });
+    const cases = [
+      ["g_concat", text, Fn.concat("a", Q.S(" it's "), "n"), ["Ann it's 7", " it's "]],
+      ["g_ifnull", text, Fn.ifnull("a", Q.value("none")), ["Ann", "none"]],
+      ["g_if", text, Fn.if(Cond.in("a", ["Ann"]), Q.S("yes"), Q.null()), ["yes", null]],
+      ["g_end", text, Fn.substring("a", -2, 2), ["nn", null]],
+      ["g_math", T.int32(), Fn.abs(Fn.subtract(Q.value(1), Fn.multiply("n", Q.value(2)))), [13, null]],
+      ["g_divide", T.float64(), Fn.divide("n", Q.value(2)), [3.5, null]],
+      ["g_zero", T.float64(), Fn.divide("n", Fn.subtract("n", "n")), [null, null]],
+      ["g_year", T.int32(), Fn.year("d"), [2026, null]],
+      ["g_month", T.int32(), Fn.month("d"), [3, null]],
+    ] as const;
+    let table = Q.createTable("computed")
+      .column("id", T.int32())
+      .column("a", text)
+      .column("n", T.int32())
+      .column("d", T.date());
+    for (const [name, type, as] of cases)
+      table = table.column(name, type, { generated: { as, storage } });
+    const add = Q.alterTable("computed").addColumn("added", T.int32(), {
+      nullable: false,
+      generated: { as: Fn.ifnull("n", Q.value(0)), storage },
+    });
+    const rowsOf = async (sql: string) => (await db.run(sql, [])).rows ?? [];
+    const sql = (query: { toSQL(flavor: typeof db.flavor): string }) =>
+      rowsOf(query.toSQL(db.flavor));
+    await sql(Q.dropTable("computed", { ifExists: true }));
+    try {
+      await sql(table);
+      await sql(
+        Q.insert("computed").values([
+          { id: 1, a: "Ann", n: 7, d: "2026-03-31" },
+          { id: 2, a: null, n: null, d: null },
+        ])
+      );
+      await sql(add);
+      const rows = await sql(Q.select().from("computed").orderBy("id"));
+      for (const [name, , , expected] of cases)
+        expect([name, rows.map((row) => row[name])]).toEqual([name, expected]);
+      expect(rows.map((row) => row.added)).toEqual([7, 0]);
+      const shown = await sql(Q.showGeneratedColumns("computed"));
+      expect(shown.map((row) => [row.column_name, row.storage])).toEqual(
+        [...cases.map(([name]) => name), "added"].map((name) => [name, storage])
+      );
+      // The text the database keeps is valid SQL there.
+      for (const { column_name, expression } of shown)
+        expect(
+          (await rowsOf(`SELECT ${expression} AS value FROM computed ORDER BY id`)).map(
+            ({ value }) => (value === null ? null : String(Number(value) || value))
+          )
+        ).toEqual(
+          rows.map((row) =>
+            row[column_name as string] === null ? null : String(row[column_name as string])
+          )
+        );
+    } finally {
+      await sql(Q.dropTable("computed", { ifExists: true }));
+    }
+  });
   it("opens a table without a key, whatever its types", async () => {
     const postgres = db.flavor === Q.flavors.postgres;
     await db.run("DROP TABLE IF EXISTS plain", []);

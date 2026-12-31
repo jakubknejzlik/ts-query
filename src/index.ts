@@ -87,6 +87,8 @@ export {
   ShowIndexes,
   ShowForeignKeys,
   ShowCollations,
+  ShowGeneratedColumns,
+  ShowTableOptions,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
@@ -104,10 +106,13 @@ export type {
   ForeignKeyReference,
   ForeignKeyDefinition,
   ColumnReference,
+  GeneratedColumn,
 } from "./ddl-types";
+export type { GeneratedColumnStorage } from "./generated-column";
 export { flavorCapabilities, UnsupportedOperationError } from "./capabilities";
 export type {
   FlavorCapabilities,
+  GeneratedColumnCapabilities,
   DdlOperation,
   IntrospectionOperation,
   ColumnOptionName,
