@@ -1,11 +1,12 @@
 # Throwaway databases for `npm run test:databases`. They keep no data.
+# Ports below 32768, because Linux gives the higher ones to outgoing connections.
 name: ts-query-migrations
 services:
   postgres:
     image: postgres:18-alpine
     environment:
       POSTGRES_PASSWORD: migrations
-    ports: ["55433:5432"]
+    ports: ["15433:5432"]
     command: postgres -c fsync=off
     healthcheck:
       test: pg_isready -U postgres -h 127.0.0.1
@@ -15,7 +16,7 @@ services:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: migrations
-    ports: ["53307:3306"]
+    ports: ["13307:3306"]
     healthcheck:
       # Over TCP, because the temporary server of the first start has only a socket.
       test: mysqladmin ping -h 127.0.0.1 -uroot -pmigrations --silent

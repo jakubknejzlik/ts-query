@@ -70,7 +70,7 @@ async function openPostgres(): Promise<Database> {
   const client = new pg.Client({
     connectionString:
       process.env.POSTGRES_URL ??
-      "postgres://postgres:studio@127.0.0.1:55432/postgres",
+      "postgres://postgres:studio@127.0.0.1:15432/postgres",
   });
   // Dates and times stay the text that PostgreSQL prints.
   for (const type of [
@@ -121,7 +121,7 @@ async function openPostgres(): Promise<Database> {
 }
 
 const MYSQL_URL =
-  process.env.MYSQL_URL ?? "mysql://root:studio@127.0.0.1:53306/studio";
+  process.env.MYSQL_URL ?? "mysql://root:studio@127.0.0.1:13306/studio";
 
 async function openMySQL(): Promise<Database> {
   const connection = await mysql.createConnection({
