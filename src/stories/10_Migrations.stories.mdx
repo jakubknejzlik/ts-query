@@ -186,7 +186,8 @@ DuckDB refuses some changes that other databases accept. Nothing stays after suc
 
 - **A table with an index, or one that a foreign key refers to, cannot be changed**, except for adding a column that allows NULL and changing a default. Drop the index, change the table and create the index again in the same migration. A foreign key can only be removed by creating the table that contains it again.
 - **An index cannot be created on rows that the same migration has updated.** The same goes for `SET NOT NULL`. Put the update in its own migration with an earlier key.
-- `alterColumn`, `addForeignKey` and `dropForeignKey` are [not available](?path=/docs/9-database-support--docs). A type is changed by a string such as `ALTER TABLE orders ALTER total TYPE BIGINT`.
+- **`alterColumn` needs ts-query 0.20 or newer**, and cannot change a column in a primary key, unique constraint or `CHECK`. It runs as [several statements](?path=/docs/8-schema-and-indexes--docs#change-a-column) in the transaction of the migration.
+- `addForeignKey` and `dropForeignKey` are [not available](?path=/docs/9-database-support--docs).
 
 The ledger is in the current database and schema. To migrate an attached DuckDB database, run `USE` on the connection first. **Other attached catalogs, such as Apache Iceberg or DuckLake, are refused.** Iceberg has no primary keys, and it is not verified that it can commit a schema change together with the ledger row.
 

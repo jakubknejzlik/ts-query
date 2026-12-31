@@ -39,7 +39,7 @@ since version 0.20.
 | `CREATE TABLE`, `DROP TABLE`              | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | Empty a table (`truncateTable`)           | Yes                 | Yes             | No; use `Q.delete`                        | Yes                                       | No         |
 | Add, drop, rename column                  | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
-| Change a column (`alterColumn`)           | No                  | Yes             | No                                        | Yes                                       | No         |
+| Change a column (`alterColumn`)           | Yes, with `toSQLStatements` since 0.20 | Yes             | No                                        | Yes                                       | No         |
 | `IF [NOT] EXISTS` on create or drop table | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `ALTER TABLE IF EXISTS`                   | Yes                 | Yes             | No                                        | No                                        | No         |
 | Nullable                                  | Yes                 | Yes             | Yes; adding `NOT NULL` needs a non-null default | Yes                                       | No         |
@@ -160,6 +160,8 @@ Database references:
 ## Upgrade notes
 
 ### 0.20.0
+
+`alterColumn` works on DuckDB through the new method `toSQLStatements`. `toSQL` still throws there.
 
 If you send serialized queries between services:
 

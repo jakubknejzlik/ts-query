@@ -355,6 +355,25 @@ describe.each(servers)("$name", (server: Server) => {
       expect(await migrate(db, [...main, alone, indexed])).toEqual([alone.key, indexed.key]);
     });
 
+    it("changes a column with several statements, all or none", async () => {
+      await migrate(db, main);
+      await db.query("INSERT INTO customers VALUES (2, '7')");
+      const alter = (key: string, ...definition: Parameters<ReturnType<typeof Q.alterTable>["alterColumn"]>) =>
+        migration(key, [Q.alterTable("customers").alterColumn(...definition)]);
+      const changed = alter("20260103090000_email", "email", T.int32(), { nullable: true, default: L.number(3) });
+      await migrate(db, [...main, changed]);
+      await db.query("INSERT INTO customers (id) VALUES (3)");
+      await db.query("INSERT INTO customers VALUES (4, NULL)");
+      expect(await db.query("SELECT email FROM customers ORDER BY id")).toEqual([{ email: 7 }, { email: 3 }, { email: null }]);
+
+      // The type changes before the NULL is found, so the rollback has to take it back.
+      const before = await schema(db);
+      const required = alter("20260104090000_email", "email", T.string(), { nullable: false });
+      await expect(migrate(db, [...main, changed, required])).rejects.toThrow("NOT NULL constraint failed");
+      expect(await schema(db)).toEqual(before);
+      expect(await ledger(db)).toEqual([...main, changed].map((m) => m.key));
+    });
+
     it("waits for a run on another connection, also when that one fails", async () => {
       const other = await database.connect();
       const events: string[] = [];
@@ -453,7 +472,7 @@ describe.each(servers)("$name", (server: Server) => {
       });
     });
 
-  // SQLite and D1 have to rebuild the table instead.
+  // SQLite and D1 have to rebuild the table instead. DuckDB is tested above, because it has no automatic IDs.
   describe.runIf(server.name === "PostgreSQL" || server.name === "MySQL")("a changed column", () => {
     const create = migration("20260101090000_create_notes", [
       Q.createTable("notes")
