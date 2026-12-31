@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   checkStructure,
   dropColumn,
@@ -5,7 +6,9 @@ import {
   dropIndex,
   dropTable,
   emptyTable,
+  structureOptions,
   toCode,
+  truncateTable,
   type Dialect,
   type StructureQuery,
 } from "../core/index.js";
@@ -29,7 +32,10 @@ export interface DropDialogProps {
   onClose: () => void;
 }
 
-function describe({ target, table, rowCount }: DropDialogProps) {
+function describe(
+  { target, table, rowCount, dialect }: DropDialogProps,
+  truncate: boolean
+) {
   const rows =
     rowCount === undefined
       ? "all its rows"
@@ -48,8 +54,14 @@ function describe({ target, table, rowCount }: DropDialogProps) {
       return {
         what: "table",
         name: table,
-        text: `This deletes ${rows}. Its columns and indexes stay. Foreign keys can delete rows of other tables with them. It cannot be undone.`,
-        build: () => emptyTable(table),
+        text: `This deletes ${rows}. Its columns and indexes stay. ${
+          truncate
+            ? dialect === "duckdb"
+              ? "It fails while rows of other tables reference them."
+              : "Automatic IDs start from 1 again and delete triggers do not run. It fails if another table has a foreign key to this one, even without rows."
+            : "Foreign keys can delete rows of other tables with them."
+        } It cannot be undone.`,
+        build: () => (truncate ? truncateTable(table) : emptyTable(table)),
       };
     case "column":
       return {
@@ -80,7 +92,8 @@ function describe({ target, table, rowCount }: DropDialogProps) {
 }
 
 export function DropDialog(props: DropDialogProps) {
-  const { what, name, text, build } = describe(props);
+  const [truncate, setTruncate] = useState(false);
+  const { what, name, text, build } = describe(props, truncate);
   const { query, error } = checkStructure<StructureQuery>(build, props.dialect);
   const { kind } = props.target;
   const [verb, running, failed] =
@@ -95,6 +108,15 @@ export function DropDialog(props: DropDialogProps) {
       running={running}
       failed={failed}
       typeToConfirm={kind === "table" || kind === "rows" ? name : undefined}
+      option={
+        kind === "rows" && structureOptions(props.dialect).truncate
+          ? {
+              label: "Faster, for large tables",
+              checked: truncate,
+              onChange: setTruncate,
+            }
+          : undefined
+      }
       code={query && toCode(query)}
       problem={error}
       onConfirm={query && (() => props.onDrop(query))}

@@ -16,6 +16,7 @@ import {
   newType,
   renameColumn,
   structureOptions,
+  truncateTable,
   toCode,
   type ColumnDraft,
   type ReferenceDraft,
@@ -143,6 +144,7 @@ const STATEMENTS: Record<string, () => StructureQuery> = {
   "a dropped foreign key": () => dropForeignKey("orders", "orders_customer_fk"),
   "a dropped table": () => dropTable("orders"),
   "an emptied table": () => emptyTable("orders"),
+  "a table emptied at once": () => truncateTable("orders"),
 };
 
 describe("toCode", () => {
@@ -222,6 +224,11 @@ it("offers what the database can do", () => {
   });
   expect(structureOptions("sqlite").types).not.toContain("json");
   expect(structureOptions("mysql").partialIndex).toBe(false);
+  for (const dialect of ["mysql", "postgres", "duckdb"] as const)
+    expect(structureOptions(dialect).truncate).toBe(true);
+  // Nobody knows what the database can do without a dialect.
+  for (const dialect of ["sqlite", undefined] as const)
+    expect(structureOptions(dialect).truncate).toBe(false);
   expect(structureOptions(undefined).types).toHaveLength(Object.keys(T).length);
 });
 
