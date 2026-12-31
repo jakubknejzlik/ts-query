@@ -1,6 +1,6 @@
 import mysql from "mysql2/promise";
 import pg from "pg";
-import { Cond, Fn, Q, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
+import { Cond, Fn, Q, T, schemaNodeKinds } from "@jakub.knejzlik/ts-query";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addColumn,
@@ -28,6 +28,7 @@ import {
   readBooleans,
   readRows,
   renameColumn,
+  truncateTable,
   valueText,
   type FilterOperator,
   type QueryResult,
@@ -835,7 +836,14 @@ describe.each([
     await run(() => emptyTable("people"));
     for (const table of ["people", "notes"])
       expect((await db.run(`SELECT * FROM ${table}`, [])).rows).toEqual([]);
+    // The faster way refuses a referenced table, even without rows.
+    await expect(run(() => truncateTable("people"))).rejects.toThrow(
+      /truncate/i
+    );
     await run(() => dropForeignKey("notes", "notes_person_fk"));
+    await source.insertRow("people", { id: 1, name: "Ann" });
+    await run(() => truncateTable("people"));
+    expect((await db.run("SELECT * FROM people", [])).rows).toEqual([]);
     expect(await source.listForeignKeys("notes", { signal })).toEqual([]);
     await run(() => dropColumn("notes", "status"));
     await run(() => dropTable("notes"));
@@ -843,5 +851,28 @@ describe.each([
     expect(
       (await source.listTables({ signal })).map(({ name }) => name)
     ).not.toContain("people");
+  });
+
+  it("restarts automatic IDs when a table is emptied at once", async () => {
+    const run = async (query: { toSQL(flavor: Database["flavor"]): string }) =>
+      (await db.run(query.toSQL(db.flavor), [])).rows;
+    await run(Q.dropTable("numbered", { ifExists: true }));
+    await run(
+      Q.createTable("numbered")
+        .column("id", T.int64(), { primaryKey: true, autoIncrement: true })
+        .column("n", T.int32())
+    );
+    const insert = Q.insert("numbered").values([{ n: 1 }, { n: 2 }]);
+    const ids = async () => {
+      await run(insert);
+      const rows = (await run(Q.select().from("numbered").orderBy("id"))) ?? [];
+      return rows.map(({ id }) => Number(id));
+    };
+    expect(await ids()).toEqual([1, 2]);
+    await run(emptyTable("numbered"));
+    expect(await ids()).toEqual([3, 4]);
+    await run(truncateTable("numbered"));
+    expect(await ids()).toEqual([1, 2]);
+    await run(Q.dropTable("numbered"));
   });
 });

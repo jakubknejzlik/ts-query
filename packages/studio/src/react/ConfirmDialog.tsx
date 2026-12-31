@@ -10,6 +10,12 @@ export interface ConfirmDialogProps {
   failed: string;
   /** A name the user has to type first. */
   typeToConfirm?: string;
+  /** Another way to do it, which the user can turn on. */
+  option?: {
+    label: string;
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+  };
   code?: string;
   /** Why it cannot be done at all. */
   problem?: string | null;
@@ -20,11 +26,14 @@ export interface ConfirmDialogProps {
 
 /** Asks before something is done that cannot be undone. */
 export function ConfirmDialog(props: ConfirmDialogProps) {
-  const { typeToConfirm, onConfirm, onClose } = props;
+  const { typeToConfirm, option, onConfirm, onClose } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const [typed, setTyped] = useState("");
   const [running, setRunning] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{
+    code?: string;
+    text: string;
+  } | null>(null);
   // The browser keeps the focus inside. Studio gives it back afterwards.
   useEffect(() => {
     const element = dialog.current!;
@@ -36,7 +45,9 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     onConfirm &&
     !running &&
     (typeToConfirm === undefined || typed === typeToConfirm);
-  const problem = failure ?? props.problem;
+  // What went wrong with one statement says nothing about another.
+  const problem =
+    failure && failure.code === props.code ? failure.text : props.problem;
 
   return (
     <dialog
@@ -59,11 +70,25 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           // Without an error the dialog is gone by now.
           if (failed === null) return;
           setRunning(false);
-          setFailure(`${props.failed}: ${failed}`);
+          setFailure({
+            code: props.code,
+            text: `${props.failed}: ${failed}`,
+          });
         }}
       >
         <h2>{props.title}</h2>
         <p>{props.text}</p>
+        {option && (
+          <label className="tsqs-check">
+            <input
+              type="checkbox"
+              checked={option.checked}
+              disabled={running}
+              onChange={(event) => option.onChange(event.target.checked)}
+            />
+            <span>{option.label}</span>
+          </label>
+        )}
         {typeToConfirm !== undefined && (
           <label className="tsqs-field">
             <span>
