@@ -366,7 +366,7 @@ describe.each([
   it.each(["virtual", "stored"] as const)("computes and lists %s columns", async (storage) => {
     const text = T.string({ length: 100 });
     const cases = [
-      ["g_concat", text, Fn.concat("a", Q.S(" it's "), "n"), ["Ann it's 7", " it's "]],
+      ["g_concat", text, Fn.concat("a", Q.S(" it's é🎉 "), "n"), ["Ann it's é🎉 7", " it's é🎉 "]],
       ["g_ifnull", text, Fn.ifnull("a", Q.value("none")), ["Ann", "none"]],
       ["g_if", text, Fn.if(Cond.in("a", ["Ann"]), Q.S("yes"), Q.null()), ["yes", null]],
       ["g_end", text, Fn.substring("a", -2, 2), ["nn", null]],
@@ -408,6 +408,7 @@ describe.each([
       expect(shown.map((row) => [row.column_name, row.storage])).toEqual(
         [...cases.map(([name]) => name), "added"].map((name) => [name, storage])
       );
+      expect(shown[0]?.expression).toContain("é🎉");
       // The text the database keeps is valid SQL there.
       for (const { column_name, expression } of shown)
         expect(

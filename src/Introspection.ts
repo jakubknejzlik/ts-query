@@ -578,11 +578,14 @@ export class ShowGeneratedColumns extends TableIntrospection {
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
         );
       case "mysql":
-        // MySQL returns the expression with its quotes and backslashes escaped.
+        // MySQL reports every UTF-8 byte of the expression as one character, so the
+        // characters are turned back into bytes: 00E9 in UTF-16 is the byte E9. Its
+        // latin1 cannot do that. Text that is not such bytes stays as it is.
+        // It also returns the expression with its quotes and backslashes escaped.
         // Codes, because the meaning of a backslash in a literal depends on sql_mode.
         return (
           "SELECT column_name AS column_name, CASE WHEN extra LIKE '%STORED GENERATED%' THEN 'stored' ELSE 'virtual' END AS storage, " +
-          "REPLACE(REPLACE(REPLACE(generation_expression, CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4)), CHAR(1 USING utf8mb4)), CONCAT(CHAR(92 USING utf8mb4), CHAR(39 USING utf8mb4)), CHAR(39 USING utf8mb4)), CHAR(1 USING utf8mb4), CHAR(92 USING utf8mb4)) AS expression " +
+          "REPLACE(REPLACE(REPLACE(COALESCE(CASE WHEN HEX(CONVERT(generation_expression USING utf16)) REGEXP '^(00..)*$' THEN CONVERT(UNHEX(REGEXP_REPLACE(HEX(CONVERT(generation_expression USING utf16)), '00(..)', '$1')) USING utf8mb4) END, generation_expression), CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4)), CHAR(1 USING utf8mb4)), CONCAT(CHAR(92 USING utf8mb4), CHAR(39 USING utf8mb4)), CHAR(39 USING utf8mb4)), CHAR(1 USING utf8mb4), CHAR(92 USING utf8mb4)) AS expression " +
           "FROM information_schema.columns WHERE generation_expression <> '' AND table_schema = " +
           schemaOr("DATABASE()") +
           ` AND table_name = ${flavor.escapeValue(
