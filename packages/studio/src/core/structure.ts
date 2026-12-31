@@ -421,8 +421,11 @@ function alterCode(query: AlterTable): string {
       return call("renameColumn", quote(action.name), quote(action.newName));
     case "addForeignKey":
       return call("addForeignKey", ...foreignKeyCode(action.foreignKey));
-    default:
+    case "dropColumn":
+    case "dropForeignKey":
       return call(action.kind, quote(action.name));
+    default:
+      throw new Error(`Studio does not build ${action.kind}`);
   }
 }
 

@@ -3,7 +3,7 @@ import { SchemaNode } from "./SchemaNode";
 import { toSQLWithBindings, SQLWithBindings } from "./bindings";
 import { Cond, Condition } from "./Condition";
 import { ISQLFlavor } from "./Flavor";
-import { indexConditionSQL } from "./index-condition";
+import { CheckDefinition, ddlConditionSQL } from "./ddl-condition";
 import { MySQLFlavor } from "./flavors/mysql";
 import { MetadataOperationType, OperationType } from "./interfaces";
 import {
@@ -13,6 +13,7 @@ import {
 } from "./capabilities";
 import {
   AlterColumnOptions,
+  CheckConstraint,
   ColumnDefinition,
   ColumnOptions,
   ColumnReference,
@@ -40,11 +41,13 @@ import {
   validateSchemaNode,
 } from "./schema-validation";
 
-export type AlterTableAction =
+/** Builders and getters use a live condition, nodes keep its wire form. */
+type AlterAction<Check> =
   | {
       readonly kind: "addColumn";
       readonly column: ColumnDefinition;
       readonly references?: ColumnReference;
+      readonly check?: Check;
     }
   | { readonly kind: "alterColumn"; readonly column: ColumnDefinition }
   | { readonly kind: "dropColumn"; readonly name: string }
@@ -57,8 +60,24 @@ export type AlterTableAction =
       readonly kind: "addForeignKey";
       readonly foreignKey: ForeignKeyDefinition;
     }
-  | { readonly kind: "dropForeignKey"; readonly name: string };
-export interface AddColumnOptions extends ColumnOptions {
+  | { readonly kind: "dropForeignKey"; readonly name: string }
+  | { readonly kind: "addCheck"; readonly check: Check }
+  | { readonly kind: "dropCheck"; readonly name: string };
+export type AlterTableAction = AlterAction<CheckConstraint>;
+function convertCheck<From, To>(
+  action: AlterAction<From>,
+  convert: (check: From) => To
+): AlterAction<To> {
+  const { check } = (action ?? {}) as { check?: From };
+  return check === undefined
+    ? (action as AlterAction<any>)
+    : ({ ...action, check: convert(check) } as AlterAction<any>);
+}
+export interface CreateColumnOptions extends ColumnOptions {
+  /** Adds a check to the table, the same as calling `check`. */
+  check?: CheckConstraint;
+}
+export interface AddColumnOptions extends CreateColumnOptions {
   /** Declares a foreign key on the new column. */
   references?: ColumnReference;
 }
@@ -83,7 +102,11 @@ function identifierSQL(name: string, caps: FlavorCapabilities): string {
     .map((part) => `${quote}${part}${quote}`)
     .join(".");
 }
-function literalSQL(value: DdlLiteral, caps: FlavorCapabilities): string {
+function literalSQL(
+  value: DdlLiteral,
+  caps: FlavorCapabilities,
+  usage = "default"
+): string {
   if (value.kind === "null") return "NULL";
   if (value.kind === "boolean") return value.value ? "TRUE" : "FALSE";
   if (value.kind === "number") return String(value.value);
@@ -91,7 +114,7 @@ function literalSQL(value: DdlLiteral, caps: FlavorCapabilities): string {
   // change a literal's meaning under NO_BACKSLASH_ESCAPES.
   requireOption(
     caps.dialect !== "mysql" || !value.value.includes("\\"),
-    "default.string.backslash"
+    `${usage}.string.backslash`
   );
   // Explicit escape strings keep PostgreSQL defaults independent of its
   // standard_conforming_strings session setting.
@@ -344,11 +367,58 @@ function foreignKeySQL(
     (onUpdate === undefined ? "" : ` ON UPDATE ${onUpdate}`)
   );
 }
+/** Conditions are mutable, so nodes keep their own validated wire form. */
+function conditionJSON(condition: Condition, usage: string): object {
+  if (!(condition instanceof Condition))
+    invalidDdl(`${usage} expects a condition made with Cond`);
+  let json: any;
+  try {
+    json = JSON.parse(JSON.stringify(condition.toJSON()));
+  } catch (error) {
+    invalidDdl(`Invalid ${usage} condition: ${(error as Error).message}`);
+  }
+  ddlConditionSQL(json);
+  return json;
+}
+function checkJSON(check: CheckConstraint): CheckDefinition {
+  ddlObject(check, ["name", "condition"]);
+  if (check.name !== undefined) ddlIdentifier(check.name);
+  return Object.freeze({
+    ...(check.name === undefined ? {} : { name: check.name }),
+    condition: conditionJSON(check.condition, "check"),
+  });
+}
+function checkFromJSON({
+  condition,
+  ...rest
+}: CheckDefinition): CheckConstraint {
+  return Object.freeze({ ...rest, condition: Condition.fromJSON(condition) });
+}
+function checkSQL(
+  { name, condition }: CheckDefinition,
+  caps: FlavorCapabilities
+): string {
+  if (name !== undefined)
+    requireOption(
+      caps.checkNames,
+      "check.name",
+      "DuckDB discards the name of a check"
+    );
+  return (
+    (name === undefined ? "" : `CONSTRAINT ${identifierSQL(name, caps)} `) +
+    `CHECK (${ddlConditionSQL(
+      condition,
+      (column) => identifierSQL(column, caps),
+      (value) => literalSQL(value, caps, "check")
+    )})`
+  );
+}
 
 export class CreateTable extends DdlNode {
   private readonly columns: readonly ColumnDefinition[];
   private readonly flag: boolean;
-  private readonly constraints: TableConstraints;
+  private readonly constraints: Omit<TableConstraints, "checks">;
+  private readonly checks?: readonly CheckDefinition[];
   constructor(
     private readonly tableName: string,
     options: { ifNotExists?: boolean } = {},
@@ -363,7 +433,7 @@ export class CreateTable extends DdlNode {
     this.columns = Object.freeze(
       columns.map((c) => columnDefinition(c.name, c.dataType, c.options))
     );
-    ddlObject(constraints, ["primaryKey", "unique", "foreignKeys"]);
+    ddlObject(constraints, ["primaryKey", "unique", "foreignKeys", "checks"]);
     this.constraints = Object.freeze({
       ...(constraints.primaryKey === undefined
         ? {}
@@ -381,6 +451,8 @@ export class CreateTable extends DdlNode {
             ),
           }),
     });
+    if (constraints.checks !== undefined)
+      this.checks = Object.freeze(constraints.checks.map(checkJSON));
   }
   private with(changes: {
     ifNotExists?: boolean;
@@ -391,16 +463,35 @@ export class CreateTable extends DdlNode {
       this.tableName,
       { ifNotExists: changes.ifNotExists ?? this.flag },
       changes.columns ?? this.columns,
-      { ...this.constraints, ...changes.constraints }
+      {
+        ...this.constraints,
+        checks: this.checks?.map(checkFromJSON),
+        ...changes.constraints,
+      }
     );
   }
   column(
     name: string,
     dataType: ColumnType,
-    options: ColumnOptions = {}
+    options: CreateColumnOptions = {}
   ): CreateTable {
+    ddlObject(options, [
+      "nullable",
+      "primaryKey",
+      "autoIncrement",
+      "default",
+      "collation",
+      "check",
+    ]);
+    const { check, ...columnOptions } = options;
     const result = this.with({
-      columns: [...this.columns, columnDefinition(name, dataType, options)],
+      columns: [
+        ...this.columns,
+        columnDefinition(name, dataType, columnOptions),
+      ],
+      ...(check !== undefined && {
+        constraints: { checks: [...this.getChecks(), check] },
+      }),
     });
     validateSchemaNode(result.toJSON());
     return result;
@@ -441,6 +532,15 @@ export class CreateTable extends DdlNode {
     validateSchemaNode(result.toJSON());
     return result;
   }
+  /** Refuses rows that break the condition; its columns must already be defined. */
+  check(condition: Condition, options: { name?: string } = {}): CreateTable {
+    ddlObject(options, ["name"]);
+    const result = this.with({
+      constraints: { checks: [...this.getChecks(), { ...options, condition }] },
+    });
+    validateSchemaNode(result.toJSON());
+    return result;
+  }
   ifNotExists(value = true): CreateTable {
     booleanFlag(value);
     return this.with({ ifNotExists: value });
@@ -474,6 +574,10 @@ export class CreateTable extends DdlNode {
   getForeignKeys(): readonly ForeignKeyDefinition[] {
     return this.constraints.foreignKeys ?? [];
   }
+  /** All checks, including those declared with a column. */
+  getChecks(): readonly CheckConstraint[] {
+    return (this.checks ?? []).map(checkFromJSON);
+  }
   getIfNotExists(): boolean {
     return this.flag;
   }
@@ -488,6 +592,7 @@ export class CreateTable extends DdlNode {
       ifNotExists: this.flag,
       // Absent when unused, so existing payloads keep their exact bytes.
       ...this.constraints,
+      ...(this.checks && { checks: this.checks }),
     };
   }
   private requireConstraint(
@@ -530,6 +635,12 @@ export class CreateTable extends DdlNode {
       this.requireConstraint("foreignKey", key.columns, caps);
       parts.push(foreignKeySQL(this.tableName, key, caps));
     }
+    if (this.checks)
+      requireOption(
+        !!caps.tableConstraints?.includes("check"),
+        "create_table.check"
+      );
+    for (const check of this.checks ?? []) parts.push(checkSQL(check, caps));
     return `CREATE TABLE ${this.flag ? "IF NOT EXISTS " : ""}${identifierSQL(
       this.tableName,
       caps
@@ -547,6 +658,7 @@ export class CreateTable extends DdlNode {
         primaryKey: node.primaryKey,
         unique: node.unique,
         foreignKeys: node.foreignKeys,
+        checks: node.checks?.map(checkFromJSON),
       }
     );
   }
@@ -606,18 +718,19 @@ export class DropTable extends DdlNode {
 }
 export class AlterTable extends DdlNode {
   private readonly flag: boolean;
-  private readonly action?: AlterTableAction;
+  private readonly action?: AlterAction<CheckDefinition>;
   constructor(
     private readonly tableName: string,
     options: { ifExists?: boolean } = {},
-    action?: AlterTableAction
+    input?: AlterTableAction
   ) {
     super();
     ddlIdentifier(tableName, true);
     ddlObject(options, ["ifExists"]);
     this.flag = options.ifExists === undefined ? false : options.ifExists;
     booleanFlag(this.flag);
-    if (action !== undefined) {
+    if (input !== undefined) {
+      const action = convertCheck(input, checkJSON);
       validateAction(action);
       this.action = Object.freeze(
         action.kind === "addColumn"
@@ -631,6 +744,7 @@ export class AlterTable extends DdlNode {
               ...(action.references === undefined
                 ? {}
                 : { references: columnReference(action.references) }),
+              ...(action.check === undefined ? {} : { check: action.check }),
             }
           : action.kind === "alterColumn"
           ? {
@@ -672,12 +786,14 @@ export class AlterTable extends DdlNode {
       "default",
       "collation",
       "references",
+      "check",
     ]);
-    const { references, ...columnOptions } = options;
+    const { references, check, ...columnOptions } = options;
     return this.withAction({
       kind: "addColumn",
       column: columnDefinition(name, dataType, columnOptions),
       ...(references === undefined ? {} : { references }),
+      ...(check === undefined ? {} : { check }),
     });
   }
   /**
@@ -711,6 +827,21 @@ export class AlterTable extends DdlNode {
   dropForeignKey(name: string): AlterTable {
     return this.withAction({ kind: "dropForeignKey", name });
   }
+  /** Adds a check; existing rows must already meet it. */
+  addCheck(condition: Condition, options: { name?: string } = {}): AlterTable {
+    ddlObject(options, ["name"]);
+    return this.withAction({
+      kind: "addCheck",
+      check: { ...options, condition },
+    });
+  }
+  /**
+   * Drops a check by its constraint name. PostgreSQL has no syntax limited to
+   * checks, so there the name can match any constraint.
+   */
+  dropCheck(name: string): AlterTable {
+    return this.withAction({ kind: "dropCheck", name });
+  }
   dropColumn(name: string): AlterTable {
     return this.withAction({ kind: "dropColumn", name });
   }
@@ -718,10 +849,18 @@ export class AlterTable extends DdlNode {
     return this.withAction({ kind: "renameColumn", name, newName });
   }
   ifExists(value = true): AlterTable {
-    return new AlterTable(this.tableName, { ifExists: value }, this.action);
+    return new AlterTable(
+      this.tableName,
+      { ifExists: value },
+      this.getAction()
+    );
   }
   clone(): AlterTable {
-    return new AlterTable(this.tableName, { ifExists: this.flag }, this.action);
+    return new AlterTable(
+      this.tableName,
+      { ifExists: this.flag },
+      this.getAction()
+    );
   }
   getTableName(): string {
     return this.tableName;
@@ -741,7 +880,8 @@ export class AlterTable extends DdlNode {
     return this.flag;
   }
   getAction(): AlterTableAction | undefined {
-    return this.action;
+    const { action } = this;
+    return action && convertCheck(action, checkFromJSON);
   }
   getOperationType(): MetadataOperationType {
     return MetadataOperationType.ALTER_TABLE;
@@ -768,6 +908,14 @@ export class AlterTable extends DdlNode {
           ? "SQLite can add a foreign key only with a new column (addColumn with references) or in createTable; for an existing column, rebuild the table"
           : "SQLite cannot drop a foreign key; rebuild the table without it"
       );
+    if (action.kind === "addCheck" || action.kind === "dropCheck")
+      requireOption(
+        !["sqlite", "duckdb"].includes(flavor.capabilities?.dialect ?? ""),
+        action.kind,
+        flavor.capabilities?.dialect === "sqlite"
+          ? "Rebuild the table, or declare the check with a new column (addColumn with check)"
+          : "DuckDB supports checks only in createTable"
+      );
     if (action.kind === "alterColumn")
       requireOption(
         !["sqlite", "duckdb"].includes(flavor.capabilities?.dialect ?? ""),
@@ -788,8 +936,11 @@ export class AlterTable extends DdlNode {
         `ADD COLUMN ${columnSQL(action.column, flavor, caps, true)}` +
         (action.references
           ? this.addedReferenceSQL(action.column, action.references, caps)
-          : "")
+          : "") +
+        (action.check ? this.addedCheckSQL(action.check, caps) : "")
       );
+    if (action.kind === "addCheck")
+      return prefix + `ADD ${checkSQL(action.check, caps)}`;
     if (action.kind === "alterColumn")
       return (
         prefix +
@@ -801,11 +952,15 @@ export class AlterTable extends DdlNode {
       return (
         prefix + `ADD ${foreignKeySQL(this.tableName, action.foreignKey, caps)}`
       );
-    if (action.kind === "dropForeignKey")
+    if (action.kind === "dropForeignKey" || action.kind === "dropCheck")
       return (
         prefix +
         `DROP ${
-          caps.dialect === "mysql" ? "FOREIGN KEY" : "CONSTRAINT"
+          caps.dialect !== "mysql"
+            ? "CONSTRAINT"
+            : action.kind === "dropCheck"
+            ? "CHECK"
+            : "FOREIGN KEY"
         } ${identifierSQL(action.name, caps)}`
       );
     if (action.kind === "dropColumn")
@@ -843,6 +998,14 @@ export class AlterTable extends DdlNode {
       foreignKeySQL(this.tableName, key, caps, !separate)
     );
   }
+  private addedCheckSQL(
+    check: CheckDefinition,
+    caps: FlavorCapabilities
+  ): string {
+    requireOption(caps.addColumnCheck, "addColumn.check");
+    // Inside the column, MySQL lets a check use only that column.
+    return (caps.dialect === "mysql" ? ", ADD " : " ") + checkSQL(check, caps);
+  }
   static fromJSON(node: any): AlterTable {
     validateSchemaNode(node);
     if (node.type !== OperationType.ALTER_TABLE)
@@ -850,7 +1013,7 @@ export class AlterTable extends DdlNode {
     return new AlterTable(
       node.tableName,
       { ifExists: node.ifExists },
-      node.action
+      convertCheck(node.action, checkFromJSON)
     );
   }
 }
@@ -878,19 +1041,6 @@ export interface CreateIndexOptions {
   /** Indexes only matching rows; plain columns and literals only. */
   where?: Condition;
 }
-/** Conditions are mutable, so the node keeps its own validated wire form. */
-function indexConditionJSON(condition: Condition): object {
-  if (!(condition instanceof Condition))
-    invalidDdl("where expects a condition made with Cond");
-  let json: any;
-  try {
-    json = JSON.parse(JSON.stringify(condition.toJSON()));
-  } catch (error) {
-    invalidDdl(`Invalid index condition: ${(error as Error).message}`);
-  }
-  indexConditionSQL(json);
-  return json;
-}
 export class CreateIndex extends DdlNode {
   private readonly tableName?: string;
   private readonly columns: readonly IndexColumn[];
@@ -917,7 +1067,7 @@ export class CreateIndex extends DdlNode {
     if (hasDuplicateNames(this.columns.map((c) => c.name)))
       invalidDdl("Duplicate index column name");
     if (options.where !== undefined)
-      this.condition = indexConditionJSON(options.where);
+      this.condition = conditionJSON(options.where, "where");
   }
   private with(
     options: CreateIndexOptions,
@@ -1023,7 +1173,7 @@ export class CreateIndex extends DdlNode {
       )
       .join(", ")})${
       this.condition
-        ? ` WHERE ${indexConditionSQL(
+        ? ` WHERE ${ddlConditionSQL(
             this.condition,
             (name) => identifierSQL(name, caps),
             (value) => literalSQL(value, caps)

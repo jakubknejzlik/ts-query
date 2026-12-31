@@ -31,7 +31,7 @@ Schema builders are checked. The matrix shows what ts-query supports, which can 
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
 `showForeignKeys`, `showCollations`, string lengths, collations, automatic IDs, unique
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
-available since version 0.17, `alterColumn` since version 0.18.
+available since version 0.17, `alterColumn` since version 0.18, checks since version 0.20.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -54,10 +54,14 @@ available since version 0.17, `alterColumn` since version 0.18.
 | `onDelete`, `onUpdate`                    | `NO ACTION`, `RESTRICT` | All         | All                                       | All except `SET DEFAULT`                  | No         |
 | Add, drop foreign key                     | No                  | Yes             | No                                        | Yes                                       | No         |
 | Add a column with a foreign key           | No                  | Yes             | Yes; default must be `NULL`               | Yes                                       | No         |
+| Check in `createTable`                    | Yes, without a name | Yes             | Yes                                       | Yes, from 8.0.16                          | No         |
+| Add, drop check                           | No                  | Yes             | No                                        | Yes, from 8.0.16                          | No         |
+| Add a column with a check                 | No                  | Yes             | Yes                                       | Yes, from 8.0.16                          | No         |
 | `showPrimaryKey`                          | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showIndexes`                             | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showForeignKeys`                         | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showCollations`                          | No                  | Yes             | Yes                                       | Yes                                       | No         |
+| `showChecks`                              | Yes                 | Yes             | Yes                                       | Yes, from 8.0.16                          | No         |
 | `showSchemas`                             | Yes                 | Yes             | No                                        | No                                        | No         |
 | `showTables`, `showColumns`, `describeTable` | Yes               | Yes             | Yes                                       | Yes                                       | No         |
 
@@ -120,8 +124,9 @@ network resources. Always deserialize untrusted queries for DuckDB with
 
 - Index prefix lengths for MySQL `TEXT` columns, expression indexes, index methods,
   `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
-- Check constraints, names for primary keys and unique constraints, and adding or dropping
-  them on an existing table
+- Names for primary keys and unique constraints, and adding or dropping them on an existing
+  table
+- Functions in checks, and checks that the database does not enforce (`NOT ENFORCED`, `NOT VALID`)
 - `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
 - Other collations and creating the PostgreSQL one
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
@@ -132,9 +137,9 @@ network resources. Always deserialize untrusted queries for DuckDB with
 ## How support is tested
 
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
-DuckDB and PostgreSQL, and index, key, foreign key and introspection SQL against SQLite.
+DuckDB and PostgreSQL, and index, key, foreign key, check and introspection SQL against SQLite.
 The tests of ts-query itself do not run on a
-MySQL server; the tests of ts-query Studio, which also check `Fn` functions, and of the migrations
+MySQL server; the tests of ts-query Studio, which also cover `Fn` functions and checks, and of the migrations
 package do.
 
 Database references:
@@ -156,6 +161,24 @@ Database references:
   [defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html)
 
 ## Upgrade notes
+
+### 0.20.0
+
+If you send serialized queries between services:
+
+- Upgrade the services that run the queries before the clients that use checks. Older versions reject
+  them.
+- If `allowedNodes` contains `alter_table`, clients can now add and drop checks too. On PostgreSQL
+  `dropCheck` can drop any constraint of the table. Check `query.getAction().kind` if they may only
+  make some of the changes.
+
+These changes affect TypeScript types only:
+
+- `AlterTableAction` has the new kinds `addCheck` and `dropCheck`, `MetadataOperationType` has
+  `show_checks`, and `DdlOperation`, `IntrospectionOperation`, `TableConstraintName` and
+  `SchemaNodeKind` have new members. Handle them in exhaustive `switch` statements.
+- `FlavorCapabilities` has the new required members `checkNames` and `addColumnCheck`. Add them to
+  custom capability objects. At runtime, a missing member means the feature is refused.
 
 ### 0.19.0
 

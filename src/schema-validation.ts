@@ -13,7 +13,7 @@ import {
   requireNullableForSetNull,
 } from "./ddl-types";
 
-import { indexConditionSQL } from "./index-condition";
+import { checkColumns, ddlConditionSQL } from "./ddl-condition";
 
 export const schemaNodeKinds = Object.freeze([
   "create_table",
@@ -29,6 +29,7 @@ export const schemaNodeKinds = Object.freeze([
   "show_indexes",
   "show_foreign_keys",
   "show_collations",
+  "show_checks",
 ] as const);
 export type SchemaNodeKind = (typeof schemaNodeKinds)[number];
 export function isSchemaNodeKind(kind: unknown): kind is SchemaNodeKind {
@@ -52,7 +53,7 @@ function validateForeignKey(value: any): void {
 export function validateAction(value: any): void {
   switch (value?.kind) {
     case "addColumn":
-      ddlObject(value, ["kind", "column", "references"]);
+      ddlObject(value, ["kind", "column", "references", "check"]);
       validateColumn(value.column);
       if (value.references !== undefined) {
         columnReference(value.references);
@@ -61,6 +62,7 @@ export function validateAction(value: any): void {
           isNonNull(value.column.options)
         );
       }
+      if (value.check !== undefined) checkColumns(value.check);
       break;
     case "alterColumn":
       ddlObject(value, ["kind", "column"]);
@@ -84,7 +86,12 @@ export function validateAction(value: any): void {
       ddlObject(value, ["kind", "foreignKey"]);
       validateForeignKey(value.foreignKey);
       break;
+    case "addCheck":
+      ddlObject(value, ["kind", "check"]);
+      checkColumns(value.check);
+      break;
     case "dropForeignKey":
+    case "dropCheck":
       ddlObject(value, ["kind", "name"]);
       ddlIdentifier(value.name);
       break;
@@ -101,7 +108,7 @@ function validateIndexColumn(value: any): void {
 function validateTableConstraints(node: any): void {
   const find = (name: string) => {
     const column = node.columns.find((c) => c.name === name);
-    if (!column) invalidDdl(`Unknown key column: ${name}`);
+    if (!column) invalidDdl(`Unknown column in a constraint: ${name}`);
     return column;
   };
   if (node.primaryKey !== undefined) {
@@ -121,10 +128,10 @@ function validateTableConstraints(node: any): void {
     // Array.from also visits holes, which forEach would skip.
     Array.from(node.unique, (names) => columnNames(names).forEach(find));
   }
+  const names: string[] = [];
   if (node.foreignKeys !== undefined) {
     if (!Array.isArray(node.foreignKeys) || !node.foreignKeys.length)
       invalidDdl("Expected a non-empty array of foreign keys");
-    const names: string[] = [];
     Array.from(node.foreignKeys as any[], (key) => {
       validateForeignKey(key);
       const columns = key.columns.map(find);
@@ -136,8 +143,16 @@ function validateTableConstraints(node: any): void {
       );
       if (key.references.name !== undefined) names.push(key.references.name);
     });
-    if (hasDuplicateNames(names)) invalidDdl("Duplicate foreign key name");
   }
+  if (node.checks !== undefined) {
+    if (!Array.isArray(node.checks) || !node.checks.length)
+      invalidDdl("Expected a non-empty array of checks");
+    Array.from(node.checks as any[], (check) => {
+      checkColumns(check).forEach(find);
+      if (check.name !== undefined) names.push(check.name);
+    });
+  }
+  if (hasDuplicateNames(names)) invalidDdl("Duplicate constraint name");
 }
 /** Always applied to new nodes, even through direct fromJSON entry points. */
 export function validateSchemaNode(node: any): void {
@@ -153,6 +168,7 @@ export function validateSchemaNode(node: any): void {
         "primaryKey",
         "unique",
         "foreignKeys",
+        "checks",
       ]);
       ddlIdentifier(node.tableName, true);
       booleanFlag(node.ifNotExists);
@@ -205,7 +221,7 @@ export function validateSchemaNode(node: any): void {
       Array.from(node.columns, validateIndexColumn);
       if (hasDuplicateNames(node.columns.map((c) => c.name)))
         invalidDdl("Duplicate index column name");
-      if (node.where !== undefined) indexConditionSQL(node.where);
+      if (node.where !== undefined) ddlConditionSQL(node.where);
       break;
     case "drop_index":
       ddlObject(node, ["v", "type", "indexName", "tableName", "ifExists"]);
@@ -219,6 +235,7 @@ export function validateSchemaNode(node: any): void {
     case "show_indexes":
     case "show_foreign_keys":
     case "show_collations":
+    case "show_checks":
       ddlObject(node, ["v", "type", "tableName"]);
       ddlIdentifier(node.tableName, true);
       break;

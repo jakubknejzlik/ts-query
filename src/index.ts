@@ -74,6 +74,7 @@ export {
 } from "./DDL";
 export type {
   AddColumnOptions,
+  CreateColumnOptions,
   AlterTableAction,
   CreateIndexOptions,
   DropIndexOptions,
@@ -87,6 +88,7 @@ export {
   ShowIndexes,
   ShowForeignKeys,
   ShowCollations,
+  ShowChecks,
 } from "./Introspection";
 export { T, L } from "./ddl-types";
 export type {
@@ -104,6 +106,7 @@ export type {
   ForeignKeyReference,
   ForeignKeyDefinition,
   ColumnReference,
+  CheckConstraint,
 } from "./ddl-types";
 export { flavorCapabilities, UnsupportedOperationError } from "./capabilities";
 export type {

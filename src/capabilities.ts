@@ -11,7 +11,9 @@ export type DdlOperation =
   | "create_index"
   | "drop_index"
   | "addForeignKey"
-  | "dropForeignKey";
+  | "dropForeignKey"
+  | "addCheck"
+  | "dropCheck";
 export type IntrospectionOperation =
   | "show_schemas"
   | "show_tables"
@@ -20,8 +22,13 @@ export type IntrospectionOperation =
   | "show_primary_key"
   | "show_indexes"
   | "show_foreign_keys"
-  | "show_collations";
-export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
+  | "show_collations"
+  | "show_checks";
+export type TableConstraintName =
+  | "primaryKey"
+  | "unique"
+  | "foreignKey"
+  | "check";
 export type ColumnOptionName =
   | "nullable"
   | "primaryKey"
@@ -68,6 +75,10 @@ export interface FlavorCapabilities {
   readonly addColumnReferences: boolean;
   /** False where a key accepts values that its collation considers equal. */
   readonly caseInsensitiveKeys: boolean;
+  /** False where the database accepts a check name but discards it. */
+  readonly checkNames: boolean;
+  /** ADD COLUMN can declare a check. */
+  readonly addColumnCheck: boolean;
 }
 const types: ColumnTypeName[] = [
   "boolean",
@@ -93,11 +104,19 @@ const ddl: DdlOperation[] = [
   "drop_index",
   "addForeignKey",
   "dropForeignKey",
+  "addCheck",
+  "dropCheck",
 ];
-/** DuckDB and SQLite cannot redefine a column or change foreign keys. */
+/** DuckDB and SQLite cannot redefine a column or change constraints. */
 const limitedAlterDdl = ddl.filter(
   (operation) =>
-    !["alterColumn", "addForeignKey", "dropForeignKey"].includes(operation)
+    ![
+      "alterColumn",
+      "addForeignKey",
+      "dropForeignKey",
+      "addCheck",
+      "dropCheck",
+    ].includes(operation)
 );
 const introspection: IntrospectionOperation[] = [
   "show_schemas",
@@ -107,6 +126,7 @@ const introspection: IntrospectionOperation[] = [
   "show_primary_key",
   "show_indexes",
   "show_foreign_keys",
+  "show_checks",
 ];
 const tableIntrospection = introspection.filter(
   (operation) => operation !== "show_schemas"
@@ -137,6 +157,7 @@ const common = {
     "primaryKey",
     "unique",
     "foreignKey",
+    "check",
   ] as TableConstraintName[],
   uniqueTypes: types,
   // PostgreSQL's VARCHAR limit; DuckDB and SQLite do not enforce lengths.
@@ -158,6 +179,8 @@ const common = {
   foreignKeyNames: true,
   addColumnReferences: true,
   caseInsensitiveKeys: true,
+  checkNames: true,
+  addColumnCheck: true,
 };
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
@@ -173,6 +196,8 @@ export const flavorCapabilities = Object.freeze({
     foreignKeyNames: false,
     addColumnReferences: false,
     caseInsensitiveKeys: false,
+    checkNames: false,
+    addColumnCheck: false,
     partialIndex: false,
   }),
   postgres: capabilities({
@@ -265,6 +290,8 @@ export const flavorCapabilities = Object.freeze({
     foreignKeyNames: false,
     addColumnReferences: false,
     caseInsensitiveKeys: false,
+    checkNames: false,
+    addColumnCheck: false,
   }),
 });
 export class UnsupportedOperationError extends Error {
