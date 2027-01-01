@@ -29,6 +29,8 @@ export interface Target {
    * a schema change on MySQL.
    */
   apply(rows: readonly NewLedgerRow[], statements: readonly string[]): Promise<void>;
+  /** Adds statements that fail before a `DROP TABLE` would delete or change rows of other tables. */
+  guardDrops?(statements: readonly string[]): string[];
   /** Keeps other runs out while `run` works, where the database can do it. */
   exclusively<T>(run: () => Promise<T>): Promise<T>;
   /** Everything but the ledger, sorted. */

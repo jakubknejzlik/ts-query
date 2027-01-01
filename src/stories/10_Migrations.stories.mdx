@@ -199,22 +199,7 @@ PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOC
 
 ## Rebuilding a table on SQLite and D1
 
-SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied. **If another table refers to it with `ON DELETE CASCADE` or `SET NULL`, dropping the old table deletes those rows or clears their references, and the migration succeeds.** Switching foreign key checks off does not prevent it on D1. Details are in [issue 53](https://github.com/jakubknejzlik/ts-query/issues/53).
-
-Until ts-query can refuse such a rebuild on its own, start the migration with this guard and replace `customers`:
-
-```ts
-const guard = [
-  "CREATE TABLE rebuild_guard (tables TEXT CONSTRAINT rebuild_would_change_referencing_rows CHECK (tables IS NULL))",
-  `INSERT INTO rebuild_guard
-     SELECT group_concat(m.name) FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-     WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
-       AND lower(f."table") = 'customers' AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')`,
-  "DROP TABLE rebuild_guard",
-];
-```
-
-When nothing dangerous refers to the table, the same migration continues with the rebuild. This order keeps the rows of tables that refer to it without an action:
+SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied:
 
 ```ts
 const rebuild = [
@@ -227,7 +212,36 @@ const rebuild = [
 ];
 ```
 
-Indexes and triggers of the table disappear with it and have to be created again.
+This order keeps the rows of tables that refer to `customers` without an action. Indexes and triggers of the table disappear with it and have to be created again.
+
+**If another table refers to it with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`, SQLite deletes or changes those rows without an error when the old table is dropped.** Switching foreign key checks off does not prevent it on D1. Since version 0.2.0, `migrate` refuses such a migration on SQLite and D1, and nothing of it stays in the database:
+
+```
+Migration 20260105090000_nullable_email failed: DROP TABLE customers would change rows in notes
+```
+
+- The check runs right before every `DROP TABLE`, from `Q.dropTable` or a string. It is not part of the migration, so `render` does not show it and checksums stay the same.
+- It looks at the foreign keys, not at the rows, so the migration fails on an empty database [in CI](#check-in-ci) too.
+- On SQLite with `PRAGMA foreign_keys = OFF` nothing is refused, because dropping a table does not touch the others.
+
+To rebuild `customers` anyway, set `notes` aside in the same migration:
+
+```ts
+migration("20260105090000_nullable_email", [
+  "CREATE TABLE notes_copy AS SELECT * FROM notes",
+  "DROP TABLE notes",
+  ...rebuild,
+  "CREATE TABLE notes (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE)",
+  "INSERT INTO notes (id, customer_id) SELECT id, customer_id FROM notes_copy",
+  "DROP TABLE notes_copy",
+]);
+```
+
+A migration that was applied with an older version of the package cannot be edited, but new databases still have to run it. If the check refuses it, or if the other rows should really go, switch the check off for that migration. The option is not part of the checksum:
+
+```ts
+migration("20260105090000_nullable_email", rebuild, { allowReferencedDrop: true });
+```
 
 ## Start in an existing project
 

@@ -443,37 +443,115 @@ describe.each(servers)("$name", (server: Server) => {
         "INSERT INTO customers (id, email) SELECT id, email FROM customers_copy",
         "DROP TABLE customers_copy",
       ];
-      const guard = [
-        "CREATE TABLE rebuild_guard (tables TEXT CONSTRAINT rebuild_would_change_referencing_rows CHECK (tables IS NULL))",
-        `INSERT INTO rebuild_guard
-           SELECT group_concat(m.name) FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-           WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
-             AND lower(f."table") = 'customers' AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')`,
-        "DROP TABLE rebuild_guard",
-      ];
       const key = "20260105090000_nullable_email";
       const notes = () => db.query("SELECT id, customer_id FROM notes");
+
+      const refusal = `Migration ${key} failed: DROP TABLE customers would change rows in notes`;
 
       it.each([
         ["ON DELETE CASCADE", []],
         ["ON DELETE SET NULL", [{ id: 10, customer_id: null }]],
-      ])("loses data without an error when a table refers to it with %s", async (action, left) => {
-        await migrate(db, [customers, parent(action), migration(key, [...rebuild])]);
+      ])("changes other tables with %s only when the migration allows it", async (action, left) => {
+        await migrate(db, [customers, parent(action), migration(key, rebuild, { allowReferencedDrop: true })]);
         expect(await notes()).toEqual(left);
       });
 
-      it.each(["ON DELETE CASCADE", "ON DELETE SET NULL"])("is refused by the guard with %s", async (action) => {
+      it.each(["ON DELETE CASCADE", "ON DELETE SET NULL", "ON DELETE SET DEFAULT"])("is refused with %s", async (action) => {
         await migrate(db, [customers, parent(action)]);
-        await expect(migrate(db, [customers, parent(action), migration(key, [...guard, ...rebuild])])).rejects.toThrow(
-          "rebuild_would_change_referencing_rows"
-        );
+        const before = [await schema(db), await ledger(db)];
+        await expect(migrate(db, [customers, parent(action), migration(key, rebuild)])).rejects.toMatchObject({
+          code: "failed",
+          message: refusal,
+        });
+        expect(await notes()).toEqual([{ id: 10, customer_id: 1 }]);
+        expect([await schema(db), await ledger(db)]).toEqual(before);
+      });
+
+      it("is refused without any rows, so that CI finds it", async () => {
+        const empty = migration("20260102100000_create_notes", [
+          "CREATE TABLE notes (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE)",
+        ]);
+        await expect(migrate(db, [customers, empty, migration(key, rebuild)])).rejects.toThrow(refusal);
+      });
+
+      it.each([
+        ["create, drop, rename", ["CREATE TABLE new (id INTEGER PRIMARY KEY)", "DROP TABLE customers", "ALTER TABLE new RENAME TO customers"], "customers"],
+        ["rename, create, drop", ["ALTER TABLE customers RENAME TO old", "CREATE TABLE customers (id INTEGER PRIMARY KEY)", "DROP TABLE old"], "old"],
+      ])("is refused in the order %s", async (_, statements, dropped) => {
+        await expect(
+          migrate(db, [customers, parent("ON DELETE CASCADE"), migration(key, statements)])
+        ).rejects.toThrow(`DROP TABLE ${dropped} would change rows in notes`);
         expect(await notes()).toEqual([{ id: 10, customer_id: 1 }]);
       });
 
-      it("keeps the data when the reference has no action", async () => {
-        await migrate(db, [customers, parent(""), migration(key, [...guard, ...rebuild])]);
+      it.each([
+        Q.dropTable("customers"),
+        "drop table if exists CUSTOMERS;",
+        'DROP TABLE "customers"',
+        "DROP TABLE[customers]",
+        "DROP TABLE `main`.`customers`",
+        "-- DROP TABLE other\n/* a * b */ DROP /**/ TABLE\n\tmain . customers -- the end",
+      ])("recognizes %s", async (statement) => {
+        await expect(
+          migrate(db, [customers, parent("ON DELETE CASCADE"), migration(key, [statement])])
+        ).rejects.toThrow(refusal);
+      });
+
+      it("recognizes unusual names and lists every table", async () => {
+        const child = (name: string) =>
+          `CREATE TABLE ${name} (id INTEGER PRIMARY KEY, a INTEGER REFERENCES "it's ""x""" (id) ON DELETE CASCADE, b INTEGER REFERENCES "it's ""x""" (id) ON DELETE SET NULL)`;
+        const create = migration("20260101090000_create", [
+          `CREATE TABLE "it's ""x""" (id INTEGER PRIMARY KEY)`,
+          child("b"),
+          child(`"a's"`),
+        ]);
+        await expect(migrate(db, [create, migration(key, [`DROP TABLE "it's ""x"""`])])).rejects.toThrow(
+          `failed: DROP TABLE it's "x" would change rows in a's, b`
+        );
+      });
+
+      it.each(["", "ON DELETE RESTRICT"])("keeps the data when the reference has the action '%s'", async (action) => {
+        await migrate(db, [customers, parent(action), migration(key, rebuild)]);
         expect(await notes()).toEqual([{ id: 10, customer_id: 1 }]);
         expect(await db.query("PRAGMA foreign_key_check")).toEqual([]);
+      });
+
+      it("drops a table that refers only to itself, and one that is not there", async () => {
+        const tree = migration("20260101090000_create_tree", [
+          "CREATE TABLE tree (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES tree (id) ON DELETE CASCADE)",
+          "CREATE TABLE lost (id INTEGER PRIMARY KEY, a INTEGER REFERENCES missing (id) ON DELETE CASCADE)",
+        ]);
+        await migrate(db, [tree, migration(key, ["DROP TABLE tree", "DROP TABLE IF EXISTS missing"])]);
+        expect(await tables(db)).toEqual(["lost"]);
+      });
+
+      it("passes when the referencing table is set aside first", async () => {
+        await migrate(db, [
+          customers,
+          parent("ON DELETE CASCADE"),
+          migration(key, [
+            "CREATE TABLE notes_copy AS SELECT * FROM notes",
+            "DROP TABLE notes",
+            ...rebuild,
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE)",
+            "INSERT INTO notes (id, customer_id) SELECT id, customer_id FROM notes_copy",
+            "DROP TABLE notes_copy",
+          ]),
+        ]);
+        expect(await notes()).toEqual([{ id: 10, customer_id: 1 }]);
+        expect(await tables(db)).toEqual(["customers", "notes"]);
+      });
+
+      it("accepts the exception in a migration that is already applied", async () => {
+        const drop = ["CREATE TABLE a (id INTEGER)", "DROP TABLE a"];
+        await migrate(db, [migration(key, drop)]);
+        expect(await migrate(db, [migration(key, drop, { allowReferencedDrop: true })])).toEqual([]);
+      });
+
+      it.runIf(server.name === "SQLite")("checks nothing while foreign keys are off", async () => {
+        await db.query("PRAGMA foreign_keys = OFF");
+        await migrate(db, [customers, parent("ON DELETE CASCADE"), migration(key, rebuild)]);
+        expect(await notes()).toEqual([{ id: 10, customer_id: 1 }]);
       });
     });
 
