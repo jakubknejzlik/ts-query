@@ -1,4 +1,4 @@
-/** The five databases behind one interface, with a new empty database per scenario. */
+/** The databases behind one interface, with a new empty database per scenario. */
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +25,7 @@ export interface Database {
 }
 
 export interface Server {
-  name: "SQLite" | "D1" | "PostgreSQL" | "MySQL" | "DuckDB";
+  name: "SQLite" | "D1" | "PostgreSQL" | "MySQL" | "MariaDB" | "DuckDB";
   flavor: Flavor;
   create(): Promise<Database>;
   stop(): Promise<void>;
@@ -138,10 +138,11 @@ export function postgresServer(url = "postgres://postgres:migrations@127.0.0.1:1
   };
 }
 
-export function mysqlServer(options = { host: "127.0.0.1", port: 13307, user: "root", password: "migrations" }): Server {
+export function mysqlServer(name: "MySQL" | "MariaDB", port: number): Server {
+  const options = { host: "127.0.0.1", port, user: "root", password: "migrations" };
   const admin = mysql2.createPool(options);
   return {
-    name: "MySQL",
+    name,
     flavor: Q.flavors.mysql,
     async create() {
       const name = databaseName();

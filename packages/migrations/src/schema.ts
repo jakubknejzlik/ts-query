@@ -1,4 +1,4 @@
-import { CreateIndex, Q } from "@jakub.knejzlik/ts-query";
+import { AlterTable, CreateIndex, Q } from "@jakub.knejzlik/ts-query";
 import { MigrationError, ordered, type RawOptions } from "./migrate.js";
 import type { Migration } from "./migration.js";
 
@@ -9,6 +9,7 @@ interface Column {
   default?: string | number | boolean | null;
   autoIncrement?: true;
   collation?: string;
+  generated?: { expression: string; storage: string };
 }
 interface ForeignKey {
   name?: string;
@@ -22,22 +23,55 @@ interface Index {
   /** The condition of a partial index, as ts-query serializes it. */
   where?: any;
 }
+interface Check {
+  name?: string;
+  condition: string;
+}
 interface Table {
   name: string;
+  withoutRowid?: true;
   columns: Column[];
   primaryKey: string[];
   unique: string[][];
   foreignKeys: ForeignKey[];
+  checks: Check[];
   indexes: Index[];
 }
 
 /** They change rows, not the schema. */
 const DATA = ["SelectQuery", "InsertMutation", "UpdateMutation", "DeleteMutation", "truncate_table"];
 /** A newer ts-query may describe more than this file does. Whatever is not here must not disappear silently. */
-const TABLE_KEYS = ["type", "tableName", "columns", "ifNotExists", "primaryKey", "unique", "foreignKeys"];
-const COLUMN_OPTIONS = ["nullable", "primaryKey", "autoIncrement", "default", "collation"];
+const TABLE_KEYS = ["type", "tableName", "columns", "ifNotExists", "primaryKey", "unique", "foreignKeys", "checks", "withoutRowid"];
+const COLUMN_OPTIONS = ["nullable", "primaryKey", "autoIncrement", "default", "collation", "generated"];
 
-function toColumn({ name, dataType, options }: any, inPrimaryKey = false): Column {
+/** ts-query writes a condition only as a part of a statement. Names have no spaces, so the first WHERE starts it. */
+function conditionSQL(where: object): string {
+  const index = { type: "create_index", indexName: "i", tableName: "t", columns: [{ name: "c", direction: "ASC" }] };
+  const sql = CreateIndex.fromJSON({ ...index, unique: false, ifNotExists: false, where }).toSQL(Q.flavors.postgres);
+  return sql.slice(sql.indexOf(" WHERE ") + 7);
+}
+
+function generatedSQL(column: any): string {
+  const node = { type: "alter_table", tableName: "t", ifExists: false, action: { kind: "addColumn", column } };
+  return / GENERATED ALWAYS AS \((.*)\) (?:STORED|VIRTUAL)/s.exec(AlterTable.fromJSON(node).toSQL(Q.flavors.postgres))![1]!;
+}
+
+/** Replaces the columns in SQL from the two functions above, which quote every name. Text in '' is left alone. */
+const mapSQL = (sql: string, column: (name: string) => string) =>
+  sql.replace(/'(?:[^']|'')*'|"([^"]*)"/g, (match, name) => (name === undefined ? match : `"${column(name)}"`));
+function sqlColumns(sql: string): string[] {
+  const names: string[] = [];
+  mapSQL(sql, (name) => {
+    names.push(name);
+    return name;
+  });
+  return names;
+}
+
+const toCheck = ({ name, condition }: any): Check => ({ ...(name && { name }), condition: conditionSQL(condition) });
+
+function toColumn(column: any, inPrimaryKey = false): Column {
+  const { name, dataType, options } = column;
   const { kind, length, precision, scale } = dataType;
   const size = kind === "decimal" ? `(${precision},${scale})` : length === undefined ? "" : `(${length})`;
   return {
@@ -48,6 +82,7 @@ function toColumn({ name, dataType, options }: any, inPrimaryKey = false): Colum
     ...(options.default && { default: options.default.value ?? null }),
     ...(options.autoIncrement && { autoIncrement: true }),
     ...(options.collation && { collation: options.collation }),
+    ...(options.generated && { generated: { expression: generatedSQL(column), storage: options.generated.storage } }),
   };
 }
 
@@ -133,13 +168,15 @@ function project(list: readonly Migration[]) {
             if (operation.ifNotExists) return;
             conflict(`table ${tableName} already exists`);
           }
-          const { columns, primaryKey, unique = [], foreignKeys = [] } = operation;
+          const { columns, primaryKey, unique = [], foreignKeys = [], checks = [], withoutRowid } = operation;
           tables.set(tableName, {
             name: tableName,
+            ...(withoutRowid && { withoutRowid }),
             columns: columns.map((c: any) => toColumn(c, primaryKey?.includes(c.name))),
             primaryKey: primaryKey ?? columns.filter((c: any) => c.options.primaryKey).map((c: any) => c.name),
             unique,
             foreignKeys: foreignKeys.map((f: any) => toForeignKey(f.columns, f.references)),
+            checks: checks.map(toCheck),
             indexes: [],
           });
           unsupported(operation, TABLE_KEYS, `table ${tableName}`);
@@ -197,11 +234,12 @@ function project(list: readonly Migration[]) {
         const label = (name: string) => `column ${table.name}.${name}`;
         switch (action.kind) {
           case "addColumn": {
-            const { column, references } = action;
+            const { column, references, check } = action;
             const position = find(column.name);
             if (position >= 0) conflict(`${label(column.name)} already exists`);
             table.columns.splice(position < 0 ? table.columns.length : position, 1, toColumn(column));
             if (references) table.foreignKeys.push(toForeignKey([column.name], references));
+            if (check) table.checks.push(toCheck(check));
             return unsupported(column.options, COLUMN_OPTIONS, label(column.name));
           }
           case "alterColumn": {
@@ -219,6 +257,10 @@ function project(list: readonly Migration[]) {
               ...(table.primaryKey.includes(name) ? ["the primary key"] : []),
               ...(table.unique.some((columns) => columns.includes(name)) ? ["a unique constraint"] : []),
               ...(table.foreignKeys.some((f) => f.columns.includes(name)) ? ["a foreign key"] : []),
+              ...table.checks.filter((c) => sqlColumns(c.condition).includes(name)).map((c) => `check ${c.name ?? c.condition}`),
+              ...table.columns
+                .filter((c) => c.name !== name && c.generated && sqlColumns(c.generated.expression).includes(name))
+                .map((c) => `the generated column ${c.name}`),
               ...table.indexes.filter((i) => indexColumns(i).includes(name)).map((i) => `index ${i.indexName}`),
               ...incoming.filter((i) => i.table !== table).map((i) => `a foreign key of ${i.table.name}`),
             ];
@@ -227,6 +269,7 @@ function project(list: readonly Migration[]) {
             if (table.primaryKey.includes(name)) table.primaryKey = [];
             table.unique = table.unique.filter((columns) => !columns.includes(name));
             table.foreignKeys = table.foreignKeys.filter((f) => !f.columns.includes(name));
+            table.checks = table.checks.filter((c) => !sqlColumns(c.condition).includes(name));
             table.indexes = table.indexes.filter((i) => !indexColumns(i).includes(name));
             return;
           }
@@ -242,6 +285,9 @@ function project(list: readonly Migration[]) {
             table.primaryKey = table.primaryKey.map(rename);
             table.unique = table.unique.map((columns) => columns.map(rename));
             for (const f of table.foreignKeys) f.columns = f.columns.map(rename);
+            for (const c of table.checks) c.condition = mapSQL(c.condition, rename);
+            for (const { generated } of table.columns)
+              if (generated) generated.expression = mapSQL(generated.expression, rename);
             for (const { key } of foreignKeysTo(table.name))
               key.references.columns = key.references.columns.map(rename);
             for (const i of table.indexes) {
@@ -270,6 +316,25 @@ function project(list: readonly Migration[]) {
             else missing(`foreign key ${action.name} of ${table.name} is not known`);
             return;
           }
+          case "addCheck": {
+            const check = toCheck(action.check);
+            const absent = sqlColumns(check.condition).find((name) => find(name) < 0);
+            if (absent) return missing(`${label(absent)} is not known`);
+            if (check.name && table.checks.some((c) => c.name === check.name)) {
+              conflict(`check ${check.name} of ${table.name} already exists`);
+              table.checks = table.checks.filter((c) => c.name !== check.name);
+            }
+            table.checks.push(check);
+            return;
+          }
+          case "dropCheck": {
+            const rest = table.checks.filter((c) => c.name !== action.name);
+            if (rest.length < table.checks.length) table.checks = rest;
+            else if (rest.some((c) => !c.name))
+              opaque(`check ${action.name} is not known, it may be one that got its name from the database`);
+            else missing(`check ${action.name} of ${table.name} is not known`);
+            return;
+          }
           default:
             return opaque("this version of ts-query-migrations does not know the operation");
         }
@@ -287,12 +352,12 @@ function project(list: readonly Migration[]) {
 
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : 1);
 
-function toIndex(tableName: string, { indexName, columns, unique, where }: Index) {
-  // Names have no spaces, so the first WHERE starts the condition.
-  const node = { type: "create_index", indexName, tableName, columns, unique, ifNotExists: false, where };
-  const sql = where && CreateIndex.fromJSON(node).toSQL(Q.flavors.postgres).split(" WHERE ").slice(1).join(" WHERE ");
-  return { name: indexName, columns, unique, ...(sql && { where: sql }) };
-}
+const toIndex = ({ indexName, columns, unique, where }: Index) => ({
+  name: indexName,
+  columns,
+  unique,
+  ...(where && { where: conditionSQL(where) }),
+});
 
 /** A column, a key or an index stays on one line, so that the file is short and a change is one line in a diff. */
 function format(value: any, depth = 0): string {
@@ -314,7 +379,7 @@ function format(value: any, depth = 0): string {
 export function schemaJson(list: readonly Migration[], options: RawOptions = {}): string {
   const { tables, notApplied } = project(ordered(list, options));
   const sorted = tables
-    .map((table) => ({ ...table, indexes: table.indexes.map((index) => toIndex(table.name, index)).sort(byName) }))
+    .map((table) => ({ ...table, indexes: table.indexes.map((index) => toIndex(index)).sort(byName) }))
     .sort(byName);
   return `${format({ format: 1, notApplied, tables: sorted })}\n`;
 }

@@ -9,11 +9,12 @@ import { duckdb } from "../src/targets/duckdb.js";
 import { definitions } from "../src/targets/sqlite-common.js";
 
 // `npm test` needs nothing installed, `npm run test:databases` adds the servers from compose.yaml.
-const servers = [sqliteServer, duckdbServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer()] : [])];
+const servers = [sqliteServer, duckdbServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer("MySQL", 13307), mysqlServer("MariaDB", 13308)] : [])];
 
 describe.each(servers)("$name", (server: Server) => {
   const { flavor } = server;
   const onSQLite = server.name === "SQLite" || server.name === "D1";
+  const onMySQL = server.name === "MySQL" || server.name === "MariaDB";
   const databases: Database[] = [];
   let db: Connection;
   let database: Database;
@@ -103,7 +104,7 @@ describe.each(servers)("$name", (server: Server) => {
 
   const id = { primaryKey: true };
   const table = (columns: string) => `CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY, ${columns})`;
-  const collation = { SQLite: "NOCASE", D1: "NOCASE", PostgreSQL: '"C"', MySQL: "utf8mb4_bin", DuckDB: "NOCASE" }[server.name];
+  const collation = { SQLite: "NOCASE", D1: "NOCASE", PostgreSQL: '"C"', MySQL: "utf8mb4_bin", MariaDB: "utf8mb4_bin", DuckDB: "NOCASE" }[server.name];
   const differences: Record<string, (first: boolean) => Migration["statements"][number]> = {
     default: (first) =>
       Q.createTable("t").ifNotExists().column("id", T.int32(), id).column("n", T.int32(), { default: L.number(first ? 1 : 2) }),
@@ -267,7 +268,7 @@ describe.each(servers)("$name", (server: Server) => {
     Q.alterTable("nowhere").addColumn("x", T.int32()),
   ]);
 
-  if (server.name !== "MySQL")
+  if (!onMySQL)
     it("rolls back the schema when a migration fails in the middle", async () => {
       await migrate(db, main);
       await expect(migrate(db, [...main, half])).rejects.toMatchObject({ code: "failed" });
@@ -282,7 +283,7 @@ describe.each(servers)("$name", (server: Server) => {
       expect(await ledger(await database.connect())).toEqual(main.map((m) => m.key));
     });
 
-  if (server.name === "MySQL") {
+  if (onMySQL) {
     it("keeps the first schema change after a rollback, which is why a migration has only one", async () => {
       await db.query("START TRANSACTION");
       await db.query("CREATE TABLE invoices (id INT PRIMARY KEY)");
@@ -306,7 +307,7 @@ describe.each(servers)("$name", (server: Server) => {
       const [row] = await db.query("SELECT CONNECTION_ID() AS id");
       const run = migrate(db, [...main, branchA]).catch((error) => error);
       await expect
-        .poll(() => reader.query(`SELECT state FROM performance_schema.processlist WHERE id = ${row!.id}`))
+        .poll(() => reader.query(`SELECT state FROM information_schema.processlist WHERE id = ${row!.id}`))
         .toEqual([{ state: "Waiting for table metadata lock" }]);
       await reader.query(`KILL ${row!.id}`);
       expect(await run).toMatchObject({ code: "failed", key: branchA.key });

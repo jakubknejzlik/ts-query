@@ -55,6 +55,7 @@ describe("schemaJson", () => {
       "foreignKeys": [
         {"name": "fk_state", "columns": ["state_id"], "references": {"table": "states", "columns": ["id"]}}
       ],
+      "checks": [],
       "indexes": [
         {"name": "by_state", "columns": [{"name": "state_id", "direction": "ASC"}, {"name": "id", "direction": "DESC"}], "unique": false}
       ]
@@ -67,6 +68,7 @@ describe("schemaJson", () => {
       "primaryKey": ["id"],
       "unique": [],
       "foreignKeys": [],
+      "checks": [],
       "indexes": []
     }
   ]
@@ -96,6 +98,7 @@ describe("schemaJson", () => {
       primaryKey: ["id"],
       unique: [["price", "status"]],
       foreignKeys: [],
+      checks: [],
       // The value stays, although it is called the same as the renamed column.
       indexes: [
         { name: "active", columns: [{ name: "price", direction: "ASC" }], unique: true, where: `"status" = 'state'` },
@@ -129,6 +132,43 @@ describe("schemaJson", () => {
       schema([customers], [Q.createTable("customers").ifNotExists().column("id", T.int32())]).tables[0].columns
     ).toHaveLength(2);
     expect(schema([customers], [Q.dropTable("other").ifExists()]).notApplied).toEqual([]);
+  });
+
+  it("follows checks, generated columns and WITHOUT ROWID", () => {
+    const items = Q.createTable("items")
+      .column("id", T.int32())
+      .column("price", T.int32(), { check: { condition: Cond.greaterThan("price", 0) } })
+      .column("label", T.string(), {
+        generated: { as: Fn.concat("price", Q.S('it\'s "price"')), storage: "stored" },
+      })
+      .check(Cond.in("price", [1, 2]), { name: "known" })
+      .primaryKey(["id"])
+      .withoutRowid();
+    const alter = Q.alterTable("items");
+    const rename = alter.renameColumn("price", "cost");
+    expect(schema([items], [rename]).notApplied).toEqual([]);
+    expect(table([items], [rename])).toMatchObject({
+      withoutRowid: true,
+      columns: [
+        { name: "id" },
+        { name: "cost" },
+        { name: "label", generated: { storage: "stored", expression: expect.stringMatching(/"cost".*'it''s "price"'/) } },
+      ],
+      checks: [{ condition: '"cost" > 0' }, { name: "known", condition: '"cost" IN (1, 2)' }],
+    });
+
+    const added = alter.addColumn("n", T.int32(), { check: { name: "n_ck", condition: Cond.lessThan("n", 9) } });
+    const checks = (...changes: Statement[][]) => table([items], ...changes).checks.map((c: any) => c.name);
+    expect(checks([added], [alter.addCheck(Cond.isNotNull("n"), { name: "set" })])).toEqual([undefined, "known", "n_ck", "set"]);
+    expect(checks([alter.dropCheck("known")])).toEqual([undefined]);
+    // The unnamed check may be the one that the database called like this.
+    expect(schema([items], [alter.dropCheck("items_price_check")]).notApplied).toHaveLength(1);
+    expect(() => schema([customers], [Q.alterTable("customers").dropCheck("nothing")])).toThrow("is not known");
+    expect(() => schema([items], [alter.addCheck(Cond.lessThan("nothing", 1))])).toThrow("items.nothing is not known");
+    expect(() => schema([items], [alter.dropColumn("price")])).toThrow(
+      'still used by check "price" > 0, check known, the generated column label'
+    );
+    expect(() => schemaJson(history([items], [rename], [added]), { allowRaw: false })).not.toThrow();
   });
 
   it("agrees with a real database", async () => {
@@ -173,11 +213,11 @@ describe("schemaJson", () => {
       toJSON: () => ({ ...JSON.parse(JSON.stringify(definition)), ...change }),
     });
     const { notApplied, tables } = schema(
-      [newer(customers, { checks: [{ name: "c" }] })],
+      [newer(customers, { comment: "c" })],
       [newer(Q.dropTable("customers"), { type: "rename_table" })]
     );
     expect(notApplied.map((n: any) => n.reason)).toEqual([
-      "checks of table customers is not shown in tables",
+      "comment of table customers is not shown in tables",
       "this version of ts-query-migrations does not know the operation",
     ]);
     expect(tables).toHaveLength(1);
