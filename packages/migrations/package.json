@@ -1,6 +1,6 @@
 {
   "name": "@jakub.knejzlik/ts-query-migrations",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Database migrations written with ts-query",
   "license": "MIT",
   "author": "Jakub Knejzlik",

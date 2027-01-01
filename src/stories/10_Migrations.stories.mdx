@@ -6,7 +6,7 @@ import { MigrationGuide } from "../../packages/studio/stories/migrations/Migrati
 # Migrations
 
 `@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
-It works with Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and [Apache Iceberg](#apache-iceberg-and-amazon-s3-tables), and is tested on all of them.
+It works with Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB, and is tested on all of them. Support for [Apache Iceberg](#apache-iceberg-and-amazon-s3-tables), including Amazon S3 Tables, is experimental.
 
 _Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB and MariaDB are supported since version 0.2.0, Apache Iceberg since version 0.3.0._
 
@@ -76,7 +76,7 @@ await migrate(d1(env.DB), migrations);
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
 | MySQL, MariaDB | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
 | DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
-| Apache Iceberg | `iceberg` from `/iceberg` | The same, after `USE catalog.namespace` |
+| Apache Iceberg (experimental) | `iceberg` from `/iceberg` | The same, after `USE catalog.namespace` |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
 
@@ -422,7 +422,9 @@ The ledger is in the current database and schema. To migrate an attached DuckDB 
 
 ### Apache Iceberg and Amazon S3 Tables
 
-_Since version 0.3.0._
+_Since version 0.3.0. Experimental._
+
+**This has not been verified on a real S3 table bucket.** The tests run against the reference REST catalog of Iceberg, limited to what S3 Tables documents. Try your migrations on a test bucket first, and report problems in [GitHub Issues](https://github.com/jakubknejzlik/ts-query/issues). Details may still change in a minor version.
 
 DuckDB is the engine, the tables are in an Iceberg REST catalog. Attach the catalog, choose a namespace and pass the connection to `iceberg`. This is how it looks with [Amazon S3 Tables](https://duckdb.org/docs/2.0/core_extensions/iceberg/catalogs.html#amazon-s3-tables):
 
@@ -438,8 +440,6 @@ await connection.run("USE lake.my_namespace"); // the namespace has to exist
 
 await migrate(iceberg(connection), migrations);
 ```
-
-**The tests run against the reference REST catalog of Iceberg, limited to what S3 Tables documents. A real S3 table bucket has not been tested yet**, so try it on a test bucket first.
 
 Iceberg commits each table separately, so a migration and its ledger row cannot be written together:
 
