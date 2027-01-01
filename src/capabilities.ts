@@ -1,4 +1,5 @@
 import type { ISQLFlavor } from "./Flavor";
+import type { GeneratedColumnStorage } from "./generated-column";
 import type { ColumnTypeName, ReferentialAction } from "./ddl-types";
 
 export type DdlOperation =
@@ -12,7 +13,9 @@ export type DdlOperation =
   | "create_index"
   | "drop_index"
   | "addForeignKey"
-  | "dropForeignKey";
+  | "dropForeignKey"
+  | "addCheck"
+  | "dropCheck";
 export type IntrospectionOperation =
   | "show_schemas"
   | "show_tables"
@@ -21,14 +24,32 @@ export type IntrospectionOperation =
   | "show_primary_key"
   | "show_indexes"
   | "show_foreign_keys"
-  | "show_collations";
-export type TableConstraintName = "primaryKey" | "unique" | "foreignKey";
+  | "show_collations"
+  | "show_checks"
+  | "show_generated_columns"
+  | "show_table_options";
+export type TableConstraintName =
+  | "primaryKey"
+  | "unique"
+  | "foreignKey"
+  | "check";
 export type ColumnOptionName =
   | "nullable"
   | "primaryKey"
   | "autoIncrement"
   | "default"
-  | "collation";
+  | "collation"
+  | "generated";
+/** Storage modes of a generated column that each use accepts. */
+export interface GeneratedColumnCapabilities {
+  readonly createTable: readonly GeneratedColumnStorage[];
+  readonly addColumn: readonly GeneratedColumnStorage[];
+  readonly primaryKey: readonly GeneratedColumnStorage[];
+  readonly unique: readonly GeneratedColumnStorage[];
+  readonly foreignKey: readonly GeneratedColumnStorage[];
+  /** Accepts `nullable` and `collation`. */
+  readonly options: boolean;
+}
 export interface FlavorCapabilities {
   readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
@@ -69,6 +90,13 @@ export interface FlavorCapabilities {
   readonly addColumnReferences: boolean;
   /** False where a key accepts values that its collation considers equal. */
   readonly caseInsensitiveKeys: boolean;
+  /** False where the database accepts a check name but discards it. */
+  readonly checkNames: boolean;
+  /** ADD COLUMN can declare a check. */
+  readonly addColumnCheck: boolean;
+  /** PostgreSQL has virtual columns only since version 18. */
+  readonly generatedColumns: GeneratedColumnCapabilities;
+  readonly withoutRowid: boolean;
 }
 const types: ColumnTypeName[] = [
   "boolean",
@@ -95,11 +123,19 @@ const ddl: DdlOperation[] = [
   "drop_index",
   "addForeignKey",
   "dropForeignKey",
+  "addCheck",
+  "dropCheck",
 ];
-/** DuckDB and SQLite cannot redefine a column or change foreign keys. */
+/** DuckDB and SQLite cannot redefine a column or change constraints. */
 const limitedAlterDdl = ddl.filter(
   (operation) =>
-    !["alterColumn", "addForeignKey", "dropForeignKey"].includes(operation)
+    ![
+      "alterColumn",
+      "addForeignKey",
+      "dropForeignKey",
+      "addCheck",
+      "dropCheck",
+    ].includes(operation)
 );
 const introspection: IntrospectionOperation[] = [
   "show_schemas",
@@ -109,6 +145,8 @@ const introspection: IntrospectionOperation[] = [
   "show_primary_key",
   "show_indexes",
   "show_foreign_keys",
+  "show_checks",
+  "show_generated_columns",
 ];
 const tableIntrospection = introspection.filter(
   (operation) => operation !== "show_schemas"
@@ -119,13 +157,16 @@ const options: ColumnOptionName[] = [
   "autoIncrement",
   "default",
   "collation",
+  "generated",
 ];
 function capabilities(value: FlavorCapabilities): FlavorCapabilities {
+  Object.values(value.generatedColumns).forEach((v) => Object.freeze(v));
   Object.values(value).forEach((v) => {
-    if (Array.isArray(v)) Object.freeze(v);
+    if (typeof v === "object") Object.freeze(v);
   });
   return Object.freeze(value);
 }
+const anyStorage: GeneratedColumnStorage[] = ["virtual", "stored"];
 const common = {
   types,
   createColumnOptions: options,
@@ -139,6 +180,7 @@ const common = {
     "primaryKey",
     "unique",
     "foreignKey",
+    "check",
   ] as TableConstraintName[],
   uniqueTypes: types,
   // PostgreSQL's VARCHAR limit; DuckDB and SQLite do not enforce lengths.
@@ -160,6 +202,9 @@ const common = {
   foreignKeyNames: true,
   addColumnReferences: true,
   caseInsensitiveKeys: true,
+  checkNames: true,
+  addColumnCheck: true,
+  withoutRowid: false,
 };
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
@@ -175,7 +220,17 @@ export const flavorCapabilities = Object.freeze({
     foreignKeyNames: false,
     addColumnReferences: false,
     caseInsensitiveKeys: false,
+    checkNames: false,
+    addColumnCheck: false,
     partialIndex: false,
+    generatedColumns: {
+      createTable: ["virtual"],
+      addColumn: [],
+      primaryKey: [],
+      unique: [],
+      foreignKey: [],
+      options: false,
+    },
   }),
   postgres: capabilities({
     ...common,
@@ -184,6 +239,14 @@ export const flavorCapabilities = Object.freeze({
     primaryKeyTypes: types.filter((t) => t !== "json"),
     uniqueTypes: types.filter((t) => t !== "json"),
     addColumnOptions: options,
+    generatedColumns: {
+      createTable: anyStorage,
+      addColumn: anyStorage,
+      primaryKey: ["stored"],
+      unique: ["stored"],
+      foreignKey: ["stored"],
+      options: true,
+    },
   }),
   sqlite: capabilities({
     ...common,
@@ -192,14 +255,25 @@ export const flavorCapabilities = Object.freeze({
       ...limitedAlterDdl.filter((operation) => operation !== "truncate_table"),
       ...tableIntrospection,
       "show_collations",
+      "show_table_options",
     ],
     types: ["boolean", "int32", "int64", "float64", "string"],
     primaryKeyTypes: ["boolean", "int32", "int64", "float64", "string"],
     defaultTypes: ["boolean", "int32", "int64", "float64", "string"],
     uniqueTypes: ["boolean", "int32", "int64", "float64", "string"],
-    addColumnOptions: ["nullable", "default", "collation"],
+    addColumnOptions: ["nullable", "default", "collation", "generated"],
     alterIfExists: false,
     notNullAddRequiresDefault: true,
+    generatedColumns: {
+      createTable: anyStorage,
+      // Accepted for a stored column only while the table is empty.
+      addColumn: ["virtual"],
+      primaryKey: [],
+      unique: anyStorage,
+      foreignKey: anyStorage,
+      options: true,
+    },
+    withoutRowid: true,
   }),
   mysql: capabilities({
     ...common,
@@ -244,6 +318,14 @@ export const flavorCapabilities = Object.freeze({
     maxStringKeyLength: 768,
     // InnoDB stores SET DEFAULT but then acts as NO ACTION.
     referentialActions: ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"],
+    generatedColumns: {
+      createTable: anyStorage,
+      addColumn: anyStorage,
+      primaryKey: ["stored"],
+      unique: anyStorage,
+      foreignKey: ["stored"],
+      options: true,
+    },
   }),
   awsTimestream: capabilities({
     dialect: "none",
@@ -271,6 +353,17 @@ export const flavorCapabilities = Object.freeze({
     foreignKeyNames: false,
     addColumnReferences: false,
     caseInsensitiveKeys: false,
+    checkNames: false,
+    addColumnCheck: false,
+    generatedColumns: {
+      createTable: [],
+      addColumn: [],
+      primaryKey: [],
+      unique: [],
+      foreignKey: [],
+      options: false,
+    },
+    withoutRowid: false,
   }),
 });
 export class UnsupportedOperationError extends Error {

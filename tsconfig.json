@@ -5,6 +5,7 @@
     "module": "commonjs",
     "target": "ES2017",
     "declaration": true,
+    "strict": true,
     "esModuleInterop": true
   },
   "include": ["src"],

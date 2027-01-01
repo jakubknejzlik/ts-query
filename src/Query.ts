@@ -16,7 +16,10 @@ import {
   ShowPrimaryKey,
   ShowIndexes,
   ShowForeignKeys,
+  ShowChecks,
   ShowCollations,
+  ShowGeneratedColumns,
+  ShowTableOptions,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
 import { isSchemaNodeKind } from "./schema-validation";
@@ -178,7 +181,7 @@ export class QueryBase implements ISequelizable, IMetadata {
   }
 
   protected _tables: Table[] = [];
-  protected _joins?: Join[] = [];
+  protected _joins: Join[] = [];
 
   public getOperationType(): MetadataOperationType {
     return MetadataOperationType.SELECT;
@@ -204,7 +207,7 @@ export class QueryBase implements ISequelizable, IMetadata {
 
   public getTableNames(): string[] {
     return [
-      ...this._tables.map((t) => t.getTableName()).filter((x) => x),
+      ...this._tables.map((t) => t.getTableName()!).filter((x) => x),
       ...this._joins.map((j) => j.getTableName()).filter((x) => x),
     ];
   }
@@ -283,7 +286,7 @@ export class Join {
   }
 
   public getTableName(): string {
-    return this._table.getTableName();
+    return this._table.getTableName()!;
   }
 
   toSQL(flavor: ISQLFlavor, options?: ISequelizableOptions): string {
@@ -672,7 +675,7 @@ export class SelectQuery
       field: Expression.deserialize(o.field),
       direction: o.direction,
     }));
-    query._groupBy = (json.groupBy ?? []).map((v) => Expression.deserialize(v));
+    query._groupBy = (json.groupBy ?? []).map((v: any) => Expression.deserialize(v));
     return query;
   }
 }
@@ -716,6 +719,12 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return ShowForeignKeys.fromJSON(parsed);
       case OperationType.SHOW_COLLATIONS:
         return ShowCollations.fromJSON(parsed);
+      case OperationType.SHOW_CHECKS:
+        return ShowChecks.fromJSON(parsed);
+      case OperationType.SHOW_GENERATED_COLUMNS:
+        return ShowGeneratedColumns.fromJSON(parsed);
+      case OperationType.SHOW_TABLE_OPTIONS:
+        return ShowTableOptions.fromJSON(parsed);
       case OperationType.SELECT:
         return SelectQuery.fromJSON(parsed);
       case OperationType.DELETE:
@@ -750,7 +759,7 @@ const deserializeRaw = (json: string) => {
 
 const inputValueToExpressionValue = (val: InputValue): ExpressionValue => {
   if (isDayjs(val)) return val.toDate();
-  return val;
+  return val!;
 };
 
 const values = (data: Record<string, any>[]): SelectQuery => {
@@ -787,8 +796,10 @@ const values = (data: Record<string, any>[]): SelectQuery => {
 };
 
 export const Query = {
-  createTable: (name: string, options?: { ifNotExists?: boolean }) =>
-    new CreateTable(name, options),
+  createTable: (
+    name: string,
+    options?: { ifNotExists?: boolean; withoutRowid?: boolean }
+  ) => new CreateTable(name, options),
   dropTable: (name: string, options?: { ifExists?: boolean }) =>
     new DropTable(name, options),
   /** Deletes all rows and restarts automatic IDs. Not supported on SQLite. */
@@ -807,6 +818,9 @@ export const Query = {
   showIndexes: (name: string) => new ShowIndexes(name),
   showForeignKeys: (name: string) => new ShowForeignKeys(name),
   showCollations: (name: string) => new ShowCollations(name),
+  showChecks: (name: string) => new ShowChecks(name),
+  showGeneratedColumns: (name: string) => new ShowGeneratedColumns(name),
+  showTableOptions: (name: string) => new ShowTableOptions(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {
     return new SelectQuery();

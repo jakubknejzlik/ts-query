@@ -1,0 +1,130 @@
+.guide {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  border: 1px solid #cfcfd4;
+  background: #fff;
+  color: #0b0b0d;
+  font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.guide * {
+  box-sizing: border-box;
+}
+.guide-steps,
+.guide-result {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.guide-result {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #cfcfd4;
+}
+@container (min-width: 860px) {
+  .guide-steps {
+    flex: 0 0 340px;
+  }
+  .guide-result {
+    flex: 1 1 0;
+    border-top: 0;
+    border-left: 1px solid #cfcfd4;
+  }
+}
+.guide-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e6e6e8;
+}
+.guide-bar strong {
+  margin-right: auto;
+}
+.guide-bar button,
+.guide-step button {
+  padding: 4px 10px;
+  border: 1px solid #cfcfd4;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.guide-bar button[aria-pressed="true"] {
+  background: #0b0b0d;
+  color: #fff;
+}
+.guide ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide li {
+  padding: 8px 12px;
+  border-bottom: 1px solid #e6e6e8;
+}
+.guide li:last-child {
+  border-bottom: 0;
+}
+.guide-step {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.guide-step label {
+  flex: 1;
+  font-weight: 600;
+  cursor: pointer;
+}
+.guide-step input {
+  margin: 0 8px 0 0;
+}
+.guide-step span {
+  color: #66686e;
+  font-size: 12px;
+}
+.guide-step button {
+  padding: 2px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.guide li[data-status="applied"] .guide-step span {
+  color: #11703f;
+}
+.guide li[data-status="failed"] .guide-step span,
+.guide-result [role="alert"] {
+  color: #c21f2c;
+}
+.guide li p {
+  margin: 2px 0 2px 21px;
+  color: #66686e;
+}
+.guide details {
+  margin-left: 21px;
+}
+.guide summary {
+  color: #66686e;
+  font: 12px ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.guide pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  overflow: auto;
+  background: #f3f3f5;
+  font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+}
+.guide-result > p {
+  margin: 0;
+  padding: 10px 12px;
+}
+.guide-result .guide-schema {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+}
+.guide-studio {
+  flex: 1;
+  min-height: 0;
+}

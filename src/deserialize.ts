@@ -121,7 +121,7 @@ export function validateSerializedQuery(
     const list = (value: any, nextKind: Task["kind"], optional = true) => {
       if (value === undefined && optional) return;
       if (!Array.isArray(value)) invalid("Expected an array");
-      value.forEach((x) => push(x, nextKind));
+      value.forEach((x: any) => push(x, nextKind));
     };
     if (kind === "expression" || kind === "value") {
       if (!scalar(node) || (kind === "expression" && node === null))
@@ -161,7 +161,7 @@ export function validateSerializedQuery(
         } else {
           enumValue(name, ["+", "-", "*", "/"]);
         }
-        args.forEach((x) => push(x, "expression"));
+        args.forEach((x: any) => push(x, "expression"));
       } else if (node.startsWith("{")) {
         const parsed = JSON.parse(node);
         push(parsed, "condition");
@@ -255,6 +255,10 @@ export function validateSerializedQuery(
         );
       if (kind === "select") invalid("Expected a SELECT subquery");
       validateSchemaNode(node);
+      // The functions of generated columns follow the same allowlist.
+      for (const column of node.columns ?? [node.action?.column])
+        if (column?.options?.generated)
+          push(column.options.generated.as, "expression");
       continue;
     }
     if (kind === "select" && node.type !== "SelectQuery")

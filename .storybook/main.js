@@ -40,6 +40,16 @@ const config = {
         "@jakub.knejzlik/ts-query": fileURLToPath(
           new URL("../src/index.ts", import.meta.url)
         ),
+        // The longer path first: an alias also matches the paths below it.
+        "@jakub.knejzlik/ts-query-migrations/sqlite": fileURLToPath(
+          new URL(
+            "../packages/migrations/src/targets/sqlite.ts",
+            import.meta.url
+          )
+        ),
+        "@jakub.knejzlik/ts-query-migrations": fileURLToPath(
+          new URL("../packages/migrations/src/index.ts", import.meta.url)
+        ),
       },
       // Studio has its own React for its tests; a page may hold only one.
       dedupe: [...(config.resolve?.dedupe ?? []), "react", "react-dom"],

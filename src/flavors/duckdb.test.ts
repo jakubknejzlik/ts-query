@@ -64,7 +64,7 @@ describe("DuckDBFlavor", () => {
       ["", "''"],
       ["O'Reilly", "'O''Reilly'"],
     ] as const)
-      expect(flavor.escapeValue(value)).toBe(sql);
+      expect(flavor.escapeValue(value!)).toBe(sql);
     expect(
       Q.update("users")
         .set({ name: "John's Value" })

@@ -62,7 +62,7 @@ export class MutationBase {
   }
 
   public getTableNames(): string[] {
-    return [this._table.getTableName()];
+    return [this._table.getTableName()!];
   }
 
   public clone(): this {
@@ -167,7 +167,7 @@ export class InsertMutation
   implements ISerializable, ISequelizable, IMetadata, ICompilable
 {
   protected _values?: RowRecord[];
-  protected _selectWithColumns: [SelectQuery, string[] | undefined];
+  protected _selectWithColumns?: [SelectQuery, string[] | undefined];
 
   public getOperationType(): MetadataOperationType {
     return MetadataOperationType.INSERT;
@@ -196,7 +196,7 @@ export class InsertMutation
   }
 
   allValues(): RowRecord[] {
-    return this._values;
+    return this._values!;
   }
 
   values(values: RowRecordInput[]): this {
@@ -263,11 +263,11 @@ export class InsertMutation
     return {
       type: OperationType.INSERT,
       table: this._table.toJSON(),
-      values: this._values,
-      select: this._selectWithColumns && [
+      values: this._values!,
+      select: (this._selectWithColumns && [
         this._selectWithColumns[0].toJSON(),
         this._selectWithColumns[1],
-      ],
+      ])!,
     };
   }
 
@@ -312,7 +312,7 @@ export class UpdateMutation
 
   set(values: RowRecordInput): this {
     const clone = this.clone();
-    const _values = {};
+    const _values: Record<string, any> = {};
     for (const [key, value] of Object.entries(values)) {
       if (value === null) {
         _values[key] = Q.null();
@@ -378,7 +378,7 @@ export class UpdateMutation
   }
 
   toJSON() {
-    const _values = {};
+    const _values: Record<string, any> = {};
     for (const [key, value] of Object.entries(this._values)) {
       _values[key] = value.serialize();
     }
@@ -392,7 +392,7 @@ export class UpdateMutation
 
   static fromJSON({ table, values, where }: any): UpdateMutation {
     const updateMutation = new UpdateMutation(table.source, table.alias);
-    const _values = {};
+    const _values: Record<string, any> = {};
     for (const [key, value] of Object.entries(values)) {
       _values[key] = Q.deserializeRaw(value as string);
     }

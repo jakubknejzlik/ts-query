@@ -61,7 +61,8 @@
         "src/Query.ts",
         "src/stories/CodePreview.tsx",
         "src/stories/QueryPreview.tsx",
-        "packages/studio/stories/DataStudio.stories.tsx"
+        "packages/studio/stories/DataStudio.stories.tsx",
+        "packages/studio/stories/migrations/MigrationGuide.tsx"
       ],
       "linter": {
         "rules": {
