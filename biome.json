@@ -23,6 +23,7 @@
       "correctness": {
         "noEmptyCharacterClassInRegex": "off",
         "noUnusedFunctionParameters": "off",
+        "noVoidTypeReturn": "off",
         "useExhaustiveDependencies": "off",
         "useJsxKeyInIterable": "off"
       },
