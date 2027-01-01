@@ -378,11 +378,16 @@ describe.each(servers)("$name", (server: Server) => {
     it("waits for a run on another connection, also when that one fails", async () => {
       const other = await database.connect();
       const events: string[] = [];
+      let started = () => {};
+      const running = new Promise<void>((resolve) => (started = resolve));
       const first = db.exclusively(async () => {
+        started();
         await new Promise((resolve) => setTimeout(resolve, 50));
         events.push("first");
         throw new Error("first failed");
       });
+      // Two calls at the same moment may get the lock in any order.
+      await running;
       const second = other.exclusively(async () => events.push("second"));
       await expect(first).rejects.toThrow("first failed");
       await second;
