@@ -58,7 +58,7 @@ export class ShowTables extends IntrospectionNode {
     return MetadataOperationType.SHOW_TABLES;
   }
   toJSON() {
-    return { type: OperationType.SHOW_TABLES, schema: this.schema };
+    return { type: OperationType.SHOW_TABLES, schema: this.schema! };
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());

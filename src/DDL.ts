@@ -804,12 +804,13 @@ export class AlterTable extends DdlNode {
   getOperationType(): MetadataOperationType {
     return MetadataOperationType.ALTER_TABLE;
   }
+  // The `!` in toJSON methods keep the published types as they were before strict mode.
   toJSON() {
     return {
       type: OperationType.ALTER_TABLE,
       tableName: this.tableName,
       ifExists: this.flag,
-      action: this.action,
+      action: this.action!,
     };
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
@@ -1059,11 +1060,11 @@ export class CreateIndex extends DdlNode {
     return {
       type: OperationType.CREATE_INDEX,
       indexName: this.indexName,
-      tableName: this.tableName,
+      tableName: this.tableName!,
       columns: this.columns,
       unique: this.uniqueFlag,
       ifNotExists: this.flag,
-      ...(this.condition && { where: this.condition }),
+      ...(this.condition && { where: this.condition })!,
     };
   }
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
@@ -1177,7 +1178,7 @@ export class DropIndex extends DdlNode {
     return {
       type: OperationType.DROP_INDEX,
       indexName: this.indexName,
-      tableName: this.tableName,
+      tableName: this.tableName!,
       ifExists: this.flag,
     };
   }

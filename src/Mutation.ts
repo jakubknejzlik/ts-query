@@ -263,11 +263,11 @@ export class InsertMutation
     return {
       type: OperationType.INSERT,
       table: this._table.toJSON(),
-      values: this._values,
-      select: this._selectWithColumns && [
+      values: this._values!,
+      select: (this._selectWithColumns && [
         this._selectWithColumns[0].toJSON(),
         this._selectWithColumns[1],
-      ],
+      ])!,
     };
   }
 
