@@ -245,7 +245,7 @@ function columnTypeSQL(
   } else if (dataType.kind === "string" && dataType.length !== undefined) {
     requireOption(dataType.length <= caps.maxStringLength, "string.length");
     sqlType = `VARCHAR(${dataType.length})`;
-  } else sqlType = typeSQL[caps.dialect]?.[dataType.kind]!;
+  } else sqlType = typeSQL[caps.dialect]?.[dataType.kind] as string;
   requireOption(!!sqlType, `type.${dataType.kind}`);
   if (options.collation !== undefined) {
     const collation = collationSQL[caps.dialect]?.[options.collation];
