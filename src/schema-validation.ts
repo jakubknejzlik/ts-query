@@ -135,13 +135,13 @@ function validateIndexColumn(value: any): void {
 /** Expects already validated columns. */
 function validateTableConstraints(node: any): void {
   const find = (name: string) => {
-    const column = node.columns.find((c) => c.name === name);
+    const column = node.columns.find((c: any) => c.name === name);
     if (!column) invalidDdl(`Unknown column in a constraint: ${name}`);
     return column;
   };
   if (node.primaryKey !== undefined) {
     const columns = columnNames(node.primaryKey).map(find);
-    if (node.columns.some((c) => c.options.primaryKey))
+    if (node.columns.some((c: any) => c.options.primaryKey))
       invalidDdl("Use either a table-level or a column-level primary key");
     for (const { options } of columns) {
       if (options.nullable === true)
@@ -166,12 +166,12 @@ function validateTableConstraints(node: any): void {
       requireNullableForSetNull(
         key.references,
         columns.some(
-          (c) => isNonNull(c.options) || node.primaryKey?.includes(c.name)
+          (c: any) => isNonNull(c.options) || node.primaryKey?.includes(c.name)
         )
       );
       requireNoWriteToGenerated(
         key.references,
-        columns.some((c) => !!c.options.generated)
+        columns.some((c: any) => !!c.options.generated)
       );
       if (key.references.name !== undefined) names.push(key.references.name);
     });
@@ -208,9 +208,9 @@ export function validateSchemaNode(node: any): void {
       if (!Array.isArray(node.columns) || !node.columns.length)
         invalidDdl("CREATE TABLE requires columns");
       node.columns.forEach(validateColumn);
-      if (hasDuplicateNames(node.columns.map((c) => c.name)))
+      if (hasDuplicateNames(node.columns.map((c: any) => c.name)))
         invalidDdl("Duplicate column name");
-      if (node.columns.filter((c) => c.options.primaryKey).length > 1)
+      if (node.columns.filter((c: any) => c.options.primaryKey).length > 1)
         invalidDdl("Use primaryKey([...]) for a multi-column primary key");
       validateGeneratedColumns(node.columns);
       validateTableConstraints(node);
@@ -218,9 +218,12 @@ export function validateSchemaNode(node: any): void {
         // Absent when unused, so false is never written.
         if (node.withoutRowid !== true)
           invalidDdl("withoutRowid must be true or absent");
-        if (!node.primaryKey && !node.columns.some((c) => c.options.primaryKey))
+        if (
+          !node.primaryKey &&
+          !node.columns.some((c: any) => c.options.primaryKey)
+        )
           invalidDdl("WITHOUT ROWID requires a primary key");
-        if (node.columns.some((c) => c.options.autoIncrement))
+        if (node.columns.some((c: any) => c.options.autoIncrement))
           invalidDdl("WITHOUT ROWID cannot be combined with autoIncrement");
       }
       break;
@@ -266,7 +269,7 @@ export function validateSchemaNode(node: any): void {
       if (!Array.isArray(node.columns) || !node.columns.length)
         invalidDdl("CREATE INDEX requires columns");
       Array.from(node.columns, validateIndexColumn);
-      if (hasDuplicateNames(node.columns.map((c) => c.name)))
+      if (hasDuplicateNames(node.columns.map((c: any) => c.name)))
         invalidDdl("Duplicate index column name");
       if (node.where !== undefined) ddlConditionSQL(node.where);
       break;

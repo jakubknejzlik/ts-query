@@ -60,7 +60,7 @@ describe("checks in createTable", () => {
     for (const condition of [
       Cond.equal(Fn.year("a"), 2020),
       Cond.equal("a", Q.raw("1")),
-      Cond.equal("a", null),
+      Cond.equal("a", null!),
       Cond.like("a", "x%"),
       Cond.greaterThan("a", new Date(0)),
       Cond.in("a", Q.select().addField("id").from("u")),

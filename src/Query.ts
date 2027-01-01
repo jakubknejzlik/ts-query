@@ -181,7 +181,7 @@ export class QueryBase implements ISequelizable, IMetadata {
   }
 
   protected _tables: Table[] = [];
-  protected _joins?: Join[] = [];
+  protected _joins: Join[] = [];
 
   public getOperationType(): MetadataOperationType {
     return MetadataOperationType.SELECT;
@@ -207,7 +207,7 @@ export class QueryBase implements ISequelizable, IMetadata {
 
   public getTableNames(): string[] {
     return [
-      ...this._tables.map((t) => t.getTableName()).filter((x) => x),
+      ...this._tables.map((t) => t.getTableName()!).filter((x) => x),
       ...this._joins.map((j) => j.getTableName()).filter((x) => x),
     ];
   }
@@ -286,7 +286,7 @@ export class Join {
   }
 
   public getTableName(): string {
-    return this._table.getTableName();
+    return this._table.getTableName()!;
   }
 
   toSQL(flavor: ISQLFlavor, options?: ISequelizableOptions): string {
@@ -675,7 +675,7 @@ export class SelectQuery
       field: Expression.deserialize(o.field),
       direction: o.direction,
     }));
-    query._groupBy = (json.groupBy ?? []).map((v) => Expression.deserialize(v));
+    query._groupBy = (json.groupBy ?? []).map((v: any) => Expression.deserialize(v));
     return query;
   }
 }
@@ -759,7 +759,7 @@ const deserializeRaw = (json: string) => {
 
 const inputValueToExpressionValue = (val: InputValue): ExpressionValue => {
   if (isDayjs(val)) return val.toDate();
-  return val;
+  return val!;
 };
 
 const values = (data: Record<string, any>[]): SelectQuery => {

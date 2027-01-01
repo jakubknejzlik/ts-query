@@ -577,13 +577,15 @@ export const Conditions = {
     new NotInCondition(key, values),
   exists: (subquery: SelectQuery) => new ExistsCondition(subquery),
   notExists: (subquery: SelectQuery) => new NotExistsCondition(subquery),
+  // `and` and `or` return null when no condition is left. Their type does not say so:
+  // adding null to it would break the type check of existing callers.
   and: (conditions: (Condition | null)[] | null) => {
-    const _c = (conditions || []).filter((c) => c !== null);
-    return _c.length > 0 ? new LogicalCondition(_c, "AND") : null;
+    const _c = (conditions || []).filter((c): c is Condition => c !== null);
+    return _c.length > 0 ? new LogicalCondition(_c, "AND") : null!;
   },
   or: (conditions: (Condition | null)[] | null) => {
-    const _c = (conditions || []).filter((c) => c !== null);
-    return _c.length > 0 ? new LogicalCondition(_c, "OR") : null;
+    const _c = (conditions || []).filter((c): c is Condition => c !== null);
+    return _c.length > 0 ? new LogicalCondition(_c, "OR") : null!;
   },
   isNull: (key: ConditionValue) => new NullCondition(key, true),
   isNotNull: (key: ConditionValue) => new NullCondition(key, false),

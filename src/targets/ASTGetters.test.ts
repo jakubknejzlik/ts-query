@@ -137,7 +137,7 @@ describe("AST Getters", () => {
       const mutation = Query.insert("users").values([
         { name: "John", email: "john@example.com" },
       ]);
-      const values = mutation.getValues();
+      const values = mutation.getValues()!;
       expect(values).toHaveLength(1);
       expect(values[0]).toHaveProperty("name");
       expect(values[0]).toHaveProperty("email");
@@ -149,7 +149,7 @@ describe("AST Getters", () => {
         "name",
         "email",
       ]);
-      const [select, columns] = mutation.getSelectWithColumns();
+      const [select, columns] = mutation.getSelectWithColumns()!;
       expect(select).toBeDefined();
       expect(columns).toEqual(["name", "email"]);
     });

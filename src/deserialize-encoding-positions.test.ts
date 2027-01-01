@@ -2,6 +2,7 @@ import { Q, summarize, walk, GuardQuery, ISQLFlavor } from "./index";
 import { validateSerializedQuery } from "./deserialize";
 import { inlineBindings } from "./test-bindings";
 
+type Name = (name: string) => string;
 const typed = (value: string) => "!!!" + JSON.stringify(value);
 const fn = (name: string, ...args: string[]) =>
   `FN(${JSON.stringify([name, ...args])})`;
@@ -246,7 +247,7 @@ const positions: Position[] = [
   ].map(({ name, wire, sql, functions }) => ({
     name,
     input: (v: string) => select(wire(v)),
-    render: (v: string, _c, t, text) =>
+    render: (v: string, _c: Name, t: Name, text: Name) =>
       `SELECT ${sql(v, text)} FROM ${t("users")}`,
     columns: [],
     functions,
@@ -256,7 +257,7 @@ const positions: Position[] = [
     predicates.map((predicate) => ({
       name: `${clause.toUpperCase()} ${predicate.name}`,
       input: (v: string) => ({ ...select(), [clause]: [predicate.input(v)] }),
-      render: (v: string, c, t) =>
+      render: (v: string, c: Name, t: Name) =>
         `SELECT ${c("id")} FROM ${t(
           "users"
         )} ${clause.toUpperCase()} ${predicate.render(v, c("id"))}`,
@@ -290,7 +291,7 @@ const positions: Position[] = [
             },
           ],
         }),
-        render: (v: string, c, t, text) => {
+        render: (v: string, c: Name, t: Name, text: Name) => {
           const subquery =
             slot === "field"
               ? `SELECT ${text(v)} FROM ${t("users")}`
@@ -336,7 +337,7 @@ const positions: Position[] = [
         },
       ],
     }),
-    render: (v: string, c, t) =>
+    render: (v: string, c: Name, t: Name) =>
       `SELECT ${c("id")} FROM ${t("users")} INNER JOIN ${t("teams")} ON ${
         slot === "key" ? v : c("id")
       } = ${slot === "value" ? v : "'FIXED'"}`,
@@ -366,7 +367,7 @@ const positions: Position[] = [
       ...select(),
       unionQueries: [{ type, query: select(v) }],
     }),
-    render: (v: string, c, t, text) =>
+    render: (v: string, c: Name, t: Name, text: Name) =>
       `(${`SELECT ${c("id")} FROM ${t("users")}`}) ${type} (SELECT ${text(
         v
       )} FROM ${t("users")})`,
@@ -403,7 +404,7 @@ const positions: Position[] = [
       table: table(),
       values: Array.from({ length: rows }, () => ({ id: v })),
     }),
-    render: (v: string, c) =>
+    render: (v: string, c: Name) =>
       `INSERT INTO ${c("users")} (${c("id")}) VALUES ${Array.from(
         { length: rows },
         () => `(${v})`
@@ -485,7 +486,7 @@ const positions: Position[] = [
           ),
         ],
       }),
-      render: (v: string, c) =>
+      render: (v: string, c: Name) =>
         `${
           type === "Update"
             ? `UPDATE ${c("users")} SET ${c("id")} = 'FIXED'`
@@ -509,7 +510,7 @@ const positions: Position[] = [
       [type === "ctas" ? "tableName" : "viewName"]: "archive",
       select: select(v),
     }),
-    render: (v: string, c, t, text) =>
+    render: (v: string, c: Name, t: Name, text: Name) =>
       `CREATE ${type === "ctas" ? "TABLE" : "VIEW"} ${c(
         "archive"
       )} AS SELECT ${text(v)} FROM ${t("users")}`,
@@ -559,7 +560,7 @@ function assertPolicy(query: GuardQuery, position: Position) {
   );
   expect(onUnion).toHaveBeenCalledTimes(position.union ? 1 : 0);
   expect(onMutation.mock.calls).toEqual(
-    ["insert", "update", "delete"].includes(position.kind)
+    ["insert", "update", "delete"].includes(position.kind!)
       ? [[position.kind]]
       : []
   );

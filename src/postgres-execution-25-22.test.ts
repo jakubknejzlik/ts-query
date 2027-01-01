@@ -60,7 +60,7 @@ describe("PostgreSQL inline and bound execution (#25, #22)", () => {
   async function execute(sql: string, bindings?: unknown[]) {
     try {
       return await db.query(sql, bindings);
-    } catch (error) {
+    } catch (error: any) {
       // Include SQLSTATE in Jest's failure output, rather than losing it in a stack.
       throw new Error(`PostgreSQL ${error.code}: ${error.message}`);
     }

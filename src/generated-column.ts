@@ -78,7 +78,7 @@ export function parseGenerated(
       return {
         kind: "operation",
         name,
-        args: args.map((arg) => parseGenerated(arg)),
+        args: args.map((arg: any) => parseGenerated(arg)),
       };
     }
     const upper = name.toUpperCase();
@@ -87,13 +87,13 @@ export function parseGenerated(
       invalidDdl(`Function not supported in a generated column: ${name}`);
     if (args.length < arity![0] || args.length > arity![1])
       invalidDdl(`Wrong number of arguments in a generated column: ${name}`);
-    const parsed = args.map((arg, i) =>
+    const parsed = args.map((arg: any, i: number) =>
       parseGenerated(arg, upper === "IF" && i === 0 ? "condition" : undefined)
     );
     if (upper === "SUBSTRING") {
       const [start, length] = parsed
         .slice(1)
-        .map((arg) =>
+        .map((arg: any) =>
           arg.kind === "literal" && arg.value.kind === "number"
             ? arg.value.value
             : NaN
