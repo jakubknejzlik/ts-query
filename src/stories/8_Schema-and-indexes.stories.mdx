@@ -231,6 +231,7 @@ wrap text in `Q.S(...)` and other values in `Q.value(...)`.
   depend on settings, such as the year of a `timestamptz` or a date inside `Fn.concat`.
 - **MySQL** turns a stored generated column into an ordinary one if you change it with
   `alterColumn`. PostgreSQL refuses that.
+- **MariaDB** refuses `nullable: false` and a primary key on a generated column.
 
 ## Tables without rowid
 
@@ -591,7 +592,7 @@ accept these requests from a client,
 ## Inspect a schema
 
 These builders describe a question about the schema. PostgreSQL can render all of them as
-SQL, and DuckDB all except `showCollations`. SQLite and MySQL can render all except `showSchemas`, since version
+SQL, and DuckDB all except `showCollations`. SQLite, MySQL and [MariaDB](?path=/docs/9-database-support--docs#mariadb) can render all except `showSchemas`, since version
 0.17. `showPrimaryKey`, `showIndexes` and `showForeignKeys` are available since version 0.17
 on every database, and `showCollations` on all except DuckDB. Since version 0.20, `showChecks` and
 `showGeneratedColumns` are available on every database and `showTableOptions` on SQLite.

@@ -6,7 +6,7 @@ import { CodePreview } from "./CodePreview";
 # Database support
 
 A flavor decides how a query is rendered for a database. The built-in ones are in
-`Q.flavors`: `mysql`, `postgres`, `sqlite`, `duckdb` and `awsTimestream`.
+`Q.flavors`: `mysql`, `mariadb`, `postgres`, `sqlite`, `duckdb` and `awsTimestream`.
 
 <CodePreview
   code={`const query = Q.select()
@@ -33,6 +33,7 @@ than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
 available since version 0.17, `alterColumn` since version 0.18, `truncateTable`, checks, generated
 columns, `WITHOUT ROWID`, `showGeneratedColumns` and `showTableOptions` since version 0.20.
+MariaDB supports the same as MySQL, except for [these differences](#mariadb).
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -113,6 +114,39 @@ SQLite does not enforce integer widths, booleans or string lengths. DuckDB does 
 enforce string lengths either. An `INTEGER PRIMARY KEY` in SQLite is an alias for its
 rowid.
 
+## MariaDB
+
+_Since version 0.21. Tested on 10.11 and 11.4._
+
+Use `Q.flavors.mariadb`. Queries render as for MySQL. The schema differs:
+
+<CodePreview
+  code={`const table = Q.createTable('users')
+  .column('email', T.string({ length: 191 }), { collation: 'caseInsensitive' });
+const statements = [table, Q.alterTable('users').dropCheck('users_ck')];
+return {
+  mariadb: statements.map((statement) => statement.toSQL(Q.flavors.mariadb)),
+  mysql: statements.map((statement) => statement.toSQL(Q.flavors.mysql)),
+};`}
+/>
+
+- `dropCheck` renders `DROP CONSTRAINT`, the only syntax MariaDB has. It can drop any constraint
+  with that name.
+- `collation` uses `utf8mb4_uca1400_nopad_as_ci` and `utf8mb4_nopad_bin`, which need version 10.10.
+  If you created tables on a newer MariaDB with `Q.flavors.mysql`, their columns have the MySQL
+  collations. Both sides of a foreign key need the same one.
+- A generated column cannot be `nullable: false` or a part of the primary key. Instead of
+  `nullable: false`, add a check with `Cond.isNotNull`.
+- MariaDB stores JSON as `LONGTEXT` with an automatic check. `describeTable` returns `json` for such a
+  column, and `showChecks` and `showCollations` leave it out.
+- `column_default` is SQL text with quotes, as on PostgreSQL.
+- `showChecks` and `showGeneratedColumns` return `?` for characters such as emoji, because MariaDB
+  does. The check and the column themselves use the correct text.
+- `showForeignKeys` returns `RESTRICT` for an action that was not set. On MariaDB it means the same as
+  `NO ACTION`.
+
+With `Q.flavors.mysql`, MariaDB refuses `dropCheck` and `showIndexes`, and before 11.4 also `collation`.
+
 ## DuckDB
 
 - Placeholders are `$1`, `$2` and so on. JavaScript dates render as `TIMESTAMP` literals
@@ -138,7 +172,7 @@ network resources. Always deserialize untrusted queries for DuckDB with
 - Other collations and creating the PostgreSQL one
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
-- Introspection for Timestream, and `showSchemas` for SQLite and MySQL
+- Introspection for Timestream, and `showSchemas` for SQLite, MySQL and MariaDB
 - Lowercase, trim and JSON fields in generated columns, and changing one with `alterColumn`
 - Raw types, expression defaults, and exact defaults for very large numbers
 
@@ -147,7 +181,7 @@ network resources. Always deserialize untrusted queries for DuckDB with
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
 DuckDB and PostgreSQL, and index, key, foreign key, check and introspection SQL against SQLite.
 The tests of ts-query itself do not run on a
-MySQL server; the tests of ts-query Studio, which also cover `Fn` functions, checks and generated columns, and of the migrations
+MySQL or MariaDB server; the tests of ts-query Studio, which also cover `Fn` functions, checks and generated columns, and of the migrations
 package do.
 
 Database references:
@@ -167,8 +201,20 @@ Database references:
   [ALTER TABLE](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html),
   [indexes](https://dev.mysql.com/doc/refman/8.4/en/create-index.html),
   [defaults](https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html)
+- MariaDB: [ALTER TABLE](https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table),
+  [generated columns](https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/generated-columns)
 
 ## Upgrade notes
+
+### 0.21.0
+
+MariaDB has its own flavor, [`Q.flavors.mariadb`](#mariadb). SQL for the other flavors has not changed.
+
+These changes affect TypeScript types only:
+
+- `FlavorCapabilities` has the new `dialect` `mariadb`. Handle it in exhaustive `switch` statements.
+- `GeneratedColumnCapabilities` has the new required member `notNull`. Add it to custom capability
+  objects. At runtime, a missing member means the feature is refused.
 
 ### 0.20.0
 

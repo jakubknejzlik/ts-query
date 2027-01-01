@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a TypeScript SQL query builder library that provides a fluent API for building SQL queries in a type-safe manner. It supports multiple SQL flavors (MySQL, PostgreSQL, SQLite, DuckDB, AWS Timestream) and includes features like serialization, compression, and metadata extraction.
+This is a TypeScript SQL query builder library that provides a fluent API for building SQL queries in a type-safe manner. It supports multiple SQL flavors (MySQL, MariaDB, PostgreSQL, SQLite, DuckDB, AWS Timestream) and includes features like serialization, compression, and metadata extraction.
 
 ## Common Development Commands
 
@@ -36,7 +36,7 @@ A separate React package with its own lockfile. It is not an npm workspace, so t
 npm run build                # In the root first: Studio's type check reads dist/
 cd packages/studio && npm ci
 npm run typecheck && npm test
-npm run test:databases       # Against MySQL and PostgreSQL in Docker
+npm run test:databases       # Against MySQL, MariaDB and PostgreSQL in Docker
 npm run test:browser         # Clicks through the built Storybook (npm run build-storybook in the root)
 ```
 
@@ -52,7 +52,7 @@ npm run test:browser         # Clicks through the built Storybook (npm run build
 
 4. **Mutations** - Located in `src/Mutation.ts`. Includes `InsertMutation`, `UpdateMutation`, and `DeleteMutation` classes for DML operations.
 
-5. **SQL Flavors** - Located in `src/flavors/`. Each flavor (MySQL, PostgreSQL, SQLite, DuckDB, AWS Timestream) extends the base flavor and customizes SQL generation, escaping rules, and type conversions.
+5. **SQL Flavors** - Located in `src/flavors/`. Each flavor (MySQL, MariaDB, PostgreSQL, SQLite, DuckDB, AWS Timestream) extends the base flavor and customizes SQL generation, escaping rules, and type conversions.
 
 ### Key Interfaces
 

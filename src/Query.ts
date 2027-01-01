@@ -45,6 +45,7 @@ import {
 } from "./Expression";
 import { ISQLFlavor } from "./Flavor";
 import { AWSTimestreamFlavor } from "./flavors/aws-timestream";
+import { MariaDBFlavor } from "./flavors/mariadb";
 import { MySQLFlavor } from "./flavors/mysql";
 import { PostgresFlavor } from "./flavors/postgres";
 import { SQLiteFlavor } from "./flavors/sqlite";
@@ -67,6 +68,7 @@ export type InputValue = ExpressionValue | Dayjs | null;
 const flavors = {
   duckdb: new DuckDBFlavor(),
   mysql: new MySQLFlavor(),
+  mariadb: new MariaDBFlavor(),
   awsTimestream: new AWSTimestreamFlavor(),
   sqlite: new SQLiteFlavor(),
   postgres: new PostgresFlavor(),

@@ -23,3 +23,23 @@ services:
       test: mysqladmin ping -h 127.0.0.1 -uroot -pstudio --silent
       interval: 1s
       retries: 90
+  mariadb-10-11:
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: studio
+      MARIADB_DATABASE: studio
+    ports: ["13310:3306"]
+    healthcheck:
+      test: mariadb-admin ping -h 127.0.0.1 -uroot -pstudio --silent
+      interval: 1s
+      retries: 90
+  mariadb-11-4:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: studio
+      MARIADB_DATABASE: studio
+    ports: ["13311:3306"]
+    healthcheck:
+      test: mariadb-admin ping -h 127.0.0.1 -uroot -pstudio --silent
+      interval: 1s
+      retries: 90

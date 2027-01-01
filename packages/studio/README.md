@@ -1,6 +1,6 @@
 # ts-query Studio
 
-A React component for browsing and editing a SQL database: tables, rows, filters, search, CSV export, and changes of the structure. It works with PostgreSQL, MySQL, SQLite and DuckDB.
+A React component for browsing and editing a SQL database: tables, rows, filters, search, CSV export, and changes of the structure. It works with PostgreSQL, MySQL, MariaDB, SQLite and DuckDB.
 
 It is only a frontend. Everything the user does becomes a [ts-query](https://github.com/jakubknejzlik/ts-query) statement, which Studio hands to your API, and your API decides what is allowed.
 

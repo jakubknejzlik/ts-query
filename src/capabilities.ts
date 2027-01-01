@@ -49,9 +49,17 @@ export interface GeneratedColumnCapabilities {
   readonly foreignKey: readonly GeneratedColumnStorage[];
   /** Accepts `nullable` and `collation`. */
   readonly options: boolean;
+  /** Accepts `nullable: false`. */
+  readonly notNull: boolean;
 }
 export interface FlavorCapabilities {
-  readonly dialect: "duckdb" | "postgres" | "sqlite" | "mysql" | "none";
+  readonly dialect:
+    | "duckdb"
+    | "postgres"
+    | "sqlite"
+    | "mysql"
+    | "mariadb"
+    | "none";
   readonly operations: readonly (DdlOperation | IntrospectionOperation)[];
   readonly types: readonly ColumnTypeName[];
   readonly createColumnOptions: readonly ColumnOptionName[];
@@ -206,6 +214,59 @@ const common = {
   addColumnCheck: true,
   withoutRowid: false,
 };
+const mysql: FlavorCapabilities = {
+  ...common,
+  dialect: "mysql",
+  operations: [...ddl, ...tableIntrospection, "show_collations"],
+  types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
+  primaryKeyTypes: [
+    "boolean",
+    "int32",
+    "int64",
+    "float64",
+    "decimal",
+    "date",
+    "timestamp",
+  ],
+  defaultTypes: [
+    "boolean",
+    "int32",
+    "int64",
+    "float64",
+    "decimal",
+    "date",
+    "timestamp",
+  ],
+  uniqueTypes: [
+    "boolean",
+    "int32",
+    "int64",
+    "float64",
+    "decimal",
+    "date",
+    "timestamp",
+  ],
+  addColumnOptions: options,
+  alterIfExists: false,
+  partialIndex: false,
+  createIndexIfNotExists: false,
+  dropIndexIfExists: false,
+  dropIndexRequiresTable: true,
+  // utf8mb4 uses up to 4 bytes per character: 65535 per row, 3072 per key.
+  maxStringLength: 16383,
+  maxStringKeyLength: 768,
+  // InnoDB stores SET DEFAULT but then acts as NO ACTION.
+  referentialActions: ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"],
+  generatedColumns: {
+    createTable: anyStorage,
+    addColumn: anyStorage,
+    primaryKey: ["stored"],
+    unique: anyStorage,
+    foreignKey: ["stored"],
+    options: true,
+    notNull: true,
+  },
+};
 export const flavorCapabilities = Object.freeze({
   duckdb: capabilities({
     ...common,
@@ -230,6 +291,7 @@ export const flavorCapabilities = Object.freeze({
       unique: [],
       foreignKey: [],
       options: false,
+      notNull: false,
     },
   }),
   postgres: capabilities({
@@ -246,6 +308,7 @@ export const flavorCapabilities = Object.freeze({
       unique: ["stored"],
       foreignKey: ["stored"],
       options: true,
+      notNull: true,
     },
   }),
   sqlite: capabilities({
@@ -272,59 +335,18 @@ export const flavorCapabilities = Object.freeze({
       unique: anyStorage,
       foreignKey: anyStorage,
       options: true,
+      notNull: true,
     },
     withoutRowid: true,
   }),
-  mysql: capabilities({
-    ...common,
-    dialect: "mysql",
-    operations: [...ddl, ...tableIntrospection, "show_collations"],
-    types: types.filter((t) => t !== "timestamptz" && t !== "uuid"),
-    primaryKeyTypes: [
-      "boolean",
-      "int32",
-      "int64",
-      "float64",
-      "decimal",
-      "date",
-      "timestamp",
-    ],
-    defaultTypes: [
-      "boolean",
-      "int32",
-      "int64",
-      "float64",
-      "decimal",
-      "date",
-      "timestamp",
-    ],
-    uniqueTypes: [
-      "boolean",
-      "int32",
-      "int64",
-      "float64",
-      "decimal",
-      "date",
-      "timestamp",
-    ],
-    addColumnOptions: options,
-    alterIfExists: false,
-    partialIndex: false,
-    createIndexIfNotExists: false,
-    dropIndexIfExists: false,
-    dropIndexRequiresTable: true,
-    // utf8mb4 uses up to 4 bytes per character: 65535 per row, 3072 per key.
-    maxStringLength: 16383,
-    maxStringKeyLength: 768,
-    // InnoDB stores SET DEFAULT but then acts as NO ACTION.
-    referentialActions: ["NO ACTION", "RESTRICT", "CASCADE", "SET NULL"],
+  mysql: capabilities(mysql),
+  mariadb: capabilities({
+    ...mysql,
+    dialect: "mariadb",
     generatedColumns: {
-      createTable: anyStorage,
-      addColumn: anyStorage,
-      primaryKey: ["stored"],
-      unique: anyStorage,
-      foreignKey: ["stored"],
-      options: true,
+      ...mysql.generatedColumns,
+      primaryKey: [],
+      notNull: false,
     },
   }),
   awsTimestream: capabilities({
@@ -362,6 +384,7 @@ export const flavorCapabilities = Object.freeze({
       unique: [],
       foreignKey: [],
       options: false,
+      notNull: false,
     },
     withoutRowid: false,
   }),
@@ -386,3 +409,7 @@ export function requireCapability(
     throw new UnsupportedOperationError(operation);
   return flavor.capabilities;
 }
+
+/** @internal MariaDB shares most of its syntax with MySQL. */
+export const isMySQLFamily = ({ dialect }: FlavorCapabilities): boolean =>
+  dialect === "mysql" || dialect === "mariadb";

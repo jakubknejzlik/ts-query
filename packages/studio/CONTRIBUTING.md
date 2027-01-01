@@ -10,7 +10,7 @@ cd packages/studio
 npm ci
 npm run typecheck
 npm test
-npm run test:databases                        # MySQL and PostgreSQL, needs Docker
+npm run test:databases                        # MySQL, MariaDB and PostgreSQL, needs Docker
 (cd ../.. && npm run build-storybook) && npm run test:browser   # needs Chrome
 ```
 

@@ -338,12 +338,17 @@ If the connection is lost in between, the row stays and every further run stops.
 
 _Since version 0.2.0._
 
-Use `mysql` from `/mysql` and `Q.flavors.mysql`. The rules for MySQL above apply, and the tests run on MariaDB 11.4. ts-query writes SQL for MySQL, and MariaDB refuses some of it. The migration then fails and changes nothing:
+Use `mysql` from `/mysql`. The rules for MySQL above apply, and the tests run on MariaDB 11.4. Since ts-query 0.21, give it the [flavor for MariaDB](?path=/docs/9-database-support--docs#mariadb):
+
+```ts
+const target = { ...mysql(connection), flavor: Q.flavors.mariadb };
+await migrate(target, migrations);
+```
+
+You can add the flavor to a database that already has migrations, because their checksums do not depend on it. Without it, ts-query writes SQL for MySQL, and MariaDB refuses some of it. The migration then fails and changes nothing:
 
 - **`dropCheck`**: MariaDB knows only `DROP CONSTRAINT`, so it has to be raw SQL. With [`allowRaw: false`](#forbid-raw-sql), a check cannot be dropped.
 - **`collation: "caseInsensitive"`** uses a MySQL collation that older versions such as 10.11 do not have. 11.4 accepts it.
-
-`Q.showIndexes` does not work on MariaDB. Migrations do not need it.
 
 ### DuckDB
 

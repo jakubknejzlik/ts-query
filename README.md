@@ -3,7 +3,7 @@
 [![Documentation](https://img.shields.io/badge/GitHub%20Pages-Documentation-blue)](https://jakubknejzlik.github.io/ts-query/)
 
 A fluent, immutable SQL query builder for TypeScript. Build a query once, render it
-for MySQL, PostgreSQL, SQLite, DuckDB or Amazon Timestream, and serialize it to send
+for MySQL, MariaDB, PostgreSQL, SQLite, DuckDB or Amazon Timestream, and serialize it to send
 it between a client and a server.
 
 ts-query only builds SQL. It does not connect to a database or run anything. A separate
@@ -103,6 +103,7 @@ table, so apply your own policy before you run it. See
 | Database          | Flavor                    | Queries and mutations | Schema changes | Introspection |
 | ----------------- | ------------------------- | --------------------- | -------------- | ------------- |
 | MySQL             | `Q.flavors.mysql`         | Yes                   | Yes            | Partly        |
+| MariaDB           | `Q.flavors.mariadb`       | Yes                   | Yes            | Partly        |
 | PostgreSQL        | `Q.flavors.postgres`      | Yes                   | Yes            | Yes           |
 | SQLite            | `Q.flavors.sqlite`        | Yes                   | Yes            | Partly        |
 | DuckDB            | `Q.flavors.duckdb`        | Yes                   | Yes            | Yes           |

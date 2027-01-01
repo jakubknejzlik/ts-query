@@ -28,8 +28,9 @@ const hostile = [
 ];
 
 const quoted = (value: string, name: string) => {
-  const quote = name === "mysql" ? '"' : "'";
-  const body = name === "mysql" ? value.split("\\").join("\\\\") : value;
+  const mysql = name === "mysql" || name === "mariadb";
+  const quote = mysql ? '"' : "'";
+  const body = mysql ? value.split("\\").join("\\\\") : value;
   return quote + body.split(quote).join(quote + quote) + quote;
 };
 
@@ -57,7 +58,10 @@ const positions: [string, (value: string) => any][] = [
   ["Q.values", (v) => Q.values([{ a: v }, { a: v }])],
   ["Fn.substring", (v) => base.addField(Fn.substring("a", v, 1))],
   ["Fn.dateDiff", (v) => base.addField(Fn.dateDiff("month", Q.value(v), "b"))],
-  ["Fn.dateDiff hour", (v) => base.addField(Fn.dateDiff("hour", Q.value(v), "b"))],
+  [
+    "Fn.dateDiff hour",
+    (v) => base.addField(Fn.dateDiff("hour", Q.value(v), "b")),
+  ],
   ["update", (v) => Q.update("t").set({ a: v })],
   ["insert", (v) => Q.insert("t").values([{ a: v }])],
 ];
@@ -121,7 +125,7 @@ describe("inline values that are not scalars", () => {
 
 describe("identifier quoting", () => {
   it.each(flavors)("doubles embedded quotes in %s", (name, flavor) => {
-    const q = ["mysql", "sqlite"].includes(name) ? "`" : '"';
+    const q = ["mysql", "mariadb", "sqlite"].includes(name) ? "`" : '"';
     const evil = `x${q} FROM secret -- `;
     const safe = `${q}x${q}${q} FROM secret -- ${q}`;
     expect(Q.select().addField(Q.column(evil)).from("t").toSQL(flavor)).toBe(
