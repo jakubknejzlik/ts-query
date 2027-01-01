@@ -67,6 +67,6 @@
     "pako": "^2.1.0"
   },
   "allowScripts": {
-    "lefthook@2.3.3": true
+    "lefthook": true
   }
 }
