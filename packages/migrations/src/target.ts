@@ -19,7 +19,7 @@ export interface SchemaItem {
   item: string;
 }
 
-/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres`, `mysql` or `duckdb` to get one. */
+/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres`, `mysql`, `duckdb` or `iceberg` to get one. */
 export interface Target {
   readonly flavor: Flavor;
   createLedger(): Promise<void>;
@@ -27,7 +27,7 @@ export interface Target {
   /**
    * Runs the statements of one migration and records it, or only records several.
    * When it fails, neither the statements nor any of the rows may stay, except for
-   * a schema change on MySQL.
+   * a schema change on MySQL. On Iceberg both may stay, and `readLedger` finds out.
    */
   apply(rows: readonly NewLedgerRow[], statements: readonly string[]): Promise<void>;
   /**

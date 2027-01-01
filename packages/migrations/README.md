@@ -1,6 +1,6 @@
 # ts-query migrations
 
-Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB.
+Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and Apache Iceberg.
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
@@ -22,7 +22,7 @@ export default migration("20261226193000_add_order_total", [
 ]);
 ```
 
-The key is a UTC time and a short description. Once a migration is on the main branch, it never changes. On MySQL and MariaDB, each migration contains a single schema change.
+The key is a UTC time and a short description. Once a migration is on the main branch, it never changes. On MySQL and MariaDB, each migration contains a single schema change. On Iceberg, it changes a single table.
 
 ## Run the migrations
 
@@ -34,7 +34,7 @@ import addOrderTotal from "./migrations/20261226193000_add_order_total";
 await migrate(d1(env.DB), [addOrderTotal]);
 ```
 
-Run it in every deployment, before the new version of the application starts. It applies the migrations that the database does not have yet. For other databases, import `sqlite`, `postgres`, `mysql` (also for MariaDB) or `duckdb` from the path of the same name.
+Run it in every deployment, before the new version of the application starts. It applies the migrations that the database does not have yet. For other databases, import `sqlite`, `postgres`, `mysql` (also for MariaDB), `duckdb` or `iceberg` (also for Amazon S3 Tables) from the path of the same name.
 
 **Does the database already have tables?** Write its current schema as the first migrations and record them with `baseline`, which does not run them. Follow [Start in an existing project](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs#start-in-an-existing-project).
 
@@ -53,7 +53,7 @@ cd packages/migrations
 npm ci
 npm run typecheck
 npm test                  # SQLite, DuckDB and local D1, needs Node 24
-npm run test:databases    # also PostgreSQL, MySQL and MariaDB, needs Docker
+npm run test:databases    # also PostgreSQL, MySQL, MariaDB and Iceberg, needs Docker
 ```
 
 `test:databases` leaves its containers running, so the next run is quick. Stop them with `docker compose -f test/compose.yaml down`.

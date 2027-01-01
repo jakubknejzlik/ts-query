@@ -38,6 +38,10 @@
     "./duckdb": {
       "types": "./dist/targets/duckdb.d.ts",
       "import": "./dist/targets/duckdb.js"
+    },
+    "./iceberg": {
+      "types": "./dist/targets/iceberg.d.ts",
+      "import": "./dist/targets/iceberg.js"
     }
   },
   "engines": {

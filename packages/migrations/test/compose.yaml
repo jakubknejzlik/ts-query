@@ -31,3 +31,30 @@ services:
       test: mariadb-admin ping -h 127.0.0.1 -uroot -pmigrations --silent
       interval: 1s
       retries: 90
+  # An Iceberg catalog with its S3 storage.
+  s3:
+    image: versity/versitygw:v1.12.0
+    entrypoint: sh -c "mkdir -p /tmp/s3/warehouse && exec versitygw --port :9090 posix /tmp/s3"
+    environment:
+      ROOT_ACCESS_KEY: test
+      ROOT_SECRET_KEY: testtest
+    ports: ["19190:9090"]
+    healthcheck:
+      test: nc -z 127.0.0.1 9090
+      interval: 1s
+      retries: 60
+  iceberg:
+    image: apache/iceberg-rest-fixture:1.10.1
+    environment:
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: testtest
+      AWS_REGION: us-east-1
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://s3:9090
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    ports: ["18191:8181"]
+    healthcheck:
+      test: curl -fs http://127.0.0.1:8181/v1/config
+      interval: 1s
+      retries: 60

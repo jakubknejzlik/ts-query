@@ -423,7 +423,7 @@ describe.each(servers)("$name", (server: Server) => {
         run: async (sql) => void sent.push(sql),
         runAndReadAll: async () => ({ getRowObjectsJson: () => [{ name: "lake", type: "iceberg", place: "lake" }] }),
       });
-      await expect(migrate(iceberg, main)).rejects.toThrow('"lake" is iceberg');
+      await expect(migrate(iceberg, main)).rejects.toThrow('"lake" is an Iceberg catalog');
       expect(sent).toEqual([]);
     });
   }

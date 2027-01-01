@@ -56,8 +56,8 @@ export const definitions = (sql: string): string[] =>
     .map((item) => item.trim())
     .filter(Boolean);
 
-const SPACE = String.raw`(?:\s|--[^\n]*(?:\n|$)|/\*(?:[^*]|\*(?!/))*\*/)`;
-const NAME = String.raw`"(?:[^"]|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60|\[[^\]]*\]|'(?:[^']|'')*'|[^\s"\x60'\[.;/-]+`;
+export const SPACE = String.raw`(?:\s|--[^\n]*(?:\n|$)|/\*(?:[^*]|\*(?!/))*\*/)`;
+export const NAME = String.raw`"(?:[^"]|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60|\[[^\]]*\]|'(?:[^']|'')*'|[^\s"\x60'\[.;/-]+`;
 const DROP_TABLE = new RegExp(
   `^${SPACE}*DROP${SPACE}+TABLE(?:${SPACE}+IF${SPACE}+EXISTS)?(?![\\w$])${SPACE}*(${NAME})(?:${SPACE}*\\.${SPACE}*(${NAME}))?`,
   "i"
