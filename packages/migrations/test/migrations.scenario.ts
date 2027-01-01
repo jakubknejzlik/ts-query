@@ -1,14 +1,15 @@
 import { readdirSync } from "node:fs";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Cond, L, Q, T } from "@jakub.knejzlik/ts-query";
-import { d1Server, mysqlServer, postgresServer, sqliteServer, type Connection, type Database, type Server } from "./databases.js";
+import { d1Server, duckdbServer, mysqlServer, postgresServer, sqliteServer, type Connection, type Database, type Server } from "./databases.js";
 import { migrations as example } from "./example/index.js";
 import { baseline, migrate, migration, render, verify, type Migration } from "../src/index.js";
 import { checksum } from "../src/migration.js";
+import { duckdb } from "../src/targets/duckdb.js";
 import { definitions } from "../src/targets/sqlite-common.js";
 
 // `npm test` needs nothing installed, `npm run test:databases` adds the servers from compose.yaml.
-const servers = [sqliteServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer()] : [])];
+const servers = [sqliteServer, duckdbServer, d1Server(), ...(process.env.DATABASES ? [postgresServer(), mysqlServer()] : [])];
 
 describe.each(servers)("$name", (server: Server) => {
   const { flavor } = server;
@@ -95,13 +96,13 @@ describe.each(servers)("$name", (server: Server) => {
     const a = tags("20260103090000_create_tags", "label");
     const b = tags("20260104090000_create_tags", "color");
     await expect(verify({ create, base: [...main, b], migrations: [...main, a, b] })).rejects.toThrow(
-      /only after main: {2}tags: \w+ `?color.*\n.*only from zero: {3}tags: \w+ `?label/
+      /only after main: {2}tags: \w+ [`"]?color.*\n.*only from zero: {3}tags: \w+ [`"]?label/
     );
   });
 
   const id = { primaryKey: true };
   const table = (columns: string) => `CREATE TABLE IF NOT EXISTS t (id INT PRIMARY KEY, ${columns})`;
-  const collation = { SQLite: "NOCASE", D1: "NOCASE", PostgreSQL: '"C"', MySQL: "utf8mb4_bin" }[server.name];
+  const collation = { SQLite: "NOCASE", D1: "NOCASE", PostgreSQL: '"C"', MySQL: "utf8mb4_bin", DuckDB: "NOCASE" }[server.name];
   const differences: Record<string, (first: boolean) => Migration["statements"][number]> = {
     default: (first) =>
       Q.createTable("t").ifNotExists().column("id", T.int32(), id).column("n", T.int32(), { default: L.number(first ? 1 : 2) }),
@@ -109,15 +110,22 @@ describe.each(servers)("$name", (server: Server) => {
       const created = Q.createTable("t").ifNotExists().column("id", T.int32(), id).column("n", T.int32());
       return first ? created.unique(["n"]) : created;
     },
-    "foreign key": (first) =>
-      Q.createTable("t")
+    "foreign key": (first) => {
+      // DuckDB has no names and no actions, so there the key itself is the difference.
+      if (server.name === "DuckDB") return table(`n INT${first ? " REFERENCES orders (id)" : ""}`);
+      return Q.createTable("t")
         .ifNotExists()
         .column("id", T.int32(), id)
-        .foreignKey(["id"], { table: "orders", columns: ["id"], name: "t_fk", ...(first && { onDelete: "CASCADE" }) }),
-    "automatic ID": (first) =>
-      Q.createTable("t").ifNotExists().column("id", T.int32(), { primaryKey: true, autoIncrement: first }),
+        .foreignKey(["id"], { table: "orders", columns: ["id"], name: "t_fk", ...(first && { onDelete: "CASCADE" }) });
+    },
+    // DuckDB has no automatic IDs.
+    ...(server.name !== "DuckDB" && {
+      "automatic ID": (first: boolean) =>
+        Q.createTable("t").ifNotExists().column("id", T.int32(), { primaryKey: true, autoIncrement: first }),
+    }),
     collation: (first) => table(`n VARCHAR(10)${first ? ` COLLATE ${collation}` : ""}`),
-    "generated column": (first) => table(`n INT GENERATED ALWAYS AS (id + ${first ? 1 : 2}) STORED`),
+    "generated column": (first) =>
+      table(`n INT GENERATED ALWAYS AS (id + ${first ? 1 : 2}) ${server.name === "DuckDB" ? "VIRTUAL" : "STORED"}`),
     check: (first) => table(`n INT, CONSTRAINT n_check CHECK (n > ${first ? 1 : 2})`),
   };
   it.each(Object.keys(differences))("verify sees a different %s", async (kind) => {
@@ -316,6 +324,103 @@ describe.each(servers)("$name", (server: Server) => {
     });
   }
 
+  if (server.name === "DuckDB") {
+    const index = Q.createIndex("customers_email").on("customers").column("email");
+    const indexed = migration("20260103090000_index_email", [index]);
+    const rename = Q.alterTable("customers").renameColumn("email", "contact");
+
+    it("changes a table with an index only without the index, in one migration", async () => {
+      await migrate(db, [...main, indexed]);
+      const refused = migration("20260104090000_rename_email", [rename]);
+      await expect(migrate(db, [...main, indexed, refused])).rejects.toThrow("entries that depend on it");
+      const renamed = migration("20260104090000_rename_email", [
+        Q.dropIndex("customers_email"),
+        rename,
+        Q.createIndex("customers_contact").on("customers").column("contact"),
+      ]);
+      await migrate(db, [...main, indexed, renamed]);
+      expect((await schema(db)).filter((row) => row.kind === "index")).toEqual([
+        { table: "customers", kind: "index", item: "CREATE INDEX customers_contact ON customers(contact);" },
+      ]);
+    });
+
+    it("needs a second migration for an index on rows that the first one updated", async () => {
+      await migrate(db, main);
+      await db.query("INSERT INTO customers VALUES (1, 'A@example.com')");
+      const update = Q.update("customers").set({ email: "a@example.com" });
+      const together = migration("20260103090000_lower_email", [update, index]);
+      await expect(migrate(db, [...main, together])).rejects.toThrow("outstanding updates");
+      expect(await db.query("SELECT email FROM customers")).toEqual([{ email: "A@example.com" }]);
+      const alone = migration("20260103080000_lower_email", [update]);
+      expect(await migrate(db, [...main, alone, indexed])).toEqual([alone.key, indexed.key]);
+    });
+
+    it("changes a column with several statements, all or none", async () => {
+      await migrate(db, main);
+      await db.query("INSERT INTO customers VALUES (2, '7')");
+      const alter = (key: string, ...definition: Parameters<ReturnType<typeof Q.alterTable>["alterColumn"]>) =>
+        migration(key, [Q.alterTable("customers").alterColumn(...definition)]);
+      const changed = alter("20260103090000_email", "email", T.int32(), { nullable: true, default: L.number(3) });
+      await migrate(db, [...main, changed]);
+      await db.query("INSERT INTO customers (id) VALUES (3)");
+      await db.query("INSERT INTO customers VALUES (4, NULL)");
+      expect(await db.query("SELECT email FROM customers ORDER BY id")).toEqual([{ email: 7 }, { email: 3 }, { email: null }]);
+
+      // The type changes before the NULL is found, so the rollback has to take it back.
+      const before = await schema(db);
+      const required = alter("20260104090000_email", "email", T.string(), { nullable: false });
+      await expect(migrate(db, [...main, changed, required])).rejects.toThrow("NOT NULL constraint failed");
+      expect(await schema(db)).toEqual(before);
+      expect(await ledger(db)).toEqual([...main, changed].map((m) => m.key));
+    });
+
+    it("waits for a run on another connection, also when that one fails", async () => {
+      const other = await database.connect();
+      const events: string[] = [];
+      const first = db.exclusively(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        events.push("first");
+        throw new Error("first failed");
+      });
+      const second = other.exclusively(async () => events.push("second"));
+      await expect(first).rejects.toThrow("first failed");
+      await second;
+      expect(events).toEqual(["first", "second"]);
+    });
+
+    it("verify sees a different view and sequence", async () => {
+      const objects = (key: string, n: number) =>
+        migration(key, [
+          `CREATE VIEW IF NOT EXISTS v AS SELECT ${n} AS n`,
+          `CREATE SEQUENCE IF NOT EXISTS s START ${n}`,
+        ]);
+      const a = objects("20260103090000_objects", 1);
+      const b = objects("20260104090000_objects", 2);
+      await expect(verify({ create, base: [...main, b], migrations: [...main, a, b] })).rejects.toThrow(
+        /after main: {2}s: sequence[^]*after main: {2}v: view/
+      );
+    });
+
+    it("keeps the ledger of an attached database in that database", async () => {
+      await db.query("ATTACH ':memory:' AS other");
+      await db.query("USE other");
+      await migrate(db, main);
+      expect(await tables(db)).toEqual(["customers", "orders"]);
+      await db.query("USE test");
+      expect(await tables(db)).toEqual([]);
+    });
+
+    it("refuses a catalog that is not a DuckDB database before any change", async () => {
+      const sent: string[] = [];
+      const iceberg = duckdb({
+        run: async (sql) => void sent.push(sql),
+        runAndReadAll: async () => ({ getRowObjectsJson: () => [{ name: "lake", type: "iceberg", place: "lake" }] }),
+      });
+      await expect(migrate(iceberg, main)).rejects.toThrow('"lake" is iceberg');
+      expect(sent).toEqual([]);
+    });
+  }
+
   if (server.name === "SQLite" || server.name === "D1")
     describe("table rebuild", () => {
       const parent = (onDelete: string) =>
@@ -445,7 +550,7 @@ describe.each(servers)("$name", (server: Server) => {
       });
     });
 
-  // SQLite and D1 have to rebuild the table instead.
+  // SQLite and D1 have to rebuild the table instead. DuckDB is tested above, because it has no automatic IDs.
   describe.runIf(server.name === "PostgreSQL" || server.name === "MySQL")("a changed column", () => {
     const create = migration("20260101090000_create_notes", [
       Q.createTable("notes")
@@ -516,6 +621,7 @@ describe("definitions", () => {
         .column("email", T.string(), { nullable: false }),
       addColumn: Q.alterTable("customers").addColumn("points", T.int32(), { nullable: false, default: L.number(0) }),
       dropTable: Q.dropTable("customers"),
+      truncateTable: Q.truncateTable("customers"),
       createIndex: Q.createIndex("customers_email").on("customers").column("email").unique(),
       insert: Q.insert("customers").values([{ id: 1, email: "a@example.com" }]),
       update: Q.update("customers").set({ points: 1 }).where(Cond.equal("id", 1)),
@@ -565,6 +671,7 @@ describe("definitions", () => {
         "keysAndTypes": "3ab89a9493c10fc3",
         "partialIndex": "94a7fc3b67dd5fe5",
         "renameColumn": "6c2e8fac2aee0816",
+        "truncateTable": "15f7c71e46437a69",
         "update": "4daca1553dfcb441",
       }
     `);

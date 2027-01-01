@@ -75,6 +75,7 @@ const query = Q.deserialize(body.query, {
     "create_table",
     "alter_table",
     "drop_table",
+    "truncate_table",
     "create_index",
     "drop_index",
   ],
@@ -129,7 +130,8 @@ Pages follow the primary key. A table without one has to be sorted by its column
 ## Structure
 
 - **Every form shows the ts-query statement** before it is sent. Dropping or emptying a table asks for its name first.
-- **_Empty table_ deletes all rows and keeps the table** _(since version 0.3.0)_. It sends `Q.delete()` without a condition, not a `TRUNCATE`, because `DELETE` gives the same result in every database: automatic IDs continue, and foreign keys apply, so `ON DELETE CASCADE` deletes rows of other tables too. Emptying a very large table can take long. The API must allow `DeleteMutation`.
+- **_Empty table_ deletes all rows and keeps the table** _(since version 0.3.0)_. It sends `Q.delete()` without a condition, because that gives the same result in every database: automatic IDs continue, and foreign keys apply, so `ON DELETE CASCADE` deletes rows of other tables too. The API must allow `DeleteMutation`.
+- **_Faster, for large tables_ in that dialog sends `Q.truncateTable()`** _(since version 0.5.0, needs ts-query 0.20, also in the API)_. It takes a moment even with millions of rows, but automatic IDs start from 1 again, `ON DELETE` actions and row delete triggers do not run, and PostgreSQL and MySQL refuse a table that another table references. Studio offers it when `dialect` is PostgreSQL, MySQL or DuckDB. The API must allow `truncate_table`.
 - **SQLite takes a foreign key only with a new column or a new table**, and cannot drop one. DuckDB takes it only with a new table. With `dialect` set, Studio says so in place of the button.
 - **New names use letters, digits and `_`.**
 - **Studio does not change the type of a column or rename a table.** To change a column in PostgreSQL or MySQL, use `alterColumn` of ts-query 0.18 in a migration.
