@@ -304,7 +304,8 @@ requests, which always need `allowedNodes`.
   since version 0.17: `Q.null()`, `Q.update('users').set({ nickname: null })` and an empty
   `Cond.in` or `Cond.notIn`. Earlier versions reject these and accept only `Q.value(null)`.
 - `functions`: allowed function names, in any letter case. `[]` allows none. It cannot see
-  functions inside raw SQL, so combine it with `allowRaw: false`.
+  functions inside raw SQL, so combine it with `allowRaw: false`. It also applies to generated
+  columns.
 - `maxDepth`: how deep queries can be nested. The root is 0, and each subquery, union part
   or source query adds 1.
 - `allowedNodes`: allowed kinds of queries, at every level. `[]` allows none. The kinds are
@@ -314,10 +315,10 @@ requests, which always need `allowedNodes`.
 
 The schema kinds are exported as `schemaNodeKinds`: `create_table`, `drop_table`,
 `truncate_table`, `alter_table`, `create_index`, `drop_index`, `show_schemas`, `show_tables`,
-`describe_table`, `show_columns`, `show_primary_key`, `show_indexes`, `show_foreign_keys`,
-`show_collations` and `show_checks`.
+`describe_table`, `show_columns`, `show_primary_key`, `show_indexes`, `show_foreign_keys`, `show_collations`,
+`show_checks`, `show_generated_columns` and `show_table_options`.
 The index kinds, `show_primary_key`, `show_foreign_keys` and `show_collations` are available since version 0.17,
-`truncate_table` and `show_checks` since version 0.20.
+`truncate_table`, `show_checks`, `show_generated_columns` and `show_table_options` since version 0.20.
 
 ### Error codes
 

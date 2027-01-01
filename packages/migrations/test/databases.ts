@@ -110,7 +110,7 @@ export function d1Server(): Server {
 
 const databaseName = () => `m_${randomUUID().replaceAll("-", "")}`;
 
-export function postgresServer(url = "postgres://postgres:migrations@127.0.0.1:55433"): Server {
+export function postgresServer(url = "postgres://postgres:migrations@127.0.0.1:15433"): Server {
   const admin = new pg.Pool({ connectionString: `${url}/postgres` });
   return {
     name: "PostgreSQL",
@@ -138,7 +138,7 @@ export function postgresServer(url = "postgres://postgres:migrations@127.0.0.1:5
   };
 }
 
-export function mysqlServer(options = { host: "127.0.0.1", port: 53307, user: "root", password: "migrations" }): Server {
+export function mysqlServer(options = { host: "127.0.0.1", port: 13307, user: "root", password: "migrations" }): Server {
   const admin = mysql2.createPool(options);
   return {
     name: "MySQL",

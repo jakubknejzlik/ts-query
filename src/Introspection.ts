@@ -415,20 +415,32 @@ export class ShowForeignKeys extends TableIntrospection {
  * it there: one row per top-level item of the definition, with its words separated
  * by single or repeated spaces. Comments and nested parentheses are left out, and
  * quoted text becomes one "word", so none of them can be mistaken for a COLLATE.
+ *
+ * With `expressions` it also keeps the text of the parentheses after AS, which only a
+ * generated column has at this level. `state` is 1 inside them and 2 after them.
  */
 function sqliteDefinitions(
   master: string,
   name: string,
-  /** Replaces whitespace inside quoted text. */
-  space = "'_'"
+  {
+    space = "'_'",
+    expressions = false,
+  }: {
+    /** Replaces whitespace inside quoted text. */
+    space?: string;
+    expressions?: boolean;
+  } = {}
 ): string {
   const c = "SUBSTR(rest, 1, 1)";
   const pair = "SUBSTR(rest, 1, 2)";
   const comment = `${pair} IN ('--', '/*')`;
+  const extra = (sql: string) => (expressions ? sql : "");
   // `quote` is the character that ends the current quoted text or comment.
   return (
-    "WITH RECURSIVE scan(rest, quote, depth, position, item) AS (" +
-    `SELECT sql, '', 0, 0, '' FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
+    `WITH RECURSIVE scan(rest, quote, depth, position, item${extra(
+      ", state, expression"
+    )}) AS (` +
+    `SELECT sql, '', 0, 0, ''${extra(", 0, ''")} FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
     "UNION ALL SELECT " +
     `SUBSTR(rest, CASE WHEN (quote = '' AND ${comment}) OR (quote = '*' AND ${pair} = '*/') THEN 3 ELSE 2 END), ` +
     `CASE WHEN quote = '' THEN CASE WHEN ${pair} = '--' THEN CHAR(10) WHEN ${pair} = '/*' THEN '*' WHEN ${c} IN ('''', '"', '\`') THEN ${c} WHEN ${c} = '[' THEN ']' ELSE '' END ` +
@@ -442,8 +454,20 @@ function sqliteDefinitions(
     `WHEN quote = ${c} THEN item || '" ' ` +
     `WHEN quote <> '' THEN item || CASE WHEN ${c} <= ' ' THEN ${space} ELSE ${c} END ` +
     `WHEN ${c} <= ' ' OR ${c} = '(' THEN item || ' ' ELSE item || ${c} END ` +
+    extra(
+      `, CASE WHEN quote <> '' THEN state WHEN depth = 1 AND ${c} = ',' THEN 0 ` +
+        `WHEN depth = 1 AND ${c} = '(' AND state = 0 AND UPPER(RTRIM(item)) LIKE '% AS' THEN 1 ` +
+        `WHEN depth = 2 AND ${c} = ')' AND state = 1 THEN 2 ELSE state END, ` +
+        `CASE WHEN quote = '' AND depth = 1 AND ${c} = ',' THEN '' ` +
+        `WHEN state <> 1 OR (quote = '' AND depth = 2 AND ${c} = ')') THEN expression ` +
+        `ELSE expression || SUBSTR(rest, 1, CASE WHEN (quote = '' AND ${comment}) OR (quote = '*' AND ${pair} = '*/') THEN 2 ELSE 1 END) END `
+    ) +
     `FROM scan WHERE rest <> '' AND NOT (quote = '' AND depth = 1 AND ${c} = ')')), ` +
-    `definitions(position, item) AS (SELECT position, ' ' || item || ' ' FROM scan WHERE quote = '' AND depth = 1 AND ${c} IN (',', ')')), ` +
+    `definitions(position, item${extra(
+      ", state, expression"
+    )}) AS (SELECT position, ' ' || item || ' '${extra(
+      ", state, expression"
+    )} FROM scan WHERE quote = '' AND depth = 1 AND ${c} IN (',', ')')), ` +
     // The text after COLLATE; NULL when the item has none.
     "collations(position, rest) AS (SELECT position, LTRIM(SUBSTR(item, NULLIF(INSTR(UPPER(item), ' COLLATE '), 0) + 9)) FROM definitions) "
   );
@@ -582,7 +606,7 @@ export class ShowChecks extends TableIntrospection {
           sqliteDefinitions(
             flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
             flavor.escapeValue(name),
-            "CHAR(1)"
+            { space: "CHAR(1)" }
           ) +
           ", stops(start, rest, head, size) AS (" +
           `SELECT depth = 1, rest, RTRIM(' ' || item), LENGTH(rest) - LEAD(LENGTH(rest)) OVER (ORDER BY LENGTH(rest) DESC) - 1 FROM scan WHERE quote = '' AND ((depth = 1 AND ${c} = '(') OR (depth = 2 AND ${c} = ')'))), ` +
@@ -604,5 +628,124 @@ export class ShowChecks extends TableIntrospection {
     if (node.type !== OperationType.SHOW_CHECKS)
       invalidDdl("Expected ShowChecks");
     return new ShowChecks(node.tableName);
+  }
+}
+/** One row per generated column, with the expression text that the database keeps. */
+export class ShowGeneratedColumns extends TableIntrospection {
+  clone(): ShowGeneratedColumns {
+    return new ShowGeneratedColumns(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_GENERATED_COLUMNS;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_GENERATED_COLUMNS,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_generated_columns");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT column_name, 'virtual' AS storage, generation_expression AS expression FROM information_schema.columns WHERE is_generated = 'ALWAYS' AND table_catalog = current_database() AND table_schema = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
+        );
+      case "postgres":
+        return (
+          "SELECT a.attname AS column_name, CASE a.attgenerated WHEN 's' THEN 'stored' ELSE 'virtual' END AS storage, pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS expression " +
+          "FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum " +
+          "WHERE a.attgenerated <> '' AND NOT a.attisdropped AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
+        );
+      case "mysql":
+        // MySQL reports every UTF-8 byte of the expression as one character, so the
+        // characters are turned back into bytes: 00E9 in UTF-16 is the byte E9. Its
+        // latin1 cannot do that. Text that is not such bytes stays as it is.
+        // It also returns the expression with its quotes and backslashes escaped.
+        // Codes, because the meaning of a backslash in a literal depends on sql_mode.
+        return (
+          "SELECT column_name AS column_name, CASE WHEN extra LIKE '%STORED GENERATED%' THEN 'stored' ELSE 'virtual' END AS storage, " +
+          "REPLACE(REPLACE(REPLACE(COALESCE(CASE WHEN HEX(CONVERT(generation_expression USING utf16)) REGEXP '^(00..)*$' THEN CONVERT(UNHEX(REGEXP_REPLACE(HEX(CONVERT(generation_expression USING utf16)), '00(..)', '$1')) USING utf8mb4) END, generation_expression), CONCAT(CHAR(92 USING utf8mb4), CHAR(92 USING utf8mb4)), CHAR(1 USING utf8mb4)), CONCAT(CHAR(92 USING utf8mb4), CHAR(39 USING utf8mb4)), CHAR(39 USING utf8mb4)), CHAR(1 USING utf8mb4), CHAR(92 USING utf8mb4)) AS expression " +
+          "FROM information_schema.columns WHERE generation_expression <> '' AND table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
+        );
+      case "sqlite": {
+        // Definitions and table_xinfo list columns in the same order.
+        const table = flavor.escapeValue(name);
+        return (
+          sqliteDefinitions(
+            flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
+            table,
+            { expressions: true }
+          ) +
+          "SELECT x.name AS column_name, CASE x.hidden WHEN 3 THEN 'stored' ELSE 'virtual' END AS storage, " +
+          "CASE WHEN d.state = 2 THEN TRIM(d.expression, ' ' || CHAR(9) || CHAR(10) || CHAR(13)) END AS expression " +
+          `FROM pragma_table_xinfo(${table}, ${flavor.escapeValue(
+            schema ?? "main"
+          )}) x LEFT JOIN definitions d ON d.position = x.cid WHERE x.hidden IN (2, 3) ORDER BY x.cid`
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_generated_columns");
+    }
+  }
+  static fromJSON(node: any): ShowGeneratedColumns {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_GENERATED_COLUMNS)
+      invalidDdl("Expected ShowGeneratedColumns");
+    return new ShowGeneratedColumns(node.tableName);
+  }
+}
+/** One row with the table's own options; no row when the table does not exist. */
+export class ShowTableOptions extends TableIntrospection {
+  clone(): ShowTableOptions {
+    return new ShowTableOptions(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_TABLE_OPTIONS;
+  }
+  toJSON() {
+    return {
+      type: OperationType.SHOW_TABLE_OPTIONS,
+      tableName: this.getTableName(),
+    };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    requireCapability(flavor, "show_table_options");
+    const parts = this.getTableName().split(".");
+    const name = flavor.escapeValue(parts.pop()!);
+    const schema = parts.pop() ?? "main";
+    return (
+      // Given a table instead of an index, index_info answers only for WITHOUT
+      // ROWID. Unlike table_list, it does not need SQLite 3.37.
+      `SELECT m.name AS table_name, EXISTS (SELECT 1 FROM pragma_index_info(m.name, ${flavor.escapeValue(
+        schema
+      )})) AS without_rowid ` +
+      `FROM ${flavor.escapeColumn(
+        `${schema}.sqlite_master`
+      )} m WHERE m.type = 'table' AND m.name = ${name} COLLATE NOCASE`
+    );
+  }
+  static fromJSON(node: any): ShowTableOptions {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_TABLE_OPTIONS)
+      invalidDdl("Expected ShowTableOptions");
+    return new ShowTableOptions(node.tableName);
   }
 }

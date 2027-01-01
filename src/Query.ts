@@ -18,6 +18,8 @@ import {
   ShowForeignKeys,
   ShowChecks,
   ShowCollations,
+  ShowGeneratedColumns,
+  ShowTableOptions,
 } from "./Introspection";
 import { DuckDBFlavor } from "./flavors/duckdb";
 import { isSchemaNodeKind } from "./schema-validation";
@@ -719,6 +721,10 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return ShowCollations.fromJSON(parsed);
       case OperationType.SHOW_CHECKS:
         return ShowChecks.fromJSON(parsed);
+      case OperationType.SHOW_GENERATED_COLUMNS:
+        return ShowGeneratedColumns.fromJSON(parsed);
+      case OperationType.SHOW_TABLE_OPTIONS:
+        return ShowTableOptions.fromJSON(parsed);
       case OperationType.SELECT:
         return SelectQuery.fromJSON(parsed);
       case OperationType.DELETE:
@@ -790,8 +796,10 @@ const values = (data: Record<string, any>[]): SelectQuery => {
 };
 
 export const Query = {
-  createTable: (name: string, options?: { ifNotExists?: boolean }) =>
-    new CreateTable(name, options),
+  createTable: (
+    name: string,
+    options?: { ifNotExists?: boolean; withoutRowid?: boolean }
+  ) => new CreateTable(name, options),
   dropTable: (name: string, options?: { ifExists?: boolean }) =>
     new DropTable(name, options),
   /** Deletes all rows and restarts automatic IDs. Not supported on SQLite. */
@@ -811,6 +819,8 @@ export const Query = {
   showForeignKeys: (name: string) => new ShowForeignKeys(name),
   showCollations: (name: string) => new ShowCollations(name),
   showChecks: (name: string) => new ShowChecks(name),
+  showGeneratedColumns: (name: string) => new ShowGeneratedColumns(name),
+  showTableOptions: (name: string) => new ShowTableOptions(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),
   select: () => {
     return new SelectQuery();

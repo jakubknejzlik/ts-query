@@ -77,6 +77,8 @@ export enum MetadataOperationType {
   SHOW_FOREIGN_KEYS = "show_foreign_keys",
   SHOW_COLLATIONS = "show_collations",
   SHOW_CHECKS = "show_checks",
+  SHOW_GENERATED_COLUMNS = "show_generated_columns",
+  SHOW_TABLE_OPTIONS = "show_table_options",
 }
 export enum OperationType {
   SELECT = "SelectQuery",
@@ -100,6 +102,8 @@ export enum OperationType {
   SHOW_FOREIGN_KEYS = "show_foreign_keys",
   SHOW_COLLATIONS = "show_collations",
   SHOW_CHECKS = "show_checks",
+  SHOW_GENERATED_COLUMNS = "show_generated_columns",
+  SHOW_TABLE_OPTIONS = "show_table_options",
 }
 
 export interface IMetadata {

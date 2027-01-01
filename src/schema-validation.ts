@@ -10,10 +10,12 @@ import {
   hasDuplicateNames,
   indexColumn,
   invalidDdl,
+  requireNoWriteToGenerated,
   requireNullableForSetNull,
 } from "./ddl-types";
 
 import { checkColumns, ddlConditionSQL } from "./ddl-condition";
+import { generatedColumnReferences } from "./generated-column";
 
 export const schemaNodeKinds = Object.freeze([
   "create_table",
@@ -31,6 +33,8 @@ export const schemaNodeKinds = Object.freeze([
   "show_foreign_keys",
   "show_collations",
   "show_checks",
+  "show_generated_columns",
+  "show_table_options",
 ] as const);
 export type SchemaNodeKind = (typeof schemaNodeKinds)[number];
 export function isSchemaNodeKind(kind: unknown): kind is SchemaNodeKind {
@@ -47,6 +51,23 @@ export function validateColumn(value: any): void {
 function isNonNull(options: any): boolean {
   return options.nullable === false || options.primaryKey === true;
 }
+function referencedColumns({ options }: any): string[] {
+  return options.generated === undefined
+    ? []
+    : generatedColumnReferences(options.generated.as);
+}
+/** PostgreSQL refuses other generated columns, MySQL those defined later. */
+function validateGeneratedColumns(columns: any[]): void {
+  columns.forEach((column, i) => {
+    for (const name of referencedColumns(column)) {
+      const source = columns.slice(0, i).find((c) => c.name === name);
+      if (!source)
+        invalidDdl(`A generated column needs ${name} to be defined before it`);
+      if (source.options.generated)
+        invalidDdl(`A generated column cannot use generated column ${name}`);
+    }
+  });
+}
 function validateForeignKey(value: any): void {
   ddlObject(value, ["columns", "references"]);
   foreignKeyDefinition(value.columns, value.references);
@@ -56,11 +77,17 @@ export function validateAction(value: any): void {
     case "addColumn":
       ddlObject(value, ["kind", "column", "references", "check"]);
       validateColumn(value.column);
+      if (referencedColumns(value.column).includes(value.column.name))
+        invalidDdl("A generated column cannot use itself");
       if (value.references !== undefined) {
         columnReference(value.references);
         requireNullableForSetNull(
           value.references,
           isNonNull(value.column.options)
+        );
+        requireNoWriteToGenerated(
+          value.references,
+          !!value.column.options.generated
         );
       }
       if (value.check !== undefined) checkColumns(value.check);
@@ -142,6 +169,10 @@ function validateTableConstraints(node: any): void {
           (c) => isNonNull(c.options) || node.primaryKey?.includes(c.name)
         )
       );
+      requireNoWriteToGenerated(
+        key.references,
+        columns.some((c) => !!c.options.generated)
+      );
       if (key.references.name !== undefined) names.push(key.references.name);
     });
   }
@@ -170,6 +201,7 @@ export function validateSchemaNode(node: any): void {
         "unique",
         "foreignKeys",
         "checks",
+        "withoutRowid",
       ]);
       ddlIdentifier(node.tableName, true);
       booleanFlag(node.ifNotExists);
@@ -180,7 +212,17 @@ export function validateSchemaNode(node: any): void {
         invalidDdl("Duplicate column name");
       if (node.columns.filter((c) => c.options.primaryKey).length > 1)
         invalidDdl("Use primaryKey([...]) for a multi-column primary key");
+      validateGeneratedColumns(node.columns);
       validateTableConstraints(node);
+      if (node.withoutRowid !== undefined) {
+        // Absent when unused, so false is never written.
+        if (node.withoutRowid !== true)
+          invalidDdl("withoutRowid must be true or absent");
+        if (!node.primaryKey && !node.columns.some((c) => c.options.primaryKey))
+          invalidDdl("WITHOUT ROWID requires a primary key");
+        if (node.columns.some((c) => c.options.autoIncrement))
+          invalidDdl("WITHOUT ROWID cannot be combined with autoIncrement");
+      }
       break;
     case "drop_table":
       ddlObject(node, ["v", "type", "tableName", "ifExists"]);
@@ -241,6 +283,8 @@ export function validateSchemaNode(node: any): void {
     case "show_foreign_keys":
     case "show_collations":
     case "show_checks":
+    case "show_generated_columns":
+    case "show_table_options":
       ddlObject(node, ["v", "type", "tableName"]);
       ddlIdentifier(node.tableName, true);
       break;

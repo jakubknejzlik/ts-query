@@ -31,8 +31,8 @@ Schema builders are checked. The matrix shows what ts-query supports, which can 
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
 `showForeignKeys`, `showCollations`, string lengths, collations, automatic IDs, unique
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
-available since version 0.17, `alterColumn` since version 0.18, `truncateTable` and checks
-since version 0.20.
+available since version 0.17, `alterColumn` since version 0.18, `truncateTable`, checks, generated
+columns, `WITHOUT ROWID`, `showGeneratedColumns` and `showTableOptions` since version 0.20.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
@@ -48,6 +48,8 @@ since version 0.20.
 | Add a primary key column                  | No                  | All except json | No                                        | All except `string` without length, `json` | No         |
 | Automatic IDs (`autoIncrement`)           | No                  | `int32`, `int64` | `int32`, `int64`; not on an added column | `int32`, `int64`                          | No         |
 | Column `collation`                        | Yes, except case-insensitive keys | Yes; case-insensitive needs setup | Yes; ignores case only in A–Z | Yes                     | No         |
+| [Generated columns](?path=/docs/8-schema-and-indexes--docs#generated-columns) | Virtual, only in `createTable` | Stored; virtual from version 18 | Yes; adding one only virtual | Yes | No |
+| `WITHOUT ROWID` table                     | No                  | No              | Yes                                       | No                                        | No         |
 | `CREATE [UNIQUE] INDEX`, `DROP INDEX`     | Yes                 | Yes             | Yes                                       | Yes; drop requires the table              | No         |
 | `DESC` index column                       | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `IF [NOT] EXISTS` on indexes              | Yes                 | Yes             | Yes                                       | No                                        | No         |
@@ -64,6 +66,8 @@ since version 0.20.
 | `showForeignKeys`                         | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `showCollations`                          | No                  | Yes             | Yes                                       | Yes                                       | No         |
 | `showChecks`                              | Yes                 | Yes             | Yes                                       | Yes, from 8.0.16                          | No         |
+| `showGeneratedColumns`                    | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| `showTableOptions`                        | No                  | No              | Yes                                       | No                                        | No         |
 | `showSchemas`                             | Yes                 | Yes             | No                                        | No                                        | No         |
 | `showTables`, `showColumns`, `describeTable` | Yes               | Yes             | Yes                                       | Yes                                       | No         |
 
@@ -135,6 +139,7 @@ network resources. Always deserialize untrusted queries for DuckDB with
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
 - Introspection for Timestream, and `showSchemas` for SQLite and MySQL
+- Lowercase, trim and JSON fields in generated columns, and changing one with `alterColumn`
 - Raw types, expression defaults, and exact defaults for very large numbers
 
 ## How support is tested
@@ -142,7 +147,7 @@ network resources. Always deserialize untrusted queries for DuckDB with
 SQL for every flavor is covered by unit tests. Schema SQL also runs against in-memory
 DuckDB and PostgreSQL, and index, key, foreign key, check and introspection SQL against SQLite.
 The tests of ts-query itself do not run on a
-MySQL server; the tests of ts-query Studio, which also cover `Fn` functions and checks, and of the migrations
+MySQL server; the tests of ts-query Studio, which also cover `Fn` functions, checks and generated columns, and of the migrations
 package do.
 
 Database references:
@@ -171,23 +176,26 @@ Database references:
 
 If you send serialized queries between services:
 
-- Upgrade the services that run the queries before the clients that send `truncateTable` or use
-  checks. Earlier versions reject them.
+- Upgrade the services that run the queries before the clients that send `truncateTable`, checks,
+  generated columns, `WITHOUT ROWID` or the new introspection. Earlier versions reject them.
 - `Q.deserialize` accepts `truncateTable` only when `allowedNodes` contains `truncate_table`. If you
   pass all `schemaNodeKinds` there, clients can now send it.
-- If `allowedNodes` contains `alter_table`, clients can now add and drop checks too. On PostgreSQL
+- If `allowedNodes` contains `create_table` or `alter_table`, clients can now add checks and generated
+  columns. The `functions` allowlist applies to the expressions of generated columns.
+- If `allowedNodes` contains `alter_table`, clients can now drop checks too. On PostgreSQL
   `dropCheck` can drop any constraint of the table. Check `query.getAction().kind` if they may only
   make some of the changes.
 
 These changes affect TypeScript types only:
 
-- `MetadataOperationType`, `SchemaNodeKind` and `DdlOperation` have the new member
-  `truncate_table`, and `Q.deserialize` can return a `TruncateTable`. Handle it in exhaustive
-  `switch` statements.
-- `AlterTableAction` has the new kinds `addCheck` and `dropCheck`, `MetadataOperationType` has
-  `show_checks`, and `DdlOperation`, `IntrospectionOperation`, `TableConstraintName` and
-  `SchemaNodeKind` have new members. Handle them in exhaustive `switch` statements.
-- `FlavorCapabilities` has the new required members `checkNames` and `addColumnCheck`. Add them to
+- `MetadataOperationType` and `SchemaNodeKind` have the new members `truncate_table`, `show_checks`,
+  `show_generated_columns` and `show_table_options`. `AlterTableAction` has the new kinds `addCheck`
+  and `dropCheck`. `DdlOperation`, `IntrospectionOperation`, `TableConstraintName` and
+  `ColumnOptionName` have new members too. Handle them in exhaustive `switch` statements.
+- `Q.deserialize` can return a `TruncateTable`, `ShowChecks`, `ShowGeneratedColumns` or
+  `ShowTableOptions`.
+- `FlavorCapabilities` has the new required members `checkNames`, `addColumnCheck`, `generatedColumns`
+  and `withoutRowid`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
 
 ### 0.19.0
