@@ -31,13 +31,15 @@ Schema builders are checked. The matrix shows what ts-query supports, which can 
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
 `showForeignKeys`, `showCollations`, string lengths, collations, automatic IDs, unique
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
-available since version 0.17, `alterColumn` since version 0.18, checks since version 0.20.
+available since version 0.17, `alterColumn` since version 0.18, `truncateTable` and checks
+since version 0.20.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
 | `CREATE TABLE`, `DROP TABLE`              | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| Empty a table (`truncateTable`)           | Yes                 | Yes             | No; use `Q.delete`                        | Yes                                       | No         |
 | Add, drop, rename column                  | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
-| Change a column (`alterColumn`)           | No                  | Yes             | No                                        | Yes                                       | No         |
+| Change a column (`alterColumn`)           | Yes, with `toSQLStatements` since 0.20 | Yes             | No                                        | Yes                                       | No         |
 | `IF [NOT] EXISTS` on create or drop table | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `ALTER TABLE IF EXISTS`                   | Yes                 | Yes             | No                                        | No                                        | No         |
 | Nullable                                  | Yes                 | Yes             | Yes; adding `NOT NULL` needs a non-null default | Yes                                       | No         |
@@ -127,7 +129,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
 - Names for primary keys and unique constraints, and adding or dropping them on an existing
   table
 - Functions in checks, and checks that the database does not enforce (`NOT ENFORCED`, `NOT VALID`)
-- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
+- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys
+- Rebuilding a SQLite table outside [migrations](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1)
 - Other collations and creating the PostgreSQL one
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
@@ -164,16 +167,23 @@ Database references:
 
 ### 0.20.0
 
+`alterColumn` works on DuckDB through the new method `toSQLStatements`. `toSQL` still throws there.
+
 If you send serialized queries between services:
 
-- Upgrade the services that run the queries before the clients that use checks. Older versions reject
-  them.
+- Upgrade the services that run the queries before the clients that send `truncateTable` or use
+  checks. Earlier versions reject them.
+- `Q.deserialize` accepts `truncateTable` only when `allowedNodes` contains `truncate_table`. If you
+  pass all `schemaNodeKinds` there, clients can now send it.
 - If `allowedNodes` contains `alter_table`, clients can now add and drop checks too. On PostgreSQL
   `dropCheck` can drop any constraint of the table. Check `query.getAction().kind` if they may only
   make some of the changes.
 
 These changes affect TypeScript types only:
 
+- `MetadataOperationType`, `SchemaNodeKind` and `DdlOperation` have the new member
+  `truncate_table`, and `Q.deserialize` can return a `TruncateTable`. Handle it in exhaustive
+  `switch` statements.
 - `AlterTableAction` has the new kinds `addCheck` and `dropCheck`, `MetadataOperationType` has
   `show_checks`, and `DdlOperation`, `IntrospectionOperation`, `TableConstraintName` and
   `SchemaNodeKind` have new members. Handle them in exhaustive `switch` statements.

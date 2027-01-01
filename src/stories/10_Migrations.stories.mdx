@@ -5,9 +5,9 @@ import { Meta } from "@storybook/addon-docs";
 # Migrations
 
 `@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
-It works with Cloudflare D1, SQLite, PostgreSQL and MySQL, and is tested on all four.
+It works with Cloudflare D1, SQLite, PostgreSQL, MySQL and DuckDB, and is tested on all five.
 
-_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer._
+_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB is supported since version 0.2.0._
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
@@ -61,6 +61,7 @@ await migrate(d1(env.DB), migrations);
 | SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite`, with a [`timeout`](#two-runs-at-the-same-time) |
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
 | MySQL | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
+| DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
 
@@ -125,6 +126,7 @@ The check fails when a migration from `base` was edited, when a new migration fa
 | SQLite, D1 | Everything in the text of tables, indexes, views and triggers | |
 | PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Tables outside the current schema, views, triggers, functions, types, sequences, definitions of custom collations |
 | MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
+| DuckDB | Everything in the text of tables, indexes, views and sequences | Objects outside the current schema, types, macros |
 
 Use the same database engine and version as production.
 
@@ -147,6 +149,7 @@ The check compares the schema, not the data. Two migrations that change the same
 | --- | --- | --- |
 | PostgreSQL | One transaction, schema changes included | Nothing stays. Fix and run again |
 | SQLite | One transaction, schema changes included | Nothing stays. Fix and run again |
+| DuckDB | One transaction, schema changes included | Nothing stays. Fix and run again |
 | D1 | One `batch()`, because D1 [refuses `BEGIN` and `COMMIT`](https://developers.cloudflare.com/d1/worker-api/d1-database/) | Nothing stays. Fix and run again |
 | MySQL, data only | One transaction | Nothing stays. Fix and run again |
 | MySQL, schema change | Not possible, see below | Depends on the kind of failure |
@@ -167,30 +170,59 @@ A single schema change is [atomic](https://docs.oracle.com/cd/E17952_01/mysql-8.
 
 If the connection is lost in between, the row stays and every further run stops. A person looks whether the change is in the database, and then either fills in `applied_at`, or deletes the row to run the migration again.
 
+### DuckDB
+
+_Since version 0.2.0._
+
+```ts
+import { DuckDBInstance } from "@duckdb/node-api";
+import { duckdb } from "@jakub.knejzlik/ts-query-migrations/duckdb";
+
+const instance = await DuckDBInstance.create("data.db");
+await migrate(duckdb(await instance.connect()), migrations);
+```
+
+DuckDB refuses some changes that other databases accept. Nothing stays after such a failure:
+
+- **A table with an index, or one that a foreign key refers to, cannot be changed**, except for adding a column that allows NULL and changing a default. Drop the index, change the table and create the index again in the same migration. A foreign key can only be removed by creating the table that contains it again.
+- **An index cannot be created on rows that the same migration has updated.** The same goes for `SET NOT NULL`. Put the update in its own migration with an earlier key.
+- **`alterColumn` needs ts-query 0.20 or newer**, and cannot change a column in a primary key, unique constraint or `CHECK`. It runs as [several statements](?path=/docs/8-schema-and-indexes--docs#change-a-column) in the transaction of the migration.
+- `addForeignKey` and `dropForeignKey` are [not available](?path=/docs/9-database-support--docs).
+
+The ledger is in the current database and schema. To migrate an attached DuckDB database, run `USE` on the connection first. **Other attached catalogs, such as Apache Iceberg or DuckLake, are refused.** Iceberg has no primary keys, and it is not verified that it can commit a schema change together with the ledger row.
+
 ### Two runs at the same time
 
-PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
+PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). On DuckDB, runs in one process wait for each other, and a second process cannot open the file while the first one has it open for writing. SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
 
 `node:sqlite` does not wait for another process by default and fails with `database is locked`. Open the database with a timeout: `new DatabaseSync(file, { timeout: 5000 })`.
 
 ## Rebuilding a table on SQLite and D1
 
-SQLite cannot change the type or the constraints of a column. The table has to be created again and the rows copied. **If another table refers to it with `ON DELETE CASCADE` or `SET NULL`, dropping the old table deletes those rows or clears their references, and the migration succeeds.** Switching foreign key checks off does not prevent it on D1. Details are in [issue 53](https://github.com/jakubknejzlik/ts-query/issues/53).
-
-Until ts-query can refuse such a rebuild on its own, start the migration with this guard and replace `customers`:
+SQLite cannot change a column or the foreign keys of an existing table. The table has to be created again and the rows copied. Since version 0.2.0, `migrate` does it for `alterColumn`, `addForeignKey` and `dropForeignKey`, so the same migration works on every database:
 
 ```ts
-const guard = [
-  "CREATE TABLE rebuild_guard (tables TEXT CONSTRAINT rebuild_would_change_referencing_rows CHECK (tables IS NULL))",
-  `INSERT INTO rebuild_guard
-     SELECT group_concat(m.name) FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-     WHERE m.type = 'table' AND m.name NOT LIKE '\\_cf\\_%' ESCAPE '\\'
-       AND lower(f."table") = 'customers' AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')`,
-  "DROP TABLE rebuild_guard",
-];
+migration("20260105090000_nullable_email", [
+  Q.alterTable("customers").alterColumn("email", T.string(), { nullable: true }),
+]);
 ```
 
-When nothing dangerous refers to the table, the same migration continues with the rebuild. This order keeps the rows of tables that refer to it without an action:
+The new table is built from the definition that the database has right before the migration. Everything that the migration does not change stays: other columns, keys, checks, indexes, triggers, options such as `STRICT`, and the numbering of automatic IDs. Changes of one table that follow each other in a migration share one rebuild.
+
+The migration fails and changes nothing when:
+
+- **Another table refers to this one with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`.** See [below](#dropping-a-table-that-others-refer-to).
+- **A value does not fit the new type**, for example a text in a column that becomes a number. SQLite would keep the text there. It does convert `'007'` to `7`, and it does not enforce the length of a text.
+- **The same migration changed the structure of the table before**, for example with `addColumn` or `createIndex`. D1 cannot read the result in the middle of a migration. Split it into two migrations. Changes of data can stay in front.
+- **The database refuses the copied rows**, for example because of a `NULL` in a required column.
+
+`render` and `toSQL` throw for these changes on SQLite, because they do not know the table.
+
+All rows are copied twice in one transaction. [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) one batch to 30 seconds and warns about statements that change hundreds of thousands of rows, so try a large table on a copy first.
+
+### Rebuild a table yourself
+
+Other changes, such as a new check, need the rebuild in SQL:
 
 ```ts
 const rebuild = [
@@ -203,7 +235,38 @@ const rebuild = [
 ];
 ```
 
-Indexes and triggers of the table disappear with it and have to be created again.
+This order keeps the rows of tables that refer to `customers` without an action. Indexes and triggers of the table disappear with it and have to be created again.
+
+### Dropping a table that others refer to
+
+**If another table refers to the dropped one with `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`, SQLite deletes or changes those rows without an error when the old table is dropped.** Switching foreign key checks off does not prevent it on D1. Since version 0.2.0, `migrate` refuses such a migration on SQLite and D1, and nothing of it stays in the database:
+
+```
+Migration 20260105090000_nullable_email failed: DROP TABLE customers would change rows in notes
+```
+
+- The check runs right before every `DROP TABLE`, from `Q.dropTable` or a string, and before every automatic rebuild. It is not part of the migration, so `render` does not show it and checksums stay the same.
+- It looks at the foreign keys, not at the rows, so the migration fails on an empty database [in CI](#check-in-ci) too.
+- On SQLite with `PRAGMA foreign_keys = OFF` nothing is refused, because dropping a table does not touch the others.
+
+To rebuild `customers` anyway, set `notes` aside in the same migration:
+
+```ts
+migration("20260105090000_nullable_email", [
+  "CREATE TABLE notes_copy AS SELECT * FROM notes",
+  "DROP TABLE notes",
+  Q.alterTable("customers").alterColumn("email", T.string(), { nullable: true }),
+  "CREATE TABLE notes (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id) ON DELETE CASCADE)",
+  "INSERT INTO notes (id, customer_id) SELECT id, customer_id FROM notes_copy",
+  "DROP TABLE notes_copy",
+]);
+```
+
+A migration that was applied with an older version of the package cannot be edited, but new databases still have to run it. If the check refuses it, or if the other rows should really go, switch the check off for that migration. An automatic rebuild is still refused. The option is not part of the checksum:
+
+```ts
+migration("20260105090000_nullable_email", rebuild, { allowReferencedDrop: true });
+```
 
 ## Start in an existing project
 

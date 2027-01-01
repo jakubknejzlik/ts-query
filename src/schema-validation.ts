@@ -18,6 +18,7 @@ import { checkColumns, ddlConditionSQL } from "./ddl-condition";
 export const schemaNodeKinds = Object.freeze([
   "create_table",
   "drop_table",
+  "truncate_table",
   "alter_table",
   "show_schemas",
   "show_tables",
@@ -185,6 +186,10 @@ export function validateSchemaNode(node: any): void {
       ddlObject(node, ["v", "type", "tableName", "ifExists"]);
       ddlIdentifier(node.tableName, true);
       booleanFlag(node.ifExists);
+      break;
+    case "truncate_table":
+      ddlObject(node, ["v", "type", "tableName"]);
+      ddlIdentifier(node.tableName, true);
       break;
     case "alter_table":
       ddlObject(node, ["v", "type", "tableName", "ifExists", "action"]);
