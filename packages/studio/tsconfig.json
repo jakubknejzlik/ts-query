@@ -9,7 +9,13 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    // The migrations guide in stories/ uses the source of the other package.
+    "paths": {
+      "@jakub.knejzlik/ts-query": ["../../dist/index.d.ts"],
+      "@jakub.knejzlik/ts-query-migrations": ["../migrations/src/index.ts"],
+      "@jakub.knejzlik/ts-query-migrations/sqlite": ["../migrations/src/targets/sqlite.ts"]
+    }
   },
   "include": ["src", "stories", "test"]
 }

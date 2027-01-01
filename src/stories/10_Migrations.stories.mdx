@@ -1,4 +1,5 @@
 import { Meta } from "@storybook/addon-docs";
+import { MigrationGuide } from "../../packages/studio/stories/migrations/MigrationGuide";
 
 <Meta title="10. Migrations" />
 
@@ -22,6 +23,19 @@ export default migration("20261226193000_add_order_total", [
   Q.alterTable("orders").addColumn("total", T.int32(), { nullable: false, default: L.number(0) }),
 ]);
 ```
+
+A new project continues with [Run migrations](#run-migrations). If the database already has tables, see [Start in an existing project](#start-in-an-existing-project).
+
+## Try it
+
+Switch the migrations on and off. Each change runs the selected ones from zero in a SQLite database in your browser, and shows the result in [ts-query Studio](?path=/docs/ts-query-studio-overview--docs) and as [schema.json](#the-current-schema-in-one-file). The table `_migrations` is [the ledger](#the-ledger).
+
+- Use _Run up to here_ to see the database after a particular migration.
+- Switch on _Close small orders_ without _Add order status_ to see what a failed migration leaves behind.
+
+<MigrationGuide />
+
+In a real project, migrations that were applied stay in the list. This page can leave them out only because it starts with an empty database each time. It is also available [on the whole page](?path=/story/11-migrations-playground--playground).
 
 ## The rules
 
@@ -64,6 +78,72 @@ await migrate(d1(env.DB), migrations);
 | DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
+
+For example on MySQL or MariaDB, in a script that runs in every deployment:
+
+```ts
+// scripts/migrate.ts
+import { createConnection } from "mysql2/promise";
+import { migrate } from "@jakub.knejzlik/ts-query-migrations";
+import { mysql } from "@jakub.knejzlik/ts-query-migrations/mysql";
+import { migrations } from "../migrations";
+
+const connection = await createConnection(process.env.DATABASE_URL!);
+try {
+  console.log("Applied:", await migrate(mysql(connection), migrations));
+} finally {
+  await connection.end();
+}
+```
+
+## Start in an existing project
+
+A database that already has tables gets its current schema as the first migrations. They are recorded there as applied, and only new databases run them. Try the whole procedure on a copy of the database first.
+
+**1. Write the current schema as migrations.** One migration can create all tables, except on MySQL and MariaDB, where each table and each index needs [its own migration](#mysql).
+
+```ts
+// migrations/20260101090000_create_orders.ts
+import { migration } from "@jakub.knejzlik/ts-query-migrations";
+import { Q, T } from "@jakub.knejzlik/ts-query";
+
+export default migration("20260101090000_create_orders", [
+  Q.createTable("orders")
+    .column("id", T.int32(), { primaryKey: true, autoIncrement: true })
+    .column("status", T.string({ length: 20 }), { nullable: false }),
+]);
+```
+
+Keep them in a list of their own, next to the list of all migrations:
+
+```ts
+// migrations/index.ts
+import createOrders from "./20260101090000_create_orders";
+import addOrderTotal from "./20261226193000_add_order_total";
+
+/** The schema from before the project had migrations. */
+export const initial = [createOrders];
+
+export const migrations = [...initial, addOrderTotal];
+```
+
+**2. Compare them with the real database.** `baseline` does not do it, and a difference would show up only when a later migration fails. Run `migrate` with `initial` on an empty database, and compare the schemas of both databases, for example with `mysqldump --no-data`, `mariadb-dump --no-data`, `pg_dump --schema-only`, or `.schema` in `sqlite3`.
+
+**3. Record them once in each existing database**, with a script that you run by hand:
+
+```ts
+import { baseline } from "@jakub.knejzlik/ts-query-migrations";
+
+await baseline(d1(env.DB), initial);
+```
+
+`baseline` records all migrations or none. It refuses a database that has rows in the ledger, and one without tables. On PostgreSQL it looks only at the current schema, so when your tables are in another one, set `search_path` first.
+
+Pass only `initial`. A newer migration in the list would be recorded too, and its change would never reach the database.
+
+**4. From then on, run `migrate` with all migrations** in every deployment, as [above](#run-migrations). It applies what comes after the baseline. A new database runs everything from the start.
+
+To keep the schema [in one file](#the-current-schema-in-one-file) without exceptions, [forbid raw SQL](#forbid-raw-sql) from the first migration. It cannot be done later if the history contains some.
 
 ## Write a migration
 
@@ -362,13 +442,3 @@ A migration that was applied with an older version of the package cannot be edit
 ```ts
 migration("20260105090000_nullable_email", rebuild, { allowReferencedDrop: true });
 ```
-
-## Start in an existing project
-
-Write a first migration that creates the current schema and compare its result with the real database. On existing databases, record it without running it:
-
-```ts
-await baseline(d1(env.DB), [initialSchema]);
-```
-
-`baseline` records all migrations or none. It refuses a database that has rows in the ledger, and one without tables. On PostgreSQL it looks only at the current schema, so when your tables are in another one, set `search_path` first. New databases run the same migration normally.

@@ -6,7 +6,8 @@ A fluent, immutable SQL query builder for TypeScript. Build a query once, render
 for MySQL, PostgreSQL, SQLite, DuckDB or Amazon Timestream, and serialize it to send
 it between a client and a server.
 
-ts-query only builds SQL. It does not connect to a database or run anything.
+ts-query only builds SQL. It does not connect to a database or run anything. A separate
+package [runs migrations](#run-migrations).
 
 ## Installation
 
@@ -59,6 +60,25 @@ Q.createTable("members")
 Q.createIndex("members_tenant").on("members").column("tenant_id");
 ```
 
+### Run migrations
+
+A separate package, `@jakub.knejzlik/ts-query-migrations`, applies schema changes
+written with ts-query to a database:
+
+```ts
+import { migrate, migration } from "@jakub.knejzlik/ts-query-migrations";
+import { postgres } from "@jakub.knejzlik/ts-query-migrations/postgres";
+
+const addNote = migration("20260105090000_add_note", [
+  Q.alterTable("members").addColumn("note", T.string()),
+]);
+
+await migrate(postgres(client), [addNote]);
+```
+
+See [Migrations](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs)
+for the rules, a check for CI and how to start in an existing project.
+
 ### Accept queries from a client
 
 ```ts
@@ -106,6 +126,7 @@ edit in the browser:
 - [Guarding untrusted queries](https://jakubknejzlik.github.io/ts-query/?path=/docs/7-guarding-untrusted-queries--docs)
 - [Schema and indexes](https://jakubknejzlik.github.io/ts-query/?path=/docs/8-schema-and-indexes--docs): tables, columns, keys, indexes, introspection
 - [Database support](https://jakubknejzlik.github.io/ts-query/?path=/docs/9-database-support--docs): support matrix, database differences, [upgrade notes](https://jakubknejzlik.github.io/ts-query/?path=/docs/9-database-support--docs#upgrade-notes)
+- [Migrations](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs): running, existing projects, CI, `schema.json`
 
 ## Development
 
