@@ -40,6 +40,7 @@ return {
   [Automatic IDs](#automatic-ids).
 - `default`: a typed literal made with `L`.
 - `collation`: whether a text column [ignores case](#case-insensitive-text); since version 0.17.
+- `check`: a [check](#checks) declared together with the column; since version 0.20.
 - `generated`: the database [computes the value](#generated-columns); since version 0.20.
 
 ### Column types
@@ -314,6 +315,68 @@ return {
 any constraint with that name, including a primary key. If you accept these requests from
 a client, [authorize the name too](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).
 
+## Checks
+
+_Since version 0.20._
+
+The database refuses a row that breaks a check.
+
+<CodePreview
+  code={`const table = Q.createTable('orders')
+  .column('price', T.int32(), {
+    check: { condition: Cond.greaterThan('price', 0) },
+  })
+  .column('paid', T.int32())
+  .column('status', T.string({ length: 20 }))
+  .check(Cond.in('status', ['new', 'paid']), { name: 'orders_status_ck' })
+  .check(Cond.columnLessThanOrEqual('paid', 'price'));
+return {
+  postgres: table.toSQL(Q.flavors.postgres),
+  sqlite: table.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- Conditions follow the same rules as [partial indexes](#index-only-some-rows): plain columns and
+  string, number or boolean literals, without functions, raw SQL, subqueries, `LIKE` or dates.
+- **`NULL` passes.** `price > 0` accepts a row without a price. Add `nullable: false` to refuse it.
+- A `check` on a column is the same as calling `.check()` on the table. `getChecks` returns both.
+- Define the columns first. Set a `name` if you may want to drop the check later. It also appears in
+  the error of the database. DuckDB discards names, so ts-query refuses them there.
+- **MySQL** ignores checks without an error before version 8.0.16. It compares text by the collation of
+  the column, so by default `in('status', ['new'])` also accepts `NEW`. It refuses a check on
+  a column with automatic IDs, or on one that a foreign key changes with `SET NULL`.
+
+### Add or drop a check
+
+<CodePreview
+  code={`const alter = Q.alterTable('orders');
+const added = alter.addCheck(Cond.lessThan('price', 1000), {
+  name: 'orders_price_ck',
+});
+const dropped = alter.dropCheck('orders_price_ck');
+const newColumn = alter.addColumn('discount', T.int32(), {
+  check: {
+    name: 'orders_discount_ck',
+    condition: Cond.greaterThanOrEqual('discount', 0),
+  },
+});
+return {
+  postgres: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.postgres)),
+  mysql: [added, dropped, newColumn].map((c) => c.toSQL(Q.flavors.mysql)),
+  sqlite: newColumn.toSQL(Q.flavors.sqlite),
+};`}
+/>
+
+- Adding a check fails if an existing row breaks it.
+- **SQLite and Cloudflare D1** can add a check only with a new column. For existing columns,
+  `addCheck` and `dropCheck` throw;
+  [rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1).
+- **DuckDB** supports checks only in `createTable`.
+
+**Security:** on PostgreSQL `dropCheck` drops any constraint with that name, like `dropForeignKey`.
+If you accept these requests from a client,
+[authorize the name too](?path=/docs/7-guarding-untrusted-queries--docs#schema-requests).
+
 ## Change a table
 
 Each `alterTable` builder makes exactly one change. Use another builder for the next one.
@@ -530,8 +593,8 @@ accept these requests from a client,
 These builders describe a question about the schema. PostgreSQL can render all of them as
 SQL, and DuckDB all except `showCollations`. SQLite and MySQL can render all except `showSchemas`, since version
 0.17. `showPrimaryKey`, `showIndexes` and `showForeignKeys` are available since version 0.17
-on every database, and `showCollations` on all except DuckDB. Since version 0.20,
-`showGeneratedColumns` is available on every database and `showTableOptions` on SQLite.
+on every database, and `showCollations` on all except DuckDB. Since version 0.20, `showChecks` and
+`showGeneratedColumns` are available on every database and `showTableOptions` on SQLite.
 
 <CodePreview
   code={`return {
@@ -542,6 +605,7 @@ on every database, and `showCollations` on all except DuckDB. Since version 0.20
   indexes: Q.showIndexes('app.users').toSQL(Q.flavors.duckdb),
   foreignKeys: Q.showForeignKeys('app.orders').toSQL(Q.flavors.sqlite),
   collations: Q.showCollations('app.users').toSQL(Q.flavors.mysql),
+  checks: Q.showChecks('app.orders').toSQL(Q.flavors.postgres),
   generatedColumns: Q.showGeneratedColumns('app.users').toSQL(Q.flavors.postgres),
   tableOptions: Q.showTableOptions('users').toSQL(Q.flavors.sqlite),
 };`}
@@ -557,6 +621,7 @@ on every database, and `showCollations` on all except DuckDB. Since version 0.20
 | `Q.showIndexes(table)`             | `index_name`, `is_unique`, `is_primary`, `definition` (the `CREATE INDEX` text), `predicate` (the condition of a partial index); one row per index, by name |
 | `Q.showForeignKeys(table)`         | `constraint_index`, `constraint_name`, `ordinal_position`, `column_name`, `referenced_table_schema`, `referenced_table_name`, `referenced_column_name`, `on_delete`, `on_update`; one row per key column |
 | `Q.showCollations(table)`          | `column_name`, `collation_name`, `is_case_insensitive`; one row per text column, ordered by position      |
+| `Q.showChecks(table)`              | `constraint_name`, `expression`; one row per check |
 | `Q.showGeneratedColumns(table)`    | `column_name`, `storage` (`virtual` or `stored`), `expression`; one row per generated column, ordered by position |
 | `Q.showTableOptions(table)`        | `table_name`, `without_rowid` (`0` or `1`); one row, or none if the table does not exist                  |
 
@@ -594,6 +659,11 @@ on every database, and `showCollations` on all except DuckDB. Since version 0.20
 - `showCollations` on SQLite and MySQL returns `is_case_insensitive` as `0` or `1`. SQLite
   keeps the collation only in the `CREATE TABLE` text, so ts-query reads it from there. For
   views, `collation_name` and `is_case_insensitive` are `NULL`.
+- `expression` in `showChecks` is SQL text for display. Every database except SQLite rewrites the
+  condition, so do not compare it with the one you declared. MySQL garbles letters outside ASCII in
+  it; the check itself works with the correct text.
+- `constraint_name` in `showChecks` is the name the database made up if you did not set one. On SQLite
+  it is `NULL`.
 - `expression` in `showGeneratedColumns` is the text that the database keeps. PostgreSQL, MySQL and
   DuckDB rewrite it, so do not compare it with the SQL that ts-query rendered.
 
@@ -613,7 +683,7 @@ return {
 
 Schema builders are stricter about names than queries are:
 
-- Tables can be `name` or `schema.name`. Columns, indexes, foreign keys and schema filters cannot
+- Tables can be `name` or `schema.name`. Columns, indexes, constraints and schema filters cannot
   contain a dot.
 - `*`, `@`, quotes and SQL punctuation are rejected.
 - Names are always quoted, so reserved words are safe.

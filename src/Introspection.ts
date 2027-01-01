@@ -422,7 +422,14 @@ export class ShowForeignKeys extends TableIntrospection {
 function sqliteDefinitions(
   master: string,
   name: string,
-  expressions = false
+  {
+    space = "'_'",
+    expressions = false,
+  }: {
+    /** Replaces whitespace inside quoted text. */
+    space?: string;
+    expressions?: boolean;
+  } = {}
 ): string {
   const c = "SUBSTR(rest, 1, 1)";
   const pair = "SUBSTR(rest, 1, 2)";
@@ -445,7 +452,7 @@ function sqliteDefinitions(
     `WHEN quote = '' AND ${comment} THEN item || ' ' ` +
     `WHEN quote = '' AND ${c} IN ('''', '"', '\`', '[') THEN item || ' "' ` +
     `WHEN quote = ${c} THEN item || '" ' ` +
-    `WHEN quote <> '' THEN item || CASE WHEN ${c} <= ' ' THEN '_' ELSE ${c} END ` +
+    `WHEN quote <> '' THEN item || CASE WHEN ${c} <= ' ' THEN ${space} ELSE ${c} END ` +
     `WHEN ${c} <= ' ' OR ${c} = '(' THEN item || ' ' ELSE item || ${c} END ` +
     extra(
       `, CASE WHEN quote <> '' THEN state WHEN depth = 1 AND ${c} = ',' THEN 0 ` +
@@ -538,6 +545,91 @@ export class ShowCollations extends TableIntrospection {
     return new ShowCollations(node.tableName);
   }
 }
+/** One row per check, with its condition as the database stores it. */
+export class ShowChecks extends TableIntrospection {
+  clone(): ShowChecks {
+    return new ShowChecks(this.getTableName());
+  }
+  getOperationType(): MetadataOperationType {
+    return MetadataOperationType.SHOW_CHECKS;
+  }
+  toJSON() {
+    return { type: OperationType.SHOW_CHECKS, tableName: this.getTableName() };
+  }
+  toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
+    validateSchemaNode(this.toJSON());
+    const { dialect } = requireCapability(flavor, "show_checks");
+    const parts = this.getTableName().split(".");
+    const name = parts.pop()!;
+    const schema = parts.pop();
+    const schemaOr = (current: string) =>
+      schema === undefined ? current : flavor.escapeValue(schema);
+    switch (dialect) {
+      case "duckdb":
+        return (
+          "SELECT constraint_name, expression FROM duckdb_constraints() WHERE constraint_type = 'CHECK' AND database_name = current_database() AND schema_name = " +
+          schemaOr("current_schema()") +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY constraint_name, constraint_index`
+        );
+      case "postgres":
+        return (
+          "SELECT c.conname AS constraint_name, pg_catalog.pg_get_expr(c.conbin, c.conrelid) AS expression FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_class t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE c.contype = 'c' AND n.nspname = " +
+          schemaOr("current_schema()") +
+          ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY c.conname`
+        );
+      case "mysql": {
+        // MySQL escapes the stored text once more: 'a' is \'a\'. CHAR() keeps this
+        // independent of sql_mode, which decides what a backslash means.
+        const char = (code: number) => `CHAR(${code} USING utf8mb4)`;
+        const [mark, quote, backslash] = [1, 39, 92].map(char);
+        return (
+          // Without aliases MySQL 8 returns upper-case result column names.
+          "SELECT t.constraint_name AS constraint_name, " +
+          `REPLACE(REPLACE(REPLACE(c.check_clause, CONCAT(${backslash}, ${backslash}), ${mark}), CONCAT(${backslash}, ${quote}), ${quote}), ${mark}, ${backslash}) AS expression ` +
+          "FROM information_schema.table_constraints t JOIN information_schema.check_constraints c ON c.constraint_schema = t.constraint_schema AND c.constraint_name = t.constraint_name WHERE t.constraint_type = 'CHECK' AND t.table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND t.table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY t.constraint_name`
+        );
+      }
+      case "sqlite": {
+        // SQLite keeps checks only in the CREATE TABLE text. The scan stops at the
+        // parenthesis that opens a top-level CHECK and at the one that closes it,
+        // so the text between two neighbouring stops is the condition.
+        const c = "SUBSTR(rest, 1, 1)";
+        const lastWord = (text: string) =>
+          `RTRIM(${text}, REPLACE(${text}, ' ', ''))`;
+        return (
+          sqliteDefinitions(
+            flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
+            flavor.escapeValue(name),
+            { space: "CHAR(1)" }
+          ) +
+          ", stops(start, rest, head, size) AS (" +
+          `SELECT depth = 1, rest, RTRIM(' ' || item), LENGTH(rest) - LEAD(LENGTH(rest)) OVER (ORDER BY LENGTH(rest) DESC) - 1 FROM scan WHERE quote = '' AND ((depth = 1 AND ${c} = '(') OR (depth = 2 AND ${c} = ')'))), ` +
+          "checks(position, expression, head) AS (" +
+          "SELECT LENGTH(rest), TRIM(SUBSTR(rest, 2, size)), RTRIM(SUBSTR(head, 1, LENGTH(head) - 5)) FROM stops WHERE start AND UPPER(head) LIKE '% CHECK'), " +
+          // The word before CHECK is its name only when CONSTRAINT precedes it.
+          `named(position, expression, head, before) AS (SELECT position, expression, head, ${lastWord(
+            "head"
+          )} FROM checks) ` +
+          "SELECT CASE WHEN UPPER(RTRIM(before)) LIKE '% CONSTRAINT' THEN REPLACE(TRIM(SUBSTR(head, LENGTH(before) + 1), '\"'), CHAR(1), ' ') END AS constraint_name, expression FROM named ORDER BY position DESC"
+        );
+      }
+      default:
+        throw new UnsupportedOperationError("show_checks");
+    }
+  }
+  static fromJSON(node: any): ShowChecks {
+    validateSchemaNode(node);
+    if (node.type !== OperationType.SHOW_CHECKS)
+      invalidDdl("Expected ShowChecks");
+    return new ShowChecks(node.tableName);
+  }
+}
 /** One row per generated column, with the expression text that the database keeps. */
 export class ShowGeneratedColumns extends TableIntrospection {
   clone(): ShowGeneratedColumns {
@@ -599,7 +691,7 @@ export class ShowGeneratedColumns extends TableIntrospection {
           sqliteDefinitions(
             flavor.escapeColumn(`${schema ?? "main"}.sqlite_master`),
             table,
-            true
+            { expressions: true }
           ) +
           "SELECT x.name AS column_name, CASE x.hidden WHEN 3 THEN 'stored' ELSE 'virtual' END AS storage, " +
           "CASE WHEN d.state = 2 THEN TRIM(d.expression, ' ' || CHAR(9) || CHAR(10) || CHAR(13)) END AS expression " +

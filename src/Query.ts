@@ -16,6 +16,7 @@ import {
   ShowPrimaryKey,
   ShowIndexes,
   ShowForeignKeys,
+  ShowChecks,
   ShowCollations,
   ShowGeneratedColumns,
   ShowTableOptions,
@@ -718,6 +719,8 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return ShowForeignKeys.fromJSON(parsed);
       case OperationType.SHOW_COLLATIONS:
         return ShowCollations.fromJSON(parsed);
+      case OperationType.SHOW_CHECKS:
+        return ShowChecks.fromJSON(parsed);
       case OperationType.SHOW_GENERATED_COLUMNS:
         return ShowGeneratedColumns.fromJSON(parsed);
       case OperationType.SHOW_TABLE_OPTIONS:
@@ -815,6 +818,7 @@ export const Query = {
   showIndexes: (name: string) => new ShowIndexes(name),
   showForeignKeys: (name: string) => new ShowForeignKeys(name),
   showCollations: (name: string) => new ShowCollations(name),
+  showChecks: (name: string) => new ShowChecks(name),
   showGeneratedColumns: (name: string) => new ShowGeneratedColumns(name),
   showTableOptions: (name: string) => new ShowTableOptions(name),
   table: (source: TableSource, alias?: string) => new Table(source, alias),

@@ -6,7 +6,7 @@ import {
   ValueExpression,
 } from "./Expression";
 import { GeneratedExpression, parseGenerated } from "./generated-column";
-import { indexConditionSQL } from "./index-condition";
+import { ddlConditionSQL } from "./ddl-condition";
 
 // Separate from the validation, because Expression loads the whole query cycle.
 /** Renders through the flavor, so a function means the same as in a query. */
@@ -44,7 +44,7 @@ export function generatedColumnSQL(
         return { toSQL: () => identifier(node.name) };
       case "condition":
         return {
-          toSQL: () => indexConditionSQL(node.node, identifier, literalSQL),
+          toSQL: () => ddlConditionSQL(node.node, identifier, literalSQL),
         };
       case "literal":
         return new ValueExpression(

@@ -1,3 +1,4 @@
+import type { Condition } from "./Condition";
 import { DeserializeError, isIdentifier } from "./deserialize";
 import type { ExpressionValue } from "./Expression";
 import { GeneratedColumnStorage, generatedColumn } from "./generated-column";
@@ -99,10 +100,17 @@ export interface ForeignKeyDefinition {
   readonly columns: readonly string[];
   readonly references: ForeignKeyReference;
 }
+export interface CheckConstraint {
+  /** Constraint name; needed later to drop the check. */
+  readonly name?: string;
+  /** What each row must meet; plain columns and literals only. */
+  readonly condition: Condition;
+}
 export interface TableConstraints {
   readonly primaryKey?: readonly string[];
   readonly unique?: readonly (readonly string[])[];
   readonly foreignKeys?: readonly ForeignKeyDefinition[];
+  readonly checks?: readonly CheckConstraint[];
 }
 export const invalidDdl = (message: string): never => {
   throw new DeserializeError("invalid_node", message);

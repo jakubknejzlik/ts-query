@@ -75,6 +75,7 @@ export {
 } from "./DDL";
 export type {
   AddColumnOptions,
+  CreateColumnOptions,
   AlterTableAction,
   CreateIndexOptions,
   DropIndexOptions,
@@ -88,6 +89,7 @@ export {
   ShowIndexes,
   ShowForeignKeys,
   ShowCollations,
+  ShowChecks,
   ShowGeneratedColumns,
   ShowTableOptions,
 } from "./Introspection";
@@ -107,6 +109,7 @@ export type {
   ForeignKeyReference,
   ForeignKeyDefinition,
   ColumnReference,
+  CheckConstraint,
   GeneratedColumn,
 } from "./ddl-types";
 export type { GeneratedColumnStorage } from "./generated-column";

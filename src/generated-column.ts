@@ -5,7 +5,7 @@ import {
   invalidDdl,
   validateLiteral,
 } from "./ddl-types";
-import { indexConditionSQL } from "./index-condition";
+import { ddlConditionSQL } from "./ddl-condition";
 
 export type GeneratedColumnStorage = "virtual" | "stored";
 export type GeneratedExpression =
@@ -58,7 +58,7 @@ export function parseGenerated(
     if (!text.startsWith("{"))
       invalidDdl("Fn.if in a generated column requires a condition");
     const node = parseJSON(text);
-    indexConditionSQL(node);
+    ddlConditionSQL(node);
     return { kind: "condition", node };
   }
   // "NULL" is Fn.null() and the other form is Q.null().
@@ -148,7 +148,7 @@ export function generatedColumnReferences(as: string): string[] {
   const visit = (node: GeneratedExpression): void => {
     if (node.kind === "column") names.add(node.name);
     else if (node.kind === "condition")
-      indexConditionSQL(node.node, (name) => {
+      ddlConditionSQL(node.node, (name) => {
         names.add(name);
         return name;
       });
