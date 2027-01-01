@@ -63,7 +63,7 @@ export class ShowTables extends IntrospectionNode {
   toSQL(flavor: ISQLFlavor = new MySQLFlavor()): string {
     validateSchemaNode(this.toJSON());
     const { dialect } = requireCapability(flavor, "show_tables");
-    if (dialect === "mysql")
+    if (dialect === "mysql" || dialect === "mariadb")
       return (
         // MySQL 8 returns upper-case names unless every column has an alias.
         "SELECT table_schema AS table_schema, table_name AS table_name, table_type AS table_type FROM information_schema.tables WHERE table_schema = " +
@@ -75,7 +75,9 @@ export class ShowTables extends IntrospectionNode {
     if (dialect === "sqlite") {
       const schema = this.schema ?? "main";
       return (
-        `SELECT ${flavor.escapeValue(schema)} AS table_schema, name AS table_name, ` +
+        `SELECT ${flavor.escapeValue(
+          schema
+        )} AS table_schema, name AS table_name, ` +
         "CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS table_type " +
         `FROM ${flavor.escapeColumn(`${schema}.sqlite_master`)} ` +
         "WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name"
@@ -105,6 +107,19 @@ const POSTGRES_DATA_TYPE =
   "FROM pg_catalog.pg_enum e JOIN pg_catalog.pg_type t ON t.oid = e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace " +
   "WHERE columns.data_type = 'USER-DEFINED' AND n.nspname = columns.udt_schema AND t.typname = columns.udt_name), data_type) AS data_type";
 
+/**
+ * MariaDB has no JSON type. It stores LONGTEXT with an automatic check named after
+ * the column, which a check declared with ts-query never is: that one belongs to
+ * the table. This is the condition that finds such checks.
+ */
+const mariadbJsonCheck = (schema: string, table: string): string =>
+  `constraint_schema = ${schema} AND table_name = ${table} AND level = 'Column' AND check_clause = CONCAT('json_valid(\`', REPLACE(constraint_name, '\`', '\`\`'), '\`)')`;
+const mariadbIsJson = (schema: string, table: string): string =>
+  `column_type = 'longtext' AND column_name IN (SELECT constraint_name FROM information_schema.check_constraints WHERE ${mariadbJsonCheck(
+    schema,
+    table
+  )})`;
+
 abstract class TableIntrospection extends IntrospectionNode {
   constructor(private readonly tableName: string) {
     super();
@@ -122,12 +137,29 @@ abstract class TableIntrospection extends IntrospectionNode {
     const parts = this.tableName.split(".");
     const name = parts.pop()!;
     const schema = parts.pop();
+    if (dialect === "mariadb") {
+      // Called once per use, so that every placeholder gets its own binding.
+      const own = () =>
+        schema === undefined ? "DATABASE()" : flavor.escapeValue(schema);
+      const table = () => flavor.escapeValue(name);
+      return (
+        `SELECT column_name AS column_name, CASE WHEN ${mariadbIsJson(
+          own(),
+          table()
+        )} THEN 'json' ELSE column_type END AS data_type, is_nullable AS is_nullable, ` +
+        // MariaDB prints a missing default as NULL, and the text NULL with quotes.
+        "NULLIF(column_default, 'NULL') AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment " +
+        `FROM information_schema.columns WHERE table_schema = ${own()} AND table_name = ${table()} ORDER BY ordinal_position`
+      );
+    }
     if (dialect === "mysql")
       return (
         // column_type keeps what data_type drops: length, unsigned, enum values.
         "SELECT column_name AS column_name, column_type AS data_type, is_nullable AS is_nullable, column_default AS column_default, ordinal_position AS ordinal_position, CASE WHEN extra LIKE '%auto_increment%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_schema = " +
         (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
-        ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+        ` AND table_name = ${flavor.escapeValue(
+          name
+        )} ORDER BY ordinal_position`
       );
     if (dialect === "sqlite") {
       // Called once per use, so that every placeholder gets its own binding.
@@ -149,7 +181,9 @@ abstract class TableIntrospection extends IntrospectionNode {
     }
     return (
       // The nextval default covers PostgreSQL serial and DuckDB sequences.
-      `SELECT column_name, ${dialect === "postgres" ? POSTGRES_DATA_TYPE : "data_type"}, ` +
+      `SELECT column_name, ${
+        dialect === "postgres" ? POSTGRES_DATA_TYPE : "data_type"
+      }, ` +
       "is_nullable, column_default, ordinal_position, CASE WHEN is_identity = 'YES' OR column_default LIKE 'nextval(%' THEN 'YES' ELSE 'NO' END AS is_auto_increment FROM information_schema.columns WHERE table_catalog = current_database() AND table_schema = " +
       (schema === undefined ? "current_schema()" : flavor.escapeValue(schema)) +
       ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
@@ -220,7 +254,9 @@ export class ShowPrimaryKey extends TableIntrospection {
         return (
           "SELECT unnest(constraint_column_names) AS column_name, CAST(generate_subscripts(constraint_column_names, 1) AS INTEGER) AS ordinal_position FROM duckdb_constraints() WHERE constraint_type = 'PRIMARY KEY' AND database_name = current_database() AND schema_name = " +
           schemaOr("current_schema()") +
-          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
         );
       case "postgres":
         // information_schema.table_constraints hides keys from read-only roles.
@@ -230,15 +266,20 @@ export class ShowPrimaryKey extends TableIntrospection {
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY k.ord`
         );
       case "mysql":
+      case "mariadb":
         // Without aliases MySQL 8 returns upper-case result column names.
         return (
           "SELECT column_name AS column_name, ordinal_position AS ordinal_position FROM information_schema.key_column_usage WHERE constraint_name = 'PRIMARY' AND table_schema = " +
           schemaOr("DATABASE()") +
-          ` AND table_name = ${flavor.escapeValue(name)} ORDER BY ordinal_position`
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
         );
       case "sqlite":
         return (
-          `SELECT name AS column_name, pk AS ordinal_position FROM pragma_table_info(${flavor.escapeValue(name)}` +
+          `SELECT name AS column_name, pk AS ordinal_position FROM pragma_table_info(${flavor.escapeValue(
+            name
+          )}` +
           (schema === undefined ? "" : `, ${flavor.escapeValue(schema)}`) +
           ") WHERE pk > 0 ORDER BY pk"
         );
@@ -286,21 +327,38 @@ export class ShowIndexes extends TableIntrospection {
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY i.relname`
         );
       case "mysql":
+      case "mariadb": {
         // MySQL has no definition text, so it is assembled from one row per
-        // column. The hint prevents GROUP_CONCAT from cutting it at 1024 bytes.
+        // column. The hint prevents GROUP_CONCAT from cutting it at 1024 bytes;
+        // MariaDB allows 1 MB by default. It has no indexes on expressions, and
+        // calls an invisible index ignored.
+        const mariadb = dialect === "mariadb";
+        const part =
+          "CONCAT('`', REPLACE(column_name, '`', '``'), '`', CASE WHEN sub_part IS NULL OR index_type = 'SPATIAL' THEN '' ELSE CONCAT('(', sub_part, ')') END)";
         return (
-          "SELECT /*+ SET_VAR(group_concat_max_len = 65535) */ index_name AS index_name, non_unique = 0 AS is_unique, index_name = 'PRIMARY' AS is_primary, " +
+          `SELECT ${
+            mariadb ? "" : "/*+ SET_VAR(group_concat_max_len = 65535) */ "
+          }index_name AS index_name, non_unique = 0 AS is_unique, index_name = 'PRIMARY' AS is_primary, ` +
           "CONCAT('CREATE ', CASE WHEN index_type IN ('FULLTEXT', 'SPATIAL') THEN CONCAT(index_type, ' ') WHEN non_unique = 0 THEN 'UNIQUE ' ELSE '' END, " +
           "'INDEX `', REPLACE(index_name, '`', '``'), '` ON `', REPLACE(table_schema, '`', '``'), '`.`', REPLACE(table_name, '`', '``'), '` (', " +
-          "GROUP_CONCAT(CASE WHEN column_name IS NULL THEN CONCAT('(', expression, ')') ELSE CONCAT('`', REPLACE(column_name, '`', '``'), '`', " +
-          "CASE WHEN sub_part IS NULL OR index_type = 'SPATIAL' THEN '' ELSE CONCAT('(', sub_part, ')') END) END, " +
+          `GROUP_CONCAT(${
+            mariadb
+              ? part
+              : `CASE WHEN column_name IS NULL THEN CONCAT('(', expression, ')') ELSE ${part} END`
+          }, ` +
           "CASE WHEN collation = 'D' THEN ' DESC' ELSE '' END ORDER BY seq_in_index SEPARATOR ', '), ')', " +
-          "CASE WHEN is_visible = 'NO' THEN ' INVISIBLE' ELSE '' END) AS definition, NULL AS predicate " +
+          (mariadb
+            ? "CASE WHEN ignored = 'YES' THEN ' IGNORED' ELSE '' END"
+            : "CASE WHEN is_visible = 'NO' THEN ' INVISIBLE' ELSE '' END") +
+          ") AS definition, NULL AS predicate " +
           `FROM information_schema.statistics WHERE table_schema = ${
             schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)
           } AND table_name = ${flavor.escapeValue(name)} ` +
-          "GROUP BY table_schema, table_name, index_name, non_unique, index_type, is_visible ORDER BY index_name"
+          `GROUP BY table_schema, table_name, index_name, non_unique, index_type, ${
+            mariadb ? "ignored" : "is_visible"
+          } ORDER BY index_name`
         );
+      }
       case "sqlite": {
         // SQLite keeps the condition only inside the CREATE INDEX text. Newlines
         // and tabs become spaces, one for one, just to find where it starts.
@@ -380,6 +438,7 @@ export class ShowForeignKeys extends TableIntrospection {
         );
       }
       case "mysql":
+      case "mariadb":
         // Without aliases MySQL 8 returns upper-case result column names.
         return (
           "SELECT DENSE_RANK() OVER (ORDER BY k.constraint_name) AS constraint_index, k.constraint_name AS constraint_name, k.ordinal_position AS ordinal_position, k.column_name AS column_name, k.referenced_table_schema AS referenced_table_schema, k.referenced_table_name AS referenced_table_name, k.referenced_column_name AS referenced_column_name, r.delete_rule AS on_delete, r.update_rule AS on_update FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name WHERE k.referenced_table_name IS NOT NULL AND k.table_schema = " +
@@ -440,7 +499,9 @@ function sqliteDefinitions(
     `WITH RECURSIVE scan(rest, quote, depth, position, item${extra(
       ", state, expression"
     )}) AS (` +
-    `SELECT sql, '', 0, 0, ''${extra(", 0, ''")} FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
+    `SELECT sql, '', 0, 0, ''${extra(
+      ", 0, ''"
+    )} FROM ${master} WHERE type = 'table' AND name = ${name} COLLATE NOCASE AND sql NOT LIKE 'CREATE VIRTUAL%' ` +
     "UNION ALL SELECT " +
     `SUBSTR(rest, CASE WHEN (quote = '' AND ${comment}) OR (quote = '*' AND ${pair} = '*/') THEN 3 ELSE 2 END), ` +
     `CASE WHEN quote = '' THEN CASE WHEN ${pair} = '--' THEN CHAR(10) WHEN ${pair} = '/*' THEN '*' WHEN ${c} IN ('''', '"', '\`') THEN ${c} WHEN ${c} = '[' THEN ']' ELSE '' END ` +
@@ -508,14 +569,20 @@ export class ShowCollations extends TableIntrospection {
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
         );
       case "mysql":
+      case "mariadb": {
+        const own = () =>
+          schema === undefined ? "DATABASE()" : flavor.escapeValue(schema);
+        const table = () => flavor.escapeValue(name);
         // Without aliases MySQL 8 returns upper-case result column names.
         return (
           "SELECT column_name AS column_name, collation_name AS collation_name, RIGHT(collation_name, 3) = '_ci' AS is_case_insensitive FROM information_schema.columns WHERE collation_name IS NOT NULL AND table_schema = " +
-          (schema === undefined ? "DATABASE()" : flavor.escapeValue(schema)) +
-          ` AND table_name = ${flavor.escapeValue(
-            name
-          )} ORDER BY ordinal_position`
+          `${own()} AND table_name = ${table()}` +
+          (dialect === "mariadb"
+            ? ` AND NOT (${mariadbIsJson(own(), table())})`
+            : "") +
+          " ORDER BY ordinal_position"
         );
+      }
       case "sqlite": {
         // Definitions and table_xinfo list columns in the same order. Views and
         // virtual tables have no definitions, so their collation stays NULL.
@@ -579,6 +646,20 @@ export class ShowChecks extends TableIntrospection {
           schemaOr("current_schema()") +
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY c.conname`
         );
+      case "mariadb": {
+        const own = () => schemaOr("DATABASE()");
+        const table = () => flavor.escapeValue(name);
+        // The name of a check is unique only in its table. A JSON column has an
+        // automatic check, which nobody has declared.
+        return (
+          "SELECT constraint_name AS constraint_name, check_clause AS expression FROM information_schema.check_constraints " +
+          `WHERE constraint_schema = ${own()} AND table_name = ${table()} ` +
+          `AND NOT (${mariadbJsonCheck(
+            own(),
+            table()
+          )}) ORDER BY constraint_name`
+        );
+      }
       case "mysql": {
         // MySQL escapes the stored text once more: 'a' is \'a\'. CHAR() keeps this
         // independent of sql_mode, which decides what a backslash means.
@@ -668,6 +749,14 @@ export class ShowGeneratedColumns extends TableIntrospection {
           "WHERE a.attgenerated <> '' AND NOT a.attisdropped AND n.nspname = " +
           schemaOr("current_schema()") +
           ` AND t.relname = ${flavor.escapeValue(name)} ORDER BY a.attnum`
+        );
+      case "mariadb":
+        return (
+          "SELECT column_name AS column_name, CASE WHEN extra LIKE '%STORED GENERATED%' THEN 'stored' ELSE 'virtual' END AS storage, generation_expression AS expression FROM information_schema.columns WHERE generation_expression <> '' AND table_schema = " +
+          schemaOr("DATABASE()") +
+          ` AND table_name = ${flavor.escapeValue(
+            name
+          )} ORDER BY ordinal_position`
         );
       case "mysql":
         // MySQL reports every UTF-8 byte of the expression as one character, so the

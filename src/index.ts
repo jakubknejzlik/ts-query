@@ -4,6 +4,7 @@ export { DeleteMutation, InsertMutation, UpdateMutation } from "./Mutation";
 
 export { AWSTimestreamFlavor } from "./flavors/aws-timestream";
 export { DefaultFlavor } from "./flavors/default";
+export { MariaDBFlavor } from "./flavors/mariadb";
 export { MySQLFlavor } from "./flavors/mysql";
 export { PostgresFlavor } from "./flavors/postgres";
 export { SQLiteFlavor } from "./flavors/sqlite";

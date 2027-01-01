@@ -124,15 +124,24 @@ async function openPostgres(): Promise<Database> {
 const MYSQL_URL =
   process.env.MYSQL_URL ?? "mysql://root:studio@127.0.0.1:13306/studio";
 
-async function openMySQL(): Promise<Database> {
+const openMariaDB = (port: number) => () =>
+  openMySQL(
+    `mysql://root:studio@127.0.0.1:${port}/studio`,
+    Q.flavors.mariadb
+  );
+
+async function openMySQL(
+  uri = MYSQL_URL,
+  flavor: Database["flavor"] = Q.flavors.mysql
+): Promise<Database> {
   const connection = await mysql.createConnection({
-    uri: MYSQL_URL,
+    uri,
     multipleStatements: true,
     supportBigNumbers: true,
     dateStrings: true,
   });
   return {
-    flavor: Q.flavors.mysql,
+    flavor,
     columns: [
       column("id", "bigint", key),
       column("line", "int", key),
@@ -226,7 +235,10 @@ it("does not edit a row whose key mysql2 has rounded", async () => {
 
 describe.each([
   ["PostgreSQL", "postgres", openPostgres],
-  ["MySQL", "mysql", openMySQL],
+  ["MySQL", "mysql", () => openMySQL()],
+  // Studio has no dialect of its own for MariaDB; only the API uses another flavor.
+  ["MariaDB 10.11", "mysql", openMariaDB(13310)],
+  ["MariaDB 11.4", "mysql", openMariaDB(13311)],
 ] as const)("%s", (_, dialect, open) => {
   let db: Database;
   beforeAll(async () => {
@@ -397,19 +409,24 @@ describe.each([
       await run(alter.addCheck(Cond.lessThan("price", 9), { name: "max_ck" }));
       await expect(insert({ price: 9 })).rejects.toThrow("max_ck");
       const mysql = dialect === "mysql";
+      const mariadb = db.flavor === Q.flavors.mariadb;
+      const condition = (left: string, rest: string, right = "") =>
+        mariadb
+          ? `\`${left}\` ${rest}${right && `\`${right}\``}`
+          : mysql
+          ? `(\`${left}\` ${rest}${right && `\`${right}\``})`
+          : `(${left} ${rest}${right})`;
       expect(await list()).toEqual([
         {
-          constraint_name: mysql ? "checked_chk_1" : "checked_price_check",
-          expression: mysql ? "(`price` > 0)" : "(price > 0)",
+          constraint_name: mariadb
+            ? "CONSTRAINT_1"
+            : mysql
+            ? "checked_chk_1"
+            : "checked_price_check",
+          expression: condition("price", "> 0"),
         },
-        {
-          constraint_name: "max_ck",
-          expression: mysql ? "(`price` < 9)" : "(price < 9)",
-        },
-        {
-          constraint_name: "paid_ck",
-          expression: mysql ? "(`paid` <= `price`)" : "(paid <= price)",
-        },
+        { constraint_name: "max_ck", expression: condition("price", "< 9") },
+        { constraint_name: "paid_ck", expression: condition("paid", "<= ", "price") },
         {
           constraint_name: "status_ck",
           expression: expect.stringContaining(mysql ? "'it\\'s'" : "'it''s'"),
@@ -443,8 +460,10 @@ describe.each([
       .column("d", T.date());
     for (const [name, type, as] of cases)
       table = table.column(name, type, { generated: { as, storage } });
+    const mariadb = db.flavor === Q.flavors.mariadb;
     const add = Q.alterTable("computed").addColumn("added", T.int32(), {
-      nullable: false,
+      // MariaDB has no NOT NULL for generated columns.
+      ...(mariadb ? {} : { nullable: false }),
       generated: { as: Fn.ifnull("n", Q.value(0)), storage },
     });
     const rowsOf = async (sql: string) => (await db.run(sql, [])).rows ?? [];
@@ -468,9 +487,10 @@ describe.each([
       expect(shown.map((row) => [row.column_name, row.storage])).toEqual(
         [...cases.map(([name]) => name), "added"].map((name) => [name, storage])
       );
-      expect(shown[0]?.expression).toContain("é🎉");
+      // MariaDB lists a character outside the basic plane as question marks.
+      expect(shown[0]?.expression).toContain(mariadb ? "é?" : "é🎉");
       // The text the database keeps is valid SQL there.
-      for (const { column_name, expression } of shown)
+      for (const { column_name, expression } of mariadb ? shown.slice(1) : shown)
         expect(
           (await rowsOf(`SELECT ${expression} AS value FROM computed ORDER BY id`)).map(
             ({ value }) => (value === null ? null : String(Number(value) || value))
@@ -484,6 +504,45 @@ describe.each([
       await sql(Q.dropTable("computed", { ifExists: true }));
     }
   });
+
+  it.runIf(dialect === "mysql")("compares by collation and describes JSON", async () => {
+    const run = async (query: { toSQL(flavor: typeof db.flavor): string }) =>
+      (await db.run(query.toSQL(db.flavor), [])).rows ?? [];
+    const word = T.string({ length: 20 });
+    await run(Q.dropTable("words", { ifExists: true }));
+    await run(
+      Q.createTable("words")
+        .column("any_case", word, { collation: "caseInsensitive" })
+        .column("exact", word, { collation: "caseSensitive" })
+        .column("meta", T.json())
+        .unique(["any_case"])
+        .check(Cond.isNotNull("exact"), { name: "exact_ck" })
+    );
+    try {
+      const insert = (any_case: string, exact: string) =>
+        run(Q.insert("words").values([{ any_case, exact, meta: "{}" }]));
+      await insert("Ana", "Ana");
+      await insert("Aná", "b");
+      await insert("Ana ", "c");
+      await expect(insert("ANA", "d")).rejects.toThrow(/duplicate/i);
+      for (const text of ["ana", "Ana "])
+        expect(await run(Q.select().from("words").where(Cond.equal("exact", text)))).toEqual([]);
+      const collations = await run(Q.showCollations("words"));
+      expect(collations.map((row) => [row.column_name, row.is_case_insensitive])).toEqual([
+        ["any_case", 1],
+        ["exact", 0],
+      ]);
+      const columns = await run(Q.describeTable("words"));
+      expect(columns.map((row) => row.column_default)).toEqual([null, null, null]);
+      expect(columns[2]!.data_type).toBe("json");
+      // MariaDB adds a check of its own to a JSON column.
+      const checks = await run(Q.showChecks("words"));
+      expect(checks.map((row) => row.constraint_name)).toEqual(["exact_ck"]);
+    } finally {
+      await run(Q.dropTable("words"));
+    }
+  });
+
   it("opens a table without a key, whatever its types", async () => {
     const postgres = db.flavor === Q.flavors.postgres;
     await db.run("DROP TABLE IF EXISTS plain", []);
@@ -843,7 +902,7 @@ describe.each([
   });
 
   it("creates, changes and drops structure", async () => {
-    const mysql = db.flavor === Q.flavors.mysql;
+    const mysql = dialect === "mysql";
     const run = async (build: () => StructureQuery) => {
       const { query, error } = checkStructure(build, dialect);
       if (!query) throw new Error(error);
@@ -945,11 +1004,14 @@ describe.each([
         table: "people",
         referencedColumns: ["id"],
         onDelete: "CASCADE",
-        onUpdate: "NO ACTION",
+        // MariaDB reports a missing action as RESTRICT, which means the same there.
+        onUpdate: db.flavor === Q.flavors.mariadb ? "RESTRICT" : "NO ACTION",
       },
     ]);
     // The database has the last word, and its reason reaches the user.
-    await expect(run(() => dropTable("people"))).rejects.toThrow(/people|notes/);
+    await expect(run(() => dropTable("people"))).rejects.toThrow(
+      /people|notes|foreign key/
+    );
     // Emptying a table follows its foreign keys.
     await source.insertRow("people", { id: 1, name: "Ann" });
     await source.insertRow("notes", { id: 1, person: 1 });

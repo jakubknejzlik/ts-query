@@ -50,7 +50,7 @@ const adapter: DataAdapter = {
 
 `execute` returns `{ rows }` for a read and `{ affectedRows }` for an `UPDATE` or a `DELETE`. An `INSERT` and a change of the structure need no answer.
 
-`dialect` is the database behind the API: `postgres`, `mysql`, `sqlite` or `duckdb`. Studio then leaves out what that database cannot do. Without it Studio offers everything and shows the error of the API. Studio also needs it to edit rows with a binary key and to notice every change of a text, see [Editing](#editing).
+`dialect` is the database behind the API: `postgres`, `mysql`, `sqlite` or `duckdb`. For MariaDB use `mysql` here and `Q.flavors.mariadb` in the API _(since ts-query 0.21)_. Studio then leaves out what that database cannot do. Without it Studio offers everything and shows the error of the API. Studio also needs it to edit rows with a binary key and to notice every change of a text, see [Editing](#editing).
 
 The API decides what the user may do. Studio does not limit it, so check every statement:
 
