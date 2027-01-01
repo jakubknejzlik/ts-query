@@ -22,3 +22,12 @@ services:
       test: mysqladmin ping -h 127.0.0.1 -uroot -pmigrations --silent
       interval: 1s
       retries: 90
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: migrations
+    ports: ["13308:3306"]
+    healthcheck:
+      test: mariadb-admin ping -h 127.0.0.1 -uroot -pmigrations --silent
+      interval: 1s
+      retries: 90

@@ -5,9 +5,9 @@ import { Meta } from "@storybook/addon-docs";
 # Migrations
 
 `@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
-It works with Cloudflare D1, SQLite, PostgreSQL, MySQL and DuckDB, and is tested on all five.
+It works with Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB, and is tested on all of them.
 
-_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB is supported since version 0.2.0._
+_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB and MariaDB are supported since version 0.2.0._
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
@@ -60,7 +60,7 @@ await migrate(d1(env.DB), migrations);
 | Cloudflare D1 | `d1` from `/d1` | The binding |
 | SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite`, with a [`timeout`](#two-runs-at-the-same-time) |
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
-| MySQL | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
+| MySQL, MariaDB | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
 | DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
@@ -127,7 +127,7 @@ The check fails when a migration from `base` was edited, when a new migration fa
 | --- | --- | --- |
 | SQLite, D1 | Everything in the text of tables, indexes, views and triggers | |
 | PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Tables outside the current schema, views, triggers, functions, types, sequences, definitions of custom collations |
-| MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
+| MySQL, MariaDB | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
 | DuckDB | Everything in the text of tables, indexes, views and sequences | Objects outside the current schema, types, macros |
 
 Use the same database engine and version as production.
@@ -175,22 +175,25 @@ Migrations from several packages go into one list, `schemaJson([...shared, ...lo
       "primaryKey": ["id"],
       "unique": [],
       "foreignKeys": [],
+      "checks": [
+        {"name": "orders_total_ck", "condition": "\"total\" >= 0"}
+      ],
       "indexes": []
     }
   ]
 }
 ```
 
-- **`tables`** uses the types of ts-query, not of the database. A column without `default` has none. Changes of rows are left out. The condition of a partial index is written as SQL for PostgreSQL.
+- **`tables`** uses the types of ts-query, not of the database. A column without `default` has none. Changes of rows are left out. Conditions of partial indexes and checks, and expressions of generated columns, are written as SQL for PostgreSQL. A table without a row ID in SQLite has `"withoutRowid": true`.
 - **`notApplied`** lists what `tables` does not contain, in the order in which it runs: raw SQL, tables and views created from a `SELECT`, and definitions that this version cannot show. Raw SQL is written there in full, including any values in it. When the list is not empty, read it together with `tables`.
 
 A change that does not fit, such as a new column in a table that no migration creates, throws a `MigrationError` with the code `invalid`. After raw SQL, or anything else whose effect is not known, it is not an error, because the unknown part may have made it possible:
 
 | Change | Normally | After raw SQL |
 | --- | --- | --- |
-| Uses an unknown table, column or index | Error | Added to `notApplied` |
+| Uses an unknown table, column, index or check | Error | Added to `notApplied` |
 | Creates a table, column or index that already exists | Error | The new definition replaces the old one |
-| Drops a column used by a key or an index | Error, drop the key or index first | They disappear with the column |
+| Drops a column used by a key, an index, a check or a generated column | Error, drop that first | Keys, indexes and checks disappear with the column |
 | Drops a table that a foreign key refers to | Error, unless the same migration creates the table again | The table disappears, the foreign key stays |
 
 Names must match exactly, including upper and lower case. The file says what the migrations define, not what is in a particular database, so it does not replace [`verify`](#check-in-ci).
@@ -250,6 +253,17 @@ A single schema change is [atomic](https://docs.oracle.com/cd/E17952_01/mysql-8.
 3. Fill in `applied_at`.
 
 If the connection is lost in between, the row stays and every further run stops. A person looks whether the change is in the database, and then either fills in `applied_at`, or deletes the row to run the migration again.
+
+### MariaDB
+
+_Since version 0.2.0._
+
+Use `mysql` from `/mysql` and `Q.flavors.mysql`. The rules for MySQL above apply, and the tests run on MariaDB 11.4. ts-query writes SQL for MySQL, and MariaDB refuses some of it. The migration then fails and changes nothing:
+
+- **`dropCheck`**: MariaDB knows only `DROP CONSTRAINT`, so it has to be raw SQL. With [`allowRaw: false`](#forbid-raw-sql), a check cannot be dropped.
+- **`collation: "caseInsensitive"`** uses a MySQL collation that older versions such as 10.11 do not have. 11.4 accepts it.
+
+`Q.showIndexes` does not work on MariaDB. Migrations do not need it.
 
 ### DuckDB
 
