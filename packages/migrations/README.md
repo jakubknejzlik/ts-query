@@ -40,6 +40,7 @@ Run it in every deployment, before the new version of the application starts. It
 
 ## Also in the package
 
+- `composeMigrations` [joins migrations of several packages](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs#migrations-from-several-packages), for example shared and local ones.
 - `schemaJson` computes the final schema from the migrations without a database, as [one file](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs#the-current-schema-in-one-file) for people and agents to read.
 - `verify` [checks in CI](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs#check-in-ci) that new and existing databases end with the same schema.
 

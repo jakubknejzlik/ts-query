@@ -11,7 +11,8 @@ export type MigrationErrorCode =
   | "empty"
   | "failed"
   | "raw"
-  | "invalid";
+  | "invalid"
+  | "dependency";
 
 const messages: Record<MigrationErrorCode, string> = {
   duplicate: "is in the list twice",
@@ -23,6 +24,7 @@ const messages: Record<MigrationErrorCode, string> = {
   failed: "failed",
   raw: "is not allowed with `allowRaw: false`",
   invalid: "does not fit the migrations before it",
+  dependency: "breaks a dependency between packages",
 };
 
 export class MigrationError extends Error {
