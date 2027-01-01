@@ -1,4 +1,5 @@
 import type { Q } from "@jakub.knejzlik/ts-query";
+import type { Migration } from "./migration.js";
 
 export type Flavor = (typeof Q.flavors)[keyof typeof Q.flavors];
 
@@ -18,7 +19,7 @@ export interface SchemaItem {
   item: string;
 }
 
-/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres` or `mysql` to get one. */
+/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres`, `mysql` or `duckdb` to get one. */
 export interface Target {
   readonly flavor: Flavor;
   createLedger(): Promise<void>;
@@ -29,6 +30,11 @@ export interface Target {
    * a schema change on MySQL.
    */
   apply(rows: readonly NewLedgerRow[], statements: readonly string[]): Promise<void>;
+  /**
+   * Prepares a migration whose SQL depends on the database. The call itself throws on an invalid
+   * definition, the returned function runs right before the migration. `render` by default.
+   */
+  prepare?(migration: Migration): () => Promise<string[]>;
   /** Keeps other runs out while `run` works, where the database can do it. */
   exclusively<T>(run: () => Promise<T>): Promise<T>;
   /** Everything but the ledger, sorted. */

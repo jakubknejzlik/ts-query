@@ -31,14 +31,15 @@ Schema builders are checked. The matrix shows what ts-query supports, which can 
 than the database itself. Indexes, foreign keys, `showIndexes`, `showPrimaryKey`,
 `showForeignKeys`, `showCollations`, string lengths, collations, automatic IDs, unique
 constraints, primary keys over several columns, and all introspection on SQLite and MySQL are
-available since version 0.17, `alterColumn` since version 0.18, generated columns, `WITHOUT ROWID`,
-`showGeneratedColumns` and `showTableOptions` since version 0.20.
+available since version 0.17, `alterColumn` since version 0.18, `truncateTable`, generated columns,
+`WITHOUT ROWID`, `showGeneratedColumns` and `showTableOptions` since version 0.20.
 
 | Capability                                | DuckDB (tested 2.0) | PostgreSQL      | SQLite (3.35+)                            | MySQL (8.0+)                              | Timestream |
 | ----------------------------------------- | ------------------- | --------------- | ----------------------------------------- | ----------------------------------------- | ---------- |
 | `CREATE TABLE`, `DROP TABLE`              | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
+| Empty a table (`truncateTable`)           | Yes                 | Yes             | No; use `Q.delete`                        | Yes                                       | No         |
 | Add, drop, rename column                  | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
-| Change a column (`alterColumn`)           | No                  | Yes             | No                                        | Yes                                       | No         |
+| Change a column (`alterColumn`)           | Yes, with `toSQLStatements` since 0.20 | Yes             | No                                        | Yes                                       | No         |
 | `IF [NOT] EXISTS` on create or drop table | Yes                 | Yes             | Yes                                       | Yes                                       | No         |
 | `ALTER TABLE IF EXISTS`                   | Yes                 | Yes             | No                                        | No                                        | No         |
 | Nullable                                  | Yes                 | Yes             | Yes; adding `NOT NULL` needs a non-null default | Yes                                       | No         |
@@ -127,7 +128,8 @@ network resources. Always deserialize untrusted queries for DuckDB with
   `INCLUDE`, `NULLS FIRST/LAST` and `CONCURRENTLY`
 - Check constraints, names for primary keys and unique constraints, and adding or dropping
   them on an existing table
-- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys, and rebuilding a SQLite table
+- `DEFERRABLE`, `MATCH` and `NOT VALID` foreign keys
+- Rebuilding a SQLite table outside [migrations](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1)
 - Other collations and creating the PostgreSQL one
 - `USING` when a column changes its type, several changes in one `ALTER TABLE`, and
   `IF [NOT] EXISTS` on columns
@@ -165,18 +167,24 @@ Database references:
 
 ### 0.20.0
 
+`alterColumn` works on DuckDB through the new method `toSQLStatements`. `toSQL` still throws there.
+
 If you send serialized queries between services:
 
-- Upgrade the services that run the queries before the clients that send generated columns,
-  `WITHOUT ROWID` or the new introspection. Version 0.19 rejects them with `invalid_node`.
+- Upgrade the services that run the queries before the clients that send `truncateTable`, generated
+  columns, `WITHOUT ROWID` or the new introspection. Earlier versions reject them.
+- `Q.deserialize` accepts `truncateTable` only when `allowedNodes` contains `truncate_table`. If you
+  pass all `schemaNodeKinds` there, clients can now send it.
 - If `allowedNodes` contains `create_table` or `alter_table`, clients can now add generated columns.
   The `functions` allowlist applies to their expressions.
 
 These changes affect TypeScript types only:
 
-- `MetadataOperationType`, `IntrospectionOperation` and `SchemaNodeKind` have the new members
-  `show_generated_columns` and `show_table_options`, and `ColumnOptionName` has `generated`. Handle
-  them in exhaustive `switch` statements.
+- `MetadataOperationType` and `SchemaNodeKind` have the new members `truncate_table`,
+  `show_generated_columns` and `show_table_options`. `DdlOperation` has `truncate_table`,
+  `IntrospectionOperation` has the two new `show_` members, and `ColumnOptionName` has `generated`.
+  Handle them in exhaustive `switch` statements.
+- `Q.deserialize` can return a `TruncateTable`, `ShowGeneratedColumns` or `ShowTableOptions`.
 - `FlavorCapabilities` has the new required members `generatedColumns` and `withoutRowid`. Add them to
   custom capability objects. At runtime, a missing member means the feature is refused.
 

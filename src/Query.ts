@@ -1,6 +1,7 @@
 import {
   CreateTable,
   DropTable,
+  TruncateTable,
   AlterTable,
   CreateIndex,
   CreateIndexOptions,
@@ -693,6 +694,8 @@ const deserialize = (payload: string, options?: DeserializeOptions) => {
         return CreateTable.fromJSON(parsed);
       case OperationType.DROP_TABLE:
         return DropTable.fromJSON(parsed);
+      case OperationType.TRUNCATE_TABLE:
+        return TruncateTable.fromJSON(parsed);
       case OperationType.ALTER_TABLE:
         return AlterTable.fromJSON(parsed);
       case OperationType.SHOW_SCHEMAS:
@@ -796,6 +799,8 @@ export const Query = {
   ) => new CreateTable(name, options),
   dropTable: (name: string, options?: { ifExists?: boolean }) =>
     new DropTable(name, options),
+  /** Deletes all rows and restarts automatic IDs. Not supported on SQLite. */
+  truncateTable: (name: string) => new TruncateTable(name),
   alterTable: (name: string, options?: { ifExists?: boolean }) =>
     new AlterTable(name, options),
   createIndex: (name: string, options?: CreateIndexOptions) =>

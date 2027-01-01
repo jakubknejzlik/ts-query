@@ -68,6 +68,7 @@ export { DuckDBFlavor } from "./flavors/duckdb";
 export {
   CreateTable,
   DropTable,
+  TruncateTable,
   AlterTable,
   CreateIndex,
   DropIndex,
