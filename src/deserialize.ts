@@ -255,6 +255,10 @@ export function validateSerializedQuery(
         );
       if (kind === "select") invalid("Expected a SELECT subquery");
       validateSchemaNode(node);
+      // The functions of generated columns follow the same allowlist.
+      for (const column of node.columns ?? [node.action?.column])
+        if (column?.options?.generated)
+          push(column.options.generated.as, "expression");
       continue;
     }
     if (kind === "select" && node.type !== "SelectQuery")

@@ -206,6 +206,10 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         node.getColumns().forEach((c) => column(c.name));
       if (node instanceof CreateTable) {
         node
+          .getColumns()
+          .forEach((c) => expression(c.options.generated?.as, depth));
+      if (node instanceof CreateTable)
+        node
           .getForeignKeys()
           .forEach((key) => key.references.columns.forEach(column));
         node.getChecks().forEach((check) => condition(check.condition, depth));
@@ -216,6 +220,7 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         const action = node.getAction();
         if (action?.kind === "addColumn") {
           column(action.column.name);
+          expression(action.column.options.generated?.as, depth);
           if (action.references) column(action.references.column);
           if (action.check) condition(action.check.condition, depth);
         } else if (action?.kind === "alterColumn") {

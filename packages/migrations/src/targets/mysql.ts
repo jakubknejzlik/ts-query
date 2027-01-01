@@ -18,13 +18,15 @@ export interface MySQLOptions {
 const DATA_ONLY = /^\s*(insert|update|delete|replace)\b/i;
 // The name of the lock is shared by the whole server, so it contains the database.
 const LOCK = "SHA1(CONCAT(DATABASE(), '._migrations'))";
+// Only MySQL runs /*!80013 */, because MariaDB has no indexes on expressions. Only MariaDB runs /*M! */:
+// there, the name of a check is unique in its table, not in the database.
 const SCHEMA = `
   SELECT table_name AS \`table\`, 'column' AS kind,
       CONCAT(column_name, ' ', column_type, ' nullable=', is_nullable, ' default=', IFNULL(column_default, '-'), ' ', extra,
         ' collation=', IFNULL(collation_name, '-'), ' generated=', IFNULL(generation_expression, '-')) AS item
     FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name <> '_migrations'
   UNION ALL
-  SELECT table_name, 'index', CONCAT(index_name, ' ', seq_in_index, ' ', IFNULL(column_name, expression), ' ', IFNULL(sub_part, '-'),
+  SELECT table_name, 'index', CONCAT(index_name, ' ', seq_in_index, ' ', COALESCE(column_name /*!80013 , expression */), ' ', IFNULL(sub_part, '-'),
       ' ', IFNULL(collation, '-'), ' non_unique=', non_unique)
     FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name <> '_migrations'
   UNION ALL
@@ -38,7 +40,7 @@ const SCHEMA = `
   SELECT t.table_name, 'check', CONCAT(c.constraint_name, ' ', c.check_clause)
     FROM information_schema.check_constraints c
     JOIN information_schema.table_constraints t
-      ON t.constraint_schema = c.constraint_schema AND t.constraint_name = c.constraint_name
+      ON t.constraint_schema = c.constraint_schema AND t.constraint_name = c.constraint_name /*M! AND t.table_name = c.table_name */
     WHERE t.table_schema = DATABASE() AND t.table_name <> '_migrations'
   ORDER BY 1, 2, 3`;
 

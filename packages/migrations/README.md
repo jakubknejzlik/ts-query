@@ -1,6 +1,6 @@
 # ts-query migrations
 
-Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL and DuckDB.
+Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB.
 
 ```ts
 import { migrate, migration } from "@jakub.knejzlik/ts-query-migrations";
@@ -12,6 +12,8 @@ const addOrderTotal = migration("20261226193000_add_order_total", [
 
 await migrate(d1(env.DB), [addOrderTotal]);
 ```
+
+`schemaJson` computes the final schema from the same list without a database, as a file for people and agents to read.
 
 It needs ts-query 0.17 or newer. The rules and the whole documentation are in [Migrations](https://jakubknejzlik.github.io/ts-query/?path=/docs/10-migrations--docs), a small example is in [test/example](https://github.com/jakubknejzlik/ts-query/tree/main/packages/migrations/test/example).
 
@@ -25,7 +27,7 @@ cd packages/migrations
 npm ci
 npm run typecheck
 npm test                  # SQLite, DuckDB and local D1, needs Node 24
-npm run test:databases    # also PostgreSQL and MySQL, needs Docker
+npm run test:databases    # also PostgreSQL, MySQL and MariaDB, needs Docker
 ```
 
 `test:databases` leaves its containers running, so the next run is quick. Stop them with `docker compose -f test/compose.yaml down`.

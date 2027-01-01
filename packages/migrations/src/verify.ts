@@ -1,8 +1,8 @@
 import type { Migration } from "./migration.js";
-import { migrate } from "./migrate.js";
+import { migrate, type RawOptions } from "./migrate.js";
 import type { SchemaItem, Target } from "./target.js";
 
-export interface VerifyOptions<T extends Target> {
+export interface VerifyOptions<T extends Target> extends RawOptions {
   /** Returns a new empty database. It is called twice. */
   create: () => Promise<T> | T;
   /** The migrations of the main branch, which production already has. */
@@ -25,19 +25,20 @@ const lines = (schema: SchemaItem[]) => schema.map(({ table, kind, item }) => `$
  * The check for CI. Builds one database from zero and one the way production
  * gets there, and throws when a migration fails or the schemas differ.
  */
-export async function verify<T extends Target>({ create, base, migrations, seed }: VerifyOptions<T>): Promise<void> {
+export async function verify<T extends Target>(options: VerifyOptions<T>): Promise<void> {
+  const { create, base, migrations, seed, allowRaw } = options;
   const production = await create();
   const untouched = lines(await production.readSchema());
   await assertNew(production);
-  await migrate(production, base);
+  await migrate(production, base, { allowRaw });
   await seed?.(production);
-  await migrate(production, migrations);
+  await migrate(production, migrations, { allowRaw });
 
   const fromZero = await create();
   await assertNew(fromZero);
   // Something may already be there, such as the tables of an extension, but the same both times.
   if (lines(await fromZero.readSchema()).join() !== untouched.join()) throw new Error(NOT_NEW);
-  await migrate(fromZero, migrations);
+  await migrate(fromZero, migrations, { allowRaw });
 
   const a = lines(await production.readSchema());
   const b = lines(await fromZero.readSchema());
