@@ -1,6 +1,6 @@
 # ts-query migrations
 
-Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL and MySQL.
+Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL and DuckDB.
 
 ```ts
 import { migrate, migration } from "@jakub.knejzlik/ts-query-migrations";
@@ -24,7 +24,7 @@ npm ci && npm run build   # in the root
 cd packages/migrations
 npm ci
 npm run typecheck
-npm test                  # SQLite and local D1, needs Node 24
+npm test                  # SQLite, DuckDB and local D1, needs Node 24
 npm run test:databases    # also PostgreSQL and MySQL, needs Docker
 ```
 

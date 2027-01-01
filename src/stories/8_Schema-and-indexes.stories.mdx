@@ -253,7 +253,7 @@ Each `alterTable` builder makes exactly one change. Use another builder for the 
 _Since version 0.18._
 
 `alterColumn` changes the type, nullability and default of an existing column on PostgreSQL
-and MySQL.
+and MySQL, and since version 0.20 [on DuckDB](#change-a-column-on-duckdb).
 
 <CodePreview
   code={`const changes = [
@@ -286,8 +286,29 @@ you leave out is removed. `nullable` is required.
   `decimal` with fewer decimal places or a `timestamp` changed to `date` loses the rest.
 - **PostgreSQL** refuses a type change without an automatic conversion, such as text to a
   number. Write that one in SQL with `USING`.
-- **SQLite, Cloudflare D1 and DuckDB** throw an `UnsupportedOperationError`. On SQLite and D1,
-  [rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1).
+- **SQLite and Cloudflare D1** throw an `UnsupportedOperationError`.
+  [Rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1) instead.
+
+#### Change a column on DuckDB
+
+_Since version 0.20._
+
+DuckDB accepts only one change per statement, so `toSQL` throws and `toSQLStatements` returns
+all statements. **Run them in this order in one transaction.** Otherwise a failure in the middle
+leaves the column half changed. [Migrations](?path=/docs/10-migrations--docs#duckdb) do this for you.
+
+<CodePreview
+  code={`return Q.alterTable('events').alterColumn('label', T.string(), {
+  nullable: false,
+  default: L.string(''),
+}).toSQLStatements(Q.flavors.duckdb);`}
+/>
+
+- `toSQLStatements` works for every schema builder and database. Elsewhere it returns the single
+  statement of `toSQL`.
+- DuckDB refuses to change a column in a primary key, unique constraint or `CHECK`, and a table
+  that has an index or is referenced by a foreign key.
+- DuckDB does not enforce string lengths, so a shorter length does not fail on longer text.
 
 ## Drop a table
 

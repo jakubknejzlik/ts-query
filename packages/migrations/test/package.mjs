@@ -19,6 +19,7 @@ import { sqlite } from "@jakub.knejzlik/ts-query-migrations/sqlite";
 import "@jakub.knejzlik/ts-query-migrations/d1";
 import "@jakub.knejzlik/ts-query-migrations/postgres";
 import "@jakub.knejzlik/ts-query-migrations/mysql";
+import "@jakub.knejzlik/ts-query-migrations/duckdb";
 
 const database = new DatabaseSync(":memory:");
 const migrations = [
