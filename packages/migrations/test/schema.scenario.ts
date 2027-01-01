@@ -291,6 +291,51 @@ describe("schemaJson", () => {
   });
 });
 
+describe("allowIncomplete: false", () => {
+  const strict = (statement: Statement) => schemaJson(history([customers], [statement]), { allowIncomplete: false });
+  const select = Q.select().from("customers");
+  const changed = (definition: object, change: object) => ({
+    toSQL: () => "",
+    toJSON: () => ({ ...JSON.parse(JSON.stringify(definition)), ...change }),
+  });
+
+  it.each<[string, Statement, string]>([
+    ["a table from a SELECT", Q.createTableAs("copy", select), "the columns of a SELECT are known only to the database"],
+    ["a view", Q.createViewAs("active", select), "the columns of a SELECT are known only to the database"],
+    ["raw SQL", raw, "the effect of raw SQL is known only to the database"],
+    ["an unknown operation", changed(orders, { type: "rename_table" }), "does not know the operation"],
+    ["an unknown part of a table", changed(orders, { comment: "x" }), "comment of table orders is not shown in tables"],
+  ])("refuses %s", (_, statement, reason) => {
+    expect(() => strict(statement)).toThrow(
+      expect.objectContaining({
+        code: "incomplete",
+        key: "20260102000000_step",
+        message: expect.stringMatching(new RegExp(`: statement 1: .*${reason}`)),
+      })
+    );
+    expect(schema([customers], [statement]).notApplied).toHaveLength(1);
+  });
+
+  it("writes the same file as without it when nothing is missing", () => {
+    const list = [...shared, ...local];
+    expect(schemaJson(list, { allowIncomplete: false })).toBe(schemaJson(list));
+  });
+
+  it("is separate from allowRaw, which also covers changes of rows", () => {
+    const update = Q.update("customers").set({ email: Q.raw("lower(email)") }).where(Cond.equal("id", 1));
+    expect(() => strict(update)).not.toThrow();
+    const both = { allowRaw: false, allowIncomplete: false };
+    expect(() => schemaJson(history([customers], [update]), both)).toThrow(expect.objectContaining({ code: "raw" }));
+  });
+
+  it("accepts a copy of a table written without CREATE TABLE AS", async () => {
+    const copy = Q.createTable("copy").column("id", T.int32(), { primaryKey: true });
+    const list = history([customers], [copy, Q.insert("copy").select(Q.select().addField("id").from("customers"), ["id"])]);
+    expect(JSON.parse(schemaJson(list, { allowIncomplete: false })).tables).toHaveLength(2);
+    expect(await migrate(sqlite(new DatabaseSync(":memory:")), list)).toHaveLength(2);
+  });
+});
+
 describe("allowRaw: false", () => {
   const nested = Q.update("customers")
     .set({ email: Q.raw("lower(email)") })

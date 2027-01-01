@@ -144,7 +144,7 @@ Pass only `initial`. A newer migration in the list would be recorded too, and it
 
 **4. From then on, run `migrate` with all migrations** in every deployment, as [above](#run-migrations). It applies what comes after the baseline. A new database runs everything from the start.
 
-To keep the schema [in one file](#the-current-schema-in-one-file) without exceptions, [forbid raw SQL](#forbid-raw-sql) from the first migration. It cannot be done later if the history contains some.
+To keep the schema [in one file](#the-current-schema-in-one-file) without exceptions, [forbid raw SQL](#forbid-raw-sql) and [require a complete schema](#require-a-complete-schema) from the first migration. It cannot be done later if the history already contains an exception.
 
 ## Write a migration
 
@@ -217,6 +217,7 @@ The table `_migrations` (`ts_query_migrations` on Iceberg) has a row for each ap
 | `dependency` | `composeMigrations` found a package that uses a table of another one without requiring it, or before it exists | See [Migrations from several packages](#migrations-from-several-packages) |
 | `not_empty`, `empty` | The database cannot get a [baseline](#start-in-an-existing-project) | Use `migrate` |
 | `raw` | A migration contains raw SQL and `allowRaw` is `false` | See [Forbid raw SQL](#forbid-raw-sql) |
+| `incomplete` | `schemaJson` cannot show a change and `allowIncomplete` is `false` | See [Require a complete schema](#require-a-complete-schema) |
 | `invalid` | `schemaJson` found a change that does not fit the migrations before it | See [schema.json](#the-current-schema-in-one-file) |
 | `failed` | The database refused a statement. The original error is in `cause` | See [below](#when-a-migration-fails-in-the-middle) |
 
@@ -326,11 +327,42 @@ A change that does not fit, such as a new column in a table that no migration cr
 
 Names must match exactly, including upper and lower case. The file says what the migrations define, not what is in a particular database, so it does not replace [`verify`](#check-in-ci).
 
+### Require a complete schema
+
+_Since version 0.4.0._
+
+To get an error instead of an entry in `notApplied`, use `allowIncomplete: false`:
+
+```ts
+writeFileSync("schema.json", schemaJson(migrations, { allowRaw: false, allowIncomplete: false }));
+```
+
+It covers everything that would be in `notApplied`, not only tables and views created from a `SELECT`. The error has the code `incomplete` and the key of the migration, and the script ends before it writes the file, so the check in CI fails too.
+
+The two options do not replace each other:
+
+| | `allowRaw: false` | `allowIncomplete: false` |
+| --- | --- | --- |
+| A string with SQL | Error | Error |
+| `Q.raw` in a change of rows, for example in an `update` | Error | Allowed, the schema stays the same |
+| `createTableAs`, `createViewAs` | Allowed | Error |
+| A definition that this version cannot show | Allowed | Error |
+| Where it works | `schemaJson`, `migrate`, `baseline`, `verify` | `schemaJson` |
+
+Instead of `createTableAs`, create the table with its columns and then fill it. On MySQL and MariaDB these are [two migrations](#mysql):
+
+```ts
+Q.createTable("order_archive").column("id", T.int32(), { primaryKey: true }),
+Q.insert("order_archive").select(Q.select().addField("id").from("orders"), ["id"]),
+```
+
+The option looks at the whole history, so a project that already applied such a migration cannot turn it on.
+
 ## Forbid raw SQL
 
 _Since version 0.2.0._
 
-By default, raw SQL is allowed. To make sure that `schema.json` describes everything the migrations do, turn it off:
+By default, raw SQL is allowed. To have all migrations written in ts-query, turn it off:
 
 ```ts
 schemaJson(migrations, { allowRaw: false });
@@ -338,7 +370,7 @@ await migrate(d1(env.DB), migrations, { allowRaw: false });
 await verify({ create, base, migrations, allowRaw: false });
 ```
 
-This refuses strings and also `Q.raw` inside a statement, for example in an `update`. It uses the safe mode of [`Q.deserialize`](?path=/docs/7-guarding-untrusted-queries--docs), which accepts only names made of letters without accents, digits and underscores. `baseline` has the same option.
+This refuses strings and also `Q.raw` inside a statement, for example in an `update`. It uses the safe mode of [`Q.deserialize`](?path=/docs/7-guarding-untrusted-queries--docs), which accepts only names made of letters without accents, digits and underscores. `baseline` has the same option. Tables and views created from a `SELECT` are not raw SQL, `schemaJson` can [refuse them separately](#require-a-complete-schema).
 
 The whole list is checked before the database is changed, including migrations that were applied long ago. An applied migration cannot be edited, so use the option only in a project that has no raw SQL in its history. On SQLite and D1, changes that need [a rebuild in SQL](#rebuild-a-table-yourself) are then not possible.
 
