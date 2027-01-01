@@ -6,9 +6,9 @@ import { MigrationGuide } from "../../packages/studio/stories/migrations/Migrati
 # Migrations
 
 `@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
-It works with Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB, and is tested on all of them.
+It works with Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and [Apache Iceberg](#apache-iceberg-and-amazon-s3-tables), and is tested on all of them.
 
-_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB and MariaDB are supported since version 0.2.0._
+_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB and MariaDB are supported since version 0.2.0, Apache Iceberg since version 0.3.0._
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
@@ -43,7 +43,7 @@ In a real project, migrations that were applied stay in the list. This page can 
 2. **A migration runs when its key is not in the ledger.** Nothing else decides. A migration that is older than the last applied one still runs.
 3. **Missing migrations run in key order.** The time in the key only sorts them.
 4. **A migration on the main branch never changes.** A mistake is fixed by a new migration. There are no down migrations.
-5. **A migration and its ledger row are written together**, or not at all. MySQL cannot do this for schema changes, so there a migration contains [a single schema change](#mysql).
+5. **A migration and its ledger row are written together**, or not at all. MySQL cannot do this for schema changes, so there a migration contains [a single schema change](#mysql). Iceberg cannot do it either, and [finds out after a failure](#apache-iceberg-and-amazon-s3-tables) what happened.
 6. **When the history does not match the code, the run stops** before it changes anything.
 7. **CI builds the database twice**: from zero, and from the state of the main branch. Both must end with the same schema.
 
@@ -76,6 +76,7 @@ await migrate(d1(env.DB), migrations);
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
 | MySQL, MariaDB | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
 | DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
+| Apache Iceberg | `iceberg` from `/iceberg` | The same, after `USE catalog.namespace` |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
 
@@ -201,7 +202,7 @@ A new version of `shared` can bring a migration that is older than the newest on
 
 ## The ledger
 
-The table `_migrations` has a row for each applied migration: its `name`, the `checksum` of its definition and the time in `applied_at`.
+The table `_migrations` (`ts_query_migrations` on Iceberg) has a row for each applied migration: its `name`, the `checksum` of its definition and the time in `applied_at`.
 
 **The checksum covers the definition, not the SQL.** It is computed from the JSON of the statements. Formatting the file, or a new version of ts-query that renders the same definition differently, does not look like an edited migration. A new database then gets the SQL of the new version, while older databases keep what the old version produced, so look for such changes in the [upgrade notes](?path=/docs/9-database-support--docs).
 
@@ -255,6 +256,7 @@ The check fails when a migration from `base` was edited, when a new migration fa
 | PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Tables outside the current schema, views, triggers, functions, types, sequences, definitions of custom collations |
 | MySQL, MariaDB | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
 | DuckDB | Everything in the text of tables, indexes, views and sequences | Objects outside the current schema, types, macros |
+| Apache Iceberg | Columns with type, `NOT NULL` and default, partitions, sorting, format version | Tables in other namespaces, table properties, views |
 
 Use the same database engine and version as production.
 
@@ -360,6 +362,7 @@ The check compares the schema, not the data. Two migrations that change the same
 | PostgreSQL | One transaction, schema changes included | Nothing stays. Fix and run again |
 | SQLite | One transaction, schema changes included | Nothing stays. Fix and run again |
 | DuckDB | One transaction, schema changes included | Nothing stays. Fix and run again |
+| Apache Iceberg | Not possible. A marker in the table says whether the change happened | Fix and run again |
 | D1 | One `batch()`, because D1 [refuses `BEGIN` and `COMMIT`](https://developers.cloudflare.com/d1/worker-api/d1-database/) | Nothing stays. Fix and run again |
 | MySQL, data only | One transaction | Nothing stays. Fix and run again |
 | MySQL, schema change | Not possible, see below | Depends on the kind of failure |
@@ -415,11 +418,53 @@ DuckDB refuses some changes that other databases accept. Nothing stays after suc
 - **`alterColumn` needs ts-query 0.20 or newer**, and cannot change a column in a primary key, unique constraint or `CHECK`. It runs as [several statements](?path=/docs/8-schema-and-indexes--docs#change-a-column) in the transaction of the migration.
 - `addForeignKey` and `dropForeignKey` are [not available](?path=/docs/9-database-support--docs).
 
-The ledger is in the current database and schema. To migrate an attached DuckDB database, run `USE` on the connection first. **Other attached catalogs, such as Apache Iceberg or DuckLake, are refused.** Iceberg has no primary keys, and it is not verified that it can commit a schema change together with the ledger row.
+The ledger is in the current database and schema. To migrate an attached DuckDB database, run `USE` on the connection first. For Apache Iceberg, use the [target below](#apache-iceberg-and-amazon-s3-tables). Other attached catalogs, such as DuckLake, are refused.
+
+### Apache Iceberg and Amazon S3 Tables
+
+_Since version 0.3.0._
+
+DuckDB is the engine, the tables are in an Iceberg REST catalog. Attach the catalog, choose a namespace and pass the connection to `iceberg`. This is how it looks with [Amazon S3 Tables](https://duckdb.org/docs/2.0/core_extensions/iceberg/catalogs.html#amazon-s3-tables):
+
+```ts
+import { DuckDBInstance } from "@duckdb/node-api";
+import { iceberg } from "@jakub.knejzlik/ts-query-migrations/iceberg";
+
+const connection = await (await DuckDBInstance.create()).connect();
+await connection.run("INSTALL aws; INSTALL httpfs; INSTALL iceberg; LOAD aws; LOAD httpfs; LOAD iceberg");
+await connection.run("CREATE SECRET (TYPE s3, PROVIDER credential_chain)");
+await connection.run("ATTACH 'arn:aws:s3tables:eu-west-1:123456789012:bucket/my-bucket' AS lake (TYPE iceberg, ENDPOINT_TYPE s3_tables)");
+await connection.run("USE lake.my_namespace"); // the namespace has to exist
+
+await migrate(iceberg(connection), migrations);
+```
+
+**The tests run against the reference REST catalog of Iceberg, limited to what S3 Tables documents. A real S3 table bucket has not been tested yet**, so try it on a test bucket first.
+
+Iceberg commits each table separately, so a migration and its ledger row cannot be written together:
+
+- **A migration changes one table.** All its statements are one commit, so either all of them happen or none. `CREATE TABLE` and `DROP TABLE` must be alone in their migration. Anything else is refused before the run changes the database.
+- **The change leaves a marker in the table**, the property `ts-query.migration`, in the same commit. The ledger gets one row before the change, with `applied_at = NULL`, and another one after it. When a run ends in between, the next run reads the marker, adds the missing row or runs the migration again. Nobody has to repair anything. Rows that stay with `applied_at = NULL` are harmless.
+- **The ledger is the table `ts_query_migrations`** in the same namespace, because S3 Tables [does not accept](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-tables-buckets-naming.html) a name that starts with an underscore.
+
+What Iceberg and DuckDB cannot do:
+
+| | What to do |
+| --- | --- |
+| Primary keys, unique constraints, foreign keys, checks, indexes | Leave them out. Nothing guards duplicates, so the application has to |
+| `T.json()`, collations, generated columns, views | Use `T.string()` for JSON |
+| Default values other than `NULL` | Create the table with `iceberg(connection, { formatVersion: 3 })`. Check first that everything that reads the table supports format 3 |
+| Adding a `NOT NULL` column, or `NOT NULL` on an existing column | Keep the column nullable |
+| Changing a type to another than a wider one, such as `int32` to `int64` | Add a new column and copy the data |
+| `CREATE TABLE … AS` | Create the table, and insert the rows in the next migration |
+
+Partitions need raw SQL: `CREATE TABLE events (id BIGINT, created DATE) PARTITIONED BY (month(created))`. Write names in lowercase, otherwise AWS analytics services do not see the table.
 
 ### Two runs at the same time
 
 PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). On DuckDB, runs in one process wait for each other, and a second process cannot open the file while the first one has it open for writing. SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
+
+Iceberg has no lock. Each commit says which version of the table it changes, so the slower run is refused, sees the marker of the faster one and continues. A write of an application at the same moment is refused in the same way, and the run then repeats the migration up to ten times. **Do not start two runs at once when a migration creates or drops a table that another migration in the same run drops or creates again**: the catalog cannot check the version of a table that is being dropped.
 
 `node:sqlite` does not wait for another process by default and fails with `database is locked`. Open the database with a timeout: `new DatabaseSync(file, { timeout: 5000 })`.
 

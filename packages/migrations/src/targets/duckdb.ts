@@ -29,7 +29,9 @@ export function duckdb(db: DuckDBLike): Target {
   const read = async (sql: string) => (await db.runAndReadAll(sql)).getRowObjectsJson();
   const exclusively = async <T>(run: () => Promise<T>) => {
     const [database] = (await read(DATABASE)) as { name: string; type: string; place: string }[];
-    // Iceberg and others have no primary keys, and may not change two tables in one transaction.
+    // Others have no primary keys, and may not change two tables in one transaction.
+    if (database?.type === "iceberg")
+      throw new Error(`"${database.name}" is an Iceberg catalog. Use \`iceberg\` from @jakub.knejzlik/ts-query-migrations/iceberg`);
     if (database?.type !== "duckdb")
       throw new Error(`Migrations need a DuckDB database, but "${database?.name}" is ${database?.type ?? "unknown"}`);
     const { place } = database;
