@@ -178,6 +178,8 @@ function tableItems(metadata: any): string[] {
  * Apache Iceberg tables in a REST catalog, such as Amazon S3 Tables, attached to DuckDB. Needs a
  * connection that nothing else uses during the run, after `USE catalog.namespace`.
  *
+ * Experimental: not verified on a real S3 table bucket.
+ *
  * Iceberg cannot commit a table together with the ledger. The ledger therefore gets a row before the
  * change and another one after it, and the change itself leaves a marker in the table. When a run
  * ends in between, the marker tells the next run whether the change happened.

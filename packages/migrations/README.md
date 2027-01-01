@@ -1,6 +1,6 @@
 # ts-query migrations
 
-Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB, DuckDB and Apache Iceberg.
+Applies database migrations written with [ts-query](https://github.com/jakubknejzlik/ts-query) to Cloudflare D1, SQLite, PostgreSQL, MySQL, MariaDB and DuckDB. Apache Iceberg, including Amazon S3 Tables, is experimental and has not been verified on a real S3 table bucket.
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
