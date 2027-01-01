@@ -204,10 +204,12 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         .forEach((name) => visitor.onTable?.(name, undefined, depth));
       if (node instanceof CreateTable || node instanceof CreateIndex)
         node.getColumns().forEach((c) => column(c.name));
-      if (node instanceof CreateTable)
+      if (node instanceof CreateTable) {
         node
           .getForeignKeys()
           .forEach((key) => key.references.columns.forEach(column));
+        node.getChecks().forEach((check) => condition(check.condition, depth));
+      }
       if (node instanceof CreateIndex && node.getWhere())
         condition(node.getWhere()!, depth);
       if (node instanceof AlterTable) {
@@ -215,12 +217,19 @@ export function walk(query: GuardQuery, visitor: QueryVisitor): void {
         if (action?.kind === "addColumn") {
           column(action.column.name);
           if (action.references) column(action.references.column);
+          if (action.check) condition(action.check.condition, depth);
         } else if (action?.kind === "alterColumn") {
           column(action.column.name);
         } else if (action?.kind === "addForeignKey") {
           action.foreignKey.columns.forEach(column);
           action.foreignKey.references.columns.forEach(column);
-        } else if (action && action.kind !== "dropForeignKey") {
+        } else if (action?.kind === "addCheck") {
+          condition(action.check.condition, depth);
+        } else if (
+          action &&
+          action.kind !== "dropForeignKey" &&
+          action.kind !== "dropCheck"
+        ) {
           column(action.name);
           if (action.kind === "renameColumn") column(action.newName);
         }

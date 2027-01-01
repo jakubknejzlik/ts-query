@@ -364,6 +364,65 @@ describe.each([
     expect(ratios).toEqual([{ ratio: null }]);
   });
 
+  // Keep it in step with src/check-execution.test.ts.
+  it("enforces, lists and changes checks", async () => {
+    const run = (query: { serialize(): string }) => api(db, query.serialize());
+    const insert = (row: Record<string, unknown>) =>
+      run(Q.insert("checked").values([row as never]));
+    const alter = Q.alterTable("checked");
+    const list = async () => (await run(Q.showChecks("checked"))).rows;
+    await run(Q.dropTable("checked", { ifExists: true }));
+    try {
+      await run(
+        Q.createTable("checked")
+          .column("price", T.int32(), {
+            check: { condition: Cond.greaterThan("price", 0) },
+          })
+          .column("status", T.string({ length: 20 }))
+          .check(Cond.in("status", ["new", "it's"]), { name: "status_ck" })
+      );
+      await insert({ price: 1, status: "it's" });
+      await insert({ price: null, status: null });
+      await expect(insert({ price: 0, status: "new" })).rejects.toThrow();
+      await expect(insert({ price: 1, status: "old" })).rejects.toThrow();
+      await run(
+        alter.addColumn("paid", T.int32(), {
+          check: {
+            name: "paid_ck",
+            condition: Cond.columnLessThanOrEqual("paid", "price"),
+          },
+        })
+      );
+      await expect(insert({ price: 1, paid: 2 })).rejects.toThrow("paid_ck");
+      await run(alter.addCheck(Cond.lessThan("price", 9), { name: "max_ck" }));
+      await expect(insert({ price: 9 })).rejects.toThrow("max_ck");
+      const mysql = dialect === "mysql";
+      expect(await list()).toEqual([
+        {
+          constraint_name: mysql ? "checked_chk_1" : "checked_price_check",
+          expression: mysql ? "(`price` > 0)" : "(price > 0)",
+        },
+        {
+          constraint_name: "max_ck",
+          expression: mysql ? "(`price` < 9)" : "(price < 9)",
+        },
+        {
+          constraint_name: "paid_ck",
+          expression: mysql ? "(`paid` <= `price`)" : "(paid <= price)",
+        },
+        {
+          constraint_name: "status_ck",
+          expression: expect.stringContaining(mysql ? "'it\\'s'" : "'it''s'"),
+        },
+      ]);
+      await run(alter.dropCheck("max_ck"));
+      await insert({ price: 9 });
+      expect(await list()).toHaveLength(3);
+    } finally {
+      await run(Q.dropTable("checked"));
+    }
+  });
+
   it("opens a table without a key, whatever its types", async () => {
     const postgres = db.flavor === Q.flavors.postgres;
     await db.run("DROP TABLE IF EXISTS plain", []);
