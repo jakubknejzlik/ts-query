@@ -18,7 +18,7 @@ const header = (page: Page, name: string) =>
 test("shows the database and schema.json after each migration", async ({ page }) => {
   await expect(header(page, "quantity")).toBeVisible();
   await expect(header(page, "status")).toHaveCount(0);
-  await page.getByLabel("Add the order status", { exact: true }).check();
+  await page.getByLabel("Add order status", { exact: true }).check();
   await expect(header(page, "status")).toBeVisible();
 
   await page.getByRole("button", { name: "All", exact: true }).click();

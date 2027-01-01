@@ -38,7 +38,7 @@ export const steps: Step[] = [
   {
     migration: addOrderStatus,
     source: addOrderStatusSource,
-    title: "Add the order status",
+    title: "Add order status",
     note: "Existing rows get the default.",
   },
   {
