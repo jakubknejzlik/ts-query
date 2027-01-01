@@ -61,7 +61,7 @@ export class ExpressionBase implements ISerializable, ISequelizable {
       return expr;
     }
     if (value instanceof Condition) {
-      return Condition.deserialize(value);
+      return Condition.deserialize(value)!;
     }
     return value;
   }
@@ -258,7 +258,7 @@ export class FunctionExpression extends Expression<ExpressionValue[]> {
 }
 
 export class OperationExpression extends Expression<ExpressionValue[]> {
-  constructor(public operation, ...args: ExpressionValue[]) {
+  constructor(public operation: any, ...args: ExpressionValue[]) {
     super(args);
   }
   toSQL(flavor: ISQLFlavor, options?: ISequelizableOptions): string {

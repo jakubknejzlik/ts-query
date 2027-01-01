@@ -32,7 +32,7 @@ describe("PostgreSQL case-insensitive built-in functions (#29)", () => {
   async function execute(sql: string, bindings?: unknown[]) {
     try {
       return await db.query(sql, bindings);
-    } catch (error) {
+    } catch (error: any) {
       throw new Error(`PostgreSQL ${error.code}: ${error.message}`);
     }
   }
