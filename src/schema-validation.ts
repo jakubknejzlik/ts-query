@@ -171,7 +171,7 @@ function validateTableConstraints(node: any): void {
       );
       requireNoWriteToGenerated(
         key.references,
-        columns.some((c) => !!c.options.generated)
+        columns.some((c: any) => !!c.options.generated)
       );
       if (key.references.name !== undefined) names.push(key.references.name);
     });
@@ -218,9 +218,12 @@ export function validateSchemaNode(node: any): void {
         // Absent when unused, so false is never written.
         if (node.withoutRowid !== true)
           invalidDdl("withoutRowid must be true or absent");
-        if (!node.primaryKey && !node.columns.some((c) => c.options.primaryKey))
+        if (
+          !node.primaryKey &&
+          !node.columns.some((c: any) => c.options.primaryKey)
+        )
           invalidDdl("WITHOUT ROWID requires a primary key");
-        if (node.columns.some((c) => c.options.autoIncrement))
+        if (node.columns.some((c: any) => c.options.autoIncrement))
           invalidDdl("WITHOUT ROWID cannot be combined with autoIncrement");
       }
       break;
