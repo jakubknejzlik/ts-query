@@ -209,7 +209,7 @@ await verify({ create, base, migrations, allowRaw: false });
 
 This refuses strings and also `Q.raw` inside a statement, for example in an `update`. It uses the safe mode of [`Q.deserialize`](?path=/docs/7-guarding-untrusted-queries--docs), which accepts only names made of letters without accents, digits and underscores. `baseline` has the same option.
 
-The whole list is checked before the database is changed, including migrations that were applied long ago. An applied migration cannot be edited, so use the option only in a project that has no raw SQL in its history. Without raw SQL, a table [cannot be rebuilt](#rebuilding-a-table-on-sqlite-and-d1) on SQLite and D1.
+The whole list is checked before the database is changed, including migrations that were applied long ago. An applied migration cannot be edited, so use the option only in a project that has no raw SQL in its history. On SQLite and D1, changes that need [a rebuild in SQL](#rebuild-a-table-yourself) are then not possible.
 
 ## Order and parallel branches
 
