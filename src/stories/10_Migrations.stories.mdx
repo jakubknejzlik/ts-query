@@ -1,4 +1,5 @@
 import { Meta } from "@storybook/addon-docs";
+import { MigrationGuide } from "../../packages/studio/stories/migrations/MigrationGuide";
 
 <Meta title="10. Migrations" />
 
@@ -24,6 +25,17 @@ export default migration("20261226193000_add_order_total", [
 ```
 
 A new project continues with [Run migrations](#run-migrations). If the database already has tables, see [Start in an existing project](#start-in-an-existing-project).
+
+## Try it
+
+Switch the migrations on and off. Each change runs the selected ones from zero in a SQLite database in your browser, and shows the result in [ts-query Studio](?path=/docs/ts-query-studio-overview--docs) and as [schema.json](#the-current-schema-in-one-file). The table `_migrations` is [the ledger](#the-ledger).
+
+- Use _Run up to here_ to see the database after a particular migration.
+- Switch on _Close small orders_ without _Add the order status_ to see what a failed migration leaves behind.
+
+<MigrationGuide />
+
+In a real project, migrations that were applied stay in the list. This page can leave them out only because it starts with an empty database each time. It is also available [on the whole page](?path=/story/11-migrations-playground--playground).
 
 ## The rules
 
