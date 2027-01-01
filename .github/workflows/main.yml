@@ -27,6 +27,20 @@ jobs:
       - run: npm test
 
   # Runs next to the build matrix, so it does not add to the total time.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  # Runs next to the build matrix, so it does not add to the total time.
   studio:
     uses: ./.github/workflows/studio.yml
 
