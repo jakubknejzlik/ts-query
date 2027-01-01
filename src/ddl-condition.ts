@@ -1,4 +1,5 @@
 import {
+  CheckConstraint,
   DdlLiteral,
   ddlIdentifier,
   ddlObject,
@@ -6,14 +7,19 @@ import {
   validateLiteral,
 } from "./ddl-types";
 
+/** A check as it is stored and serialized. */
+export interface CheckDefinition extends Omit<CheckConstraint, "condition"> {
+  readonly condition: object;
+}
+
 /**
- * Renders the condition of a partial index from its serialized form.
+ * Renders the condition of a partial index or a check from its serialized form.
  *
  * DDL cannot take bound parameters, so unlike a query condition this accepts only
  * plain columns and literals. Functions, raw SQL, subqueries, LIKE and Dates are
  * rejected. Validation is the same walk with its output ignored.
  */
-export function indexConditionSQL(
+export function ddlConditionSQL(
   node: any,
   identifier: (name: string) => string = (name) => name,
   literal: (value: DdlLiteral) => string = () => ""
@@ -27,12 +33,14 @@ export function indexConditionSQL(
   };
   const constant = (value: unknown): string => {
     if (typeof value !== "string" || !value.startsWith("!!!"))
-      invalidDdl("Index conditions accept only string, number, boolean values");
+      invalidDdl(
+        "Schema conditions accept only string, number, boolean values"
+      );
     let parsed: unknown;
     try {
       parsed = JSON.parse((value as string).slice(3));
     } catch {
-      invalidDdl("Invalid literal in index condition");
+      invalidDdl("Invalid literal in schema condition");
     }
     if (parsed === null)
       invalidDdl("Use Cond.isNull or Cond.isNotNull to compare with NULL");
@@ -47,7 +55,7 @@ export function indexConditionSQL(
   const comparisons = ["=", "!=", ">", "<", ">=", "<="];
   const list = (value: any): any[] => {
     if (!Array.isArray(value) || !value.length)
-      invalidDdl("Expected a non-empty array in index condition");
+      invalidDdl("Expected a non-empty array in schema condition");
     return Array.from(value);
   };
   const render = (value: any): string => {
@@ -88,8 +96,19 @@ export function indexConditionSQL(
         ddlObject(value, ["type", "condition"]);
         return `NOT (${render(value.condition)})`;
       default:
-        return invalidDdl("Unsupported condition in a partial index");
+        return invalidDdl("Unsupported condition in a schema definition");
     }
   };
   return render(node);
+}
+/** Validates a serialized check and returns the columns it uses. */
+export function checkColumns(value: any): string[] {
+  ddlObject(value, ["name", "condition"]);
+  if (value.name !== undefined) ddlIdentifier(value.name);
+  const columns: string[] = [];
+  ddlConditionSQL(value.condition, (name) => {
+    columns.push(name);
+    return name;
+  });
+  return columns;
 }
