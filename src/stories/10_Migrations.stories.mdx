@@ -5,9 +5,9 @@ import { Meta } from "@storybook/addon-docs";
 # Migrations
 
 `@jakub.knejzlik/ts-query-migrations` applies database migrations written with ts-query.
-It works with Cloudflare D1, SQLite, PostgreSQL and MySQL, and is tested on all four.
+It works with Cloudflare D1, SQLite, PostgreSQL, MySQL and DuckDB, and is tested on all five.
 
-_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer._
+_Available on npm since version 0.1.0, which needs ts-query 0.17 or newer. DuckDB is supported since version 0.2.0._
 
 ```sh
 npm install @jakub.knejzlik/ts-query @jakub.knejzlik/ts-query-migrations
@@ -61,6 +61,7 @@ await migrate(d1(env.DB), migrations);
 | SQLite | `sqlite` from `/sqlite` | `DatabaseSync` from `node:sqlite`, with a [`timeout`](#two-runs-at-the-same-time) |
 | PostgreSQL | `postgres` from `/postgres` | One connected client of `pg`, not a pool |
 | MySQL | `mysql` from `/mysql` | One connection of `mysql2/promise`, not a pool |
+| DuckDB | `duckdb` from `/duckdb` | One connection of `@duckdb/node-api` that nothing else uses during the run |
 
 The package has no drivers of its own. Run migrations before the new version of the application starts.
 
@@ -125,6 +126,7 @@ The check fails when a migration from `base` was edited, when a new migration fa
 | SQLite, D1 | Everything in the text of tables, indexes, views and triggers | |
 | PostgreSQL | Columns with type, default, identity, collation and generated expression, constraints, indexes | Tables outside the current schema, views, triggers, functions, types, sequences, definitions of custom collations |
 | MySQL | Columns with type, default, `AUTO_INCREMENT`, collation and generated expression, indexes, foreign keys, checks | Tables in other databases, views, triggers, routines, options of the table |
+| DuckDB | Everything in the text of tables, indexes, views and sequences | Objects outside the current schema, types, macros |
 
 Use the same database engine and version as production.
 
@@ -147,6 +149,7 @@ The check compares the schema, not the data. Two migrations that change the same
 | --- | --- | --- |
 | PostgreSQL | One transaction, schema changes included | Nothing stays. Fix and run again |
 | SQLite | One transaction, schema changes included | Nothing stays. Fix and run again |
+| DuckDB | One transaction, schema changes included | Nothing stays. Fix and run again |
 | D1 | One `batch()`, because D1 [refuses `BEGIN` and `COMMIT`](https://developers.cloudflare.com/d1/worker-api/d1-database/) | Nothing stays. Fix and run again |
 | MySQL, data only | One transaction | Nothing stays. Fix and run again |
 | MySQL, schema change | Not possible, see below | Depends on the kind of failure |
@@ -167,9 +170,30 @@ A single schema change is [atomic](https://docs.oracle.com/cd/E17952_01/mysql-8.
 
 If the connection is lost in between, the row stays and every further run stops. A person looks whether the change is in the database, and then either fills in `applied_at`, or deletes the row to run the migration again.
 
+### DuckDB
+
+_Since version 0.2.0._
+
+```ts
+import { DuckDBInstance } from "@duckdb/node-api";
+import { duckdb } from "@jakub.knejzlik/ts-query-migrations/duckdb";
+
+const instance = await DuckDBInstance.create("data.db");
+await migrate(duckdb(await instance.connect()), migrations);
+```
+
+DuckDB refuses some changes that other databases accept. Nothing stays after such a failure:
+
+- **A table with an index, or one that a foreign key refers to, cannot be changed**, except for adding a column that allows NULL and changing a default. Drop the index, change the table and create the index again in the same migration. A foreign key can only be removed by creating the table that contains it again.
+- **An index cannot be created on rows that the same migration has updated.** The same goes for `SET NOT NULL`. Put the update in its own migration with an earlier key.
+- **`alterColumn` needs ts-query 0.20 or newer**, and cannot change a column in a primary key, unique constraint or `CHECK`. It runs as [several statements](?path=/docs/8-schema-and-indexes--docs#change-a-column) in the transaction of the migration.
+- `addForeignKey` and `dropForeignKey` are [not available](?path=/docs/9-database-support--docs).
+
+The ledger is in the current database and schema. To migrate an attached DuckDB database, run `USE` on the connection first. **Other attached catalogs, such as Apache Iceberg or DuckLake, are refused.** Iceberg has no primary keys, and it is not verified that it can commit a schema change together with the ledger row.
+
 ### Two runs at the same time
 
-PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
+PostgreSQL and MySQL hold a lock for the whole run (`pg_advisory_lock`, `GET_LOCK`). On DuckDB, runs in one process wait for each other, and a second process cannot open the file while the first one has it open for writing. SQLite and D1 write the ledger row as the first statement, so the slower run fails on the primary key before it changes anything, reads the ledger again and continues.
 
 `node:sqlite` does not wait for another process by default and fails with `database is locked`. Open the database with a timeout: `new DatabaseSync(file, { timeout: 5000 })`.
 

@@ -1551,6 +1551,47 @@ describe("structure", () => {
     await screen.findByText("This table is empty");
   });
 
+  it("empties a large table at once when asked", async () => {
+    const { user, changeStructure } = await setup({ dialect: "postgres" });
+    changeStructure.mockRejectedValueOnce(new Error("Still referenced"));
+    await user.click(button("Empty table"));
+    const dialog = within(screen.getByRole("alertdialog"));
+    const faster = dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: "Faster, for large tables",
+    });
+    const empty = dialog.getByRole("button", { name: "Empty table" });
+    expect(faster.checked).toBe(false);
+    expect(dialog.getByText('Q.delete("people")')).toBeTruthy();
+    await user.click(faster);
+    expect(dialog.getByText('Q.truncateTable("people")')).toBeTruthy();
+    expect(dialog.getByText(/IDs start from 1 again/)).toBeTruthy();
+    await user.type(dialog.getByRole("textbox"), "people");
+    await user.click(empty);
+    await dialog.findByText("Not emptied: Still referenced");
+    expect(sent(changeStructure)).toMatchObject({
+      type: "truncate_table",
+      tableName: "people",
+    });
+    // The other statement has not failed, and the name stays typed.
+    await user.click(faster);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    await user.click(empty);
+    await screen.findByText("Emptied table people");
+    expect(changeStructure.mock.lastCall![0].toJSON()).toMatchObject({
+      type: "DeleteMutation",
+    });
+  });
+
+  it.each(["sqlite", undefined] as const)(
+    "does not offer the faster way with the dialect %s",
+    async (dialect) => {
+      const { user } = await setup({ dialect });
+      await user.click(button("Empty table"));
+      const dialog = within(screen.getByRole("alertdialog"));
+      expect(dialog.queryByRole("checkbox")).toBeNull();
+    }
+  );
+
   it("names the indexes that a column takes with it", async () => {
     const { user, changeStructure } = await setup();
     await user.click(button("Drop name"));

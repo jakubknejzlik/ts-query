@@ -52,6 +52,7 @@ export {
   renameColumn,
   structureOptions,
   toCode,
+  truncateTable,
   type Checked,
   type ColumnDraft,
   type ForeignKeyDraft,

@@ -34,6 +34,10 @@
     "./mysql": {
       "types": "./dist/targets/mysql.d.ts",
       "import": "./dist/targets/mysql.js"
+    },
+    "./duckdb": {
+      "types": "./dist/targets/duckdb.d.ts",
+      "import": "./dist/targets/duckdb.js"
     }
   },
   "engines": {
@@ -50,6 +54,7 @@
     "@jakub.knejzlik/ts-query": ">=0.17.0"
   },
   "devDependencies": {
+    "@duckdb/node-api": "2.0.1-r.2",
     "@jakub.knejzlik/ts-query": "file:../..",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",

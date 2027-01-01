@@ -1,3 +1,4 @@
+import { DuckDBInstance } from "@duckdb/node-api";
 import { PGlite } from "@electric-sql/pglite";
 import {
   AlterTable,
@@ -49,10 +50,39 @@ describe("alterColumn", () => {
     );
   });
 
+  it("renders the complete definition as several statements for DuckDB", () => {
+    expect(note.toSQLStatements(duckdb)).toEqual([
+      `ALTER TABLE "app"."orders" ALTER COLUMN "note" DROP DEFAULT`,
+      `ALTER TABLE "app"."orders" ALTER COLUMN "note" TYPE VARCHAR(20) COLLATE C`,
+      `ALTER TABLE "app"."orders" ALTER COLUMN "note" SET NOT NULL`,
+      `ALTER TABLE "app"."orders" ALTER COLUMN "note" SET DEFAULT 'it''s'`,
+    ]);
+    expect(plain.ifExists().toSQLStatements(duckdb)).toEqual([
+      `ALTER TABLE IF EXISTS "app"."orders" ALTER COLUMN "total" DROP DEFAULT`,
+      `ALTER TABLE IF EXISTS "app"."orders" ALTER COLUMN "total" TYPE DECIMAL(10,2)`,
+      `ALTER TABLE IF EXISTS "app"."orders" ALTER COLUMN "total" DROP NOT NULL`,
+    ]);
+    expect(() => id.toSQLStatements(duckdb)).toThrow(
+      expect.objectContaining({ operation: "alterColumn.autoIncrement" })
+    );
+  });
+
+  it("has one statement where toSQL works, and fails where it does", () => {
+    for (const flavor of [postgres, mysql])
+      expect(note.toSQLStatements(flavor)).toEqual([note.toSQL(flavor)]);
+    expect(note.toSQLStatements()).toEqual([note.toSQL()]);
+    const drop = alter.dropColumn("note");
+    expect(drop.toSQLStatements(duckdb)).toEqual([drop.toSQL(duckdb)]);
+    const table = Q.dropTable("orders");
+    expect(table.toSQLStatements(duckdb)).toEqual([table.toSQL(duckdb)]);
+    expect(() => note.toSQLStatements(sqlite)).toThrow(/rebuild the table/);
+    expect(() => alter.toSQLStatements(duckdb)).toThrow();
+  });
+
   it("throws where the database cannot do it", () => {
     for (const [flavor, hint] of [
       [sqlite, /rebuild the table/],
-      [duckdb, /in one statement/],
+      [duckdb, /toSQLStatements/],
       [awsTimestream, /alterColumn/],
     ] as const) {
       expect(() => note.toSQL(flavor)).toThrow(UnsupportedOperationError);
@@ -133,6 +163,63 @@ describe("alterColumn", () => {
       tables: ["app.orders"],
       columns: [{ name: "note" }],
     });
+  });
+
+  it("changes a column on DuckDB", async () => {
+    const instance = await DuckDBInstance.create(":memory:");
+    const db = await instance.connect();
+    const change = async (...args: Parameters<typeof alter.alterColumn>) => {
+      await db.run("BEGIN");
+      try {
+        for (const sql of Q.alterTable("t").alterColumn(...args).toSQLStatements(duckdb))
+          await db.run(sql);
+        await db.run("COMMIT");
+      } catch (error) {
+        await db.run("ROLLBACK");
+        throw error;
+      }
+    };
+    const read = async (sql: string) =>
+      (await db.runAndReadAll(sql)).getRowObjectsJson();
+    const definition = async () =>
+      (await read("SELECT sql FROM duckdb_tables()"))[0].sql;
+    try {
+      await db.run(
+        Q.createTable("t")
+          .column("id", T.int32(), { primaryKey: true })
+          .column("a", T.int32(), { nullable: false, default: L.number(5) })
+          .column("b", T.string(), { collation: "caseInsensitive" })
+          .toSQL(duckdb)
+      );
+      await db.run("INSERT INTO t VALUES (1, 7, NULL)");
+      await change("a", T.string(), { nullable: true, default: L.string("new") });
+      await db.run("INSERT INTO t (id) VALUES (2)");
+      expect(await read("SELECT id, a FROM t ORDER BY id")).toEqual([
+        { id: 1, a: "7" },
+        { id: 2, a: "new" },
+      ]);
+      // An omitted default and collation are removed.
+      await change("a", T.string(), { nullable: false });
+      await change("b", T.string(), { nullable: true });
+      const before =
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, a VARCHAR NOT NULL, b VARCHAR);";
+      expect(await definition()).toBe(before);
+
+      // The first statements of these succeed, so only the transaction undoes them.
+      await expect(
+        change("b", T.string({ length: 5 }), { nullable: false })
+      ).rejects.toThrow("NOT NULL constraint failed");
+      await expect(change("a", T.int32(), { nullable: true })).rejects.toThrow(
+        "Could not convert"
+      );
+      await expect(change("id", T.int64(), { nullable: false })).rejects.toThrow(
+        "PRIMARY KEY"
+      );
+      expect(await definition()).toBe(before);
+    } finally {
+      db.closeSync();
+      instance.closeSync();
+    }
   });
 
   it("changes a column on PostgreSQL", async () => {

@@ -1,15 +1,17 @@
-/** The four databases behind one interface, with a new empty database per scenario. */
+/** The five databases behind one interface, with a new empty database per scenario. */
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import { Q } from "@jakub.knejzlik/ts-query";
 import { Miniflare } from "miniflare";
 import mysql2 from "mysql2/promise";
 import pg from "pg";
 import type { Flavor, Target } from "../src/index.js";
 import { d1 } from "../src/targets/d1.js";
+import { duckdb } from "../src/targets/duckdb.js";
 import { mysql } from "../src/targets/mysql.js";
 import { postgres } from "../src/targets/postgres.js";
 import { sqlite } from "../src/targets/sqlite.js";
@@ -23,7 +25,7 @@ export interface Database {
 }
 
 export interface Server {
-  name: "SQLite" | "D1" | "PostgreSQL" | "MySQL";
+  name: "SQLite" | "D1" | "PostgreSQL" | "MySQL" | "DuckDB";
   flavor: Flavor;
   create(): Promise<Database>;
   stop(): Promise<void>;
@@ -43,6 +45,29 @@ export const sqliteServer: Server = {
       },
       async drop() {
         for (const db of open) db.close();
+        rmSync(directory, { recursive: true });
+      },
+    };
+  },
+  stop: async () => {},
+};
+
+export const duckdbServer: Server = {
+  name: "DuckDB",
+  flavor: Q.flavors.duckdb,
+  async create() {
+    const directory = mkdtempSync(join(tmpdir(), "migrations-"));
+    const instance = await DuckDBInstance.create(join(directory, "test.db"));
+    const open: DuckDBConnection[] = [];
+    return {
+      async connect() {
+        const db = await instance.connect();
+        open.push(db);
+        return { ...duckdb(db), query: async (sql) => (await db.runAndReadAll(sql)).getRowObjectsJson() as Row[] };
+      },
+      async drop() {
+        for (const db of open) db.closeSync();
+        instance.closeSync();
         rmSync(directory, { recursive: true });
       },
     };

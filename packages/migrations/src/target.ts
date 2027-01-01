@@ -19,7 +19,7 @@ export interface SchemaItem {
   item: string;
 }
 
-/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres` or `mysql` to get one. */
+/** A database that migrations can run on. Use `d1`, `sqlite`, `postgres`, `mysql` or `duckdb` to get one. */
 export interface Target {
   readonly flavor: Flavor;
   createLedger(): Promise<void>;

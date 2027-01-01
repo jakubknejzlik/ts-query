@@ -74,8 +74,8 @@ function changeOf(statement: Statement): Change | undefined {
  * It is built from the definition in the database right before the migration.
  */
 export function prepareSQLite(migration: Migration, read: Read): () => Promise<string[]> {
-  const steps = migration.statements.map(
-    (statement) => changeOf(statement) ?? render({ ...migration, statements: [statement] }, Q.flavors.sqlite)[0]!
+  const steps = migration.statements.flatMap<string | Change>(
+    (statement) => changeOf(statement) ?? render({ ...migration, statements: [statement] }, Q.flavors.sqlite)
   );
   return async () => {
     const tables = new Map<string, Table>();

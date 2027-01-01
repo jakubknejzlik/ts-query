@@ -12,6 +12,7 @@ import type {
   ShowIndexes,
   ShowPrimaryKey,
   ShowTables,
+  TruncateTable,
   UpdateMutation,
 } from "@jakub.knejzlik/ts-query";
 
@@ -163,7 +164,8 @@ export type StructureQuery =
   | AlterTable
   | CreateIndex
   | DropIndex
-  | DeleteMutation;
+  | DeleteMutation
+  | TruncateTable;
 
 /** Every ts-query statement Studio sends. */
 export type StudioQuery =
