@@ -223,7 +223,8 @@ return {
 
 - **SQLite and Cloudflare D1** can add a foreign key only with a new column, which must
   default to `NULL`. `addForeignKey` and `dropForeignKey` throw, because the table would
-  have to be rebuilt. The referenced table must be in the same schema.
+  have to be rebuilt. The migrations package can
+  [do that](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1). The referenced table must be in the same schema.
 - **SQLite** enforces foreign keys only with `PRAGMA foreign_keys = ON`. D1 always does.
 - **MySQL** accepts `SET DEFAULT` but does not perform it, so ts-query refuses it there.
 - **DuckDB** supports foreign keys only in `createTable`, without a name and with
@@ -286,8 +287,8 @@ you leave out is removed. `nullable` is required.
   `decimal` with fewer decimal places or a `timestamp` changed to `date` loses the rest.
 - **PostgreSQL** refuses a type change without an automatic conversion, such as text to a
   number. Write that one in SQL with `USING`.
-- **SQLite and Cloudflare D1** throw an `UnsupportedOperationError`.
-  [Rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1) instead.
+- **SQLite and Cloudflare D1** throw an `UnsupportedOperationError`, but the migrations package can
+  [rebuild the table](?path=/docs/10-migrations--docs#rebuilding-a-table-on-sqlite-and-d1).
 
 #### Change a column on DuckDB
 

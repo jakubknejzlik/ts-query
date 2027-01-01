@@ -37,9 +37,10 @@ async function prepare(target: Target, list: readonly Migration[]) {
       .map(async (migration) => ({
         key: migration.key,
         row: { name: migration.key, checksum: await checksum(migration) },
-        sql: () => {
+        prepare: () => {
+          if (target.prepare) return target.prepare(migration);
           const sql = render(migration, target.flavor);
-          return (!migration.allowReferencedDrop && target.guardDrops?.(sql)) || sql;
+          return async () => sql;
         },
       }))
   );
@@ -64,12 +65,12 @@ export async function migrate(target: Target, list: readonly Migration[]): Promi
 
     // Membership decides, not position: a migration older than the newest applied one still runs.
     const done = new Set(ledger.map((row) => row.name));
-    // Render everything before the first change, so that an invalid definition stops the run too.
-    const pending = migrations.filter((m) => !done.has(m.key)).map(({ key, row, sql }) => ({ key, row, sql: sql() }));
+    // Prepare everything before the first change, so that an invalid definition stops the run too.
+    const pending = migrations.filter((m) => !done.has(m.key)).map(({ key, row, prepare }) => ({ key, row, sql: prepare() }));
     const applied: string[] = [];
     for (const { key, row, sql } of pending) {
       try {
-        await target.apply([row], sql);
+        await target.apply([row], await sql());
         applied.push(key);
       } catch (cause) {
         // Without a lock (SQLite, D1) another run may have been faster.
