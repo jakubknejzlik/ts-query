@@ -12,7 +12,8 @@ export type MigrationErrorCode =
   | "failed"
   | "raw"
   | "invalid"
-  | "dependency";
+  | "dependency"
+  | "incomplete";
 
 const messages: Record<MigrationErrorCode, string> = {
   duplicate: "is in the list twice",
@@ -25,6 +26,7 @@ const messages: Record<MigrationErrorCode, string> = {
   raw: "is not allowed with `allowRaw: false`",
   invalid: "does not fit the migrations before it",
   dependency: "breaks a dependency between packages",
+  incomplete: "would leave schema.json incomplete, which `allowIncomplete: false` forbids",
 };
 
 export class MigrationError extends Error {

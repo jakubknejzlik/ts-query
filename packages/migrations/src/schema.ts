@@ -116,7 +116,12 @@ function indexColumns({ columns, where }: Index): string[] {
   return names;
 }
 
-function project(list: readonly Migration[]) {
+export interface SchemaOptions extends RawOptions {
+  /** `false` throws instead of writing anything to `notApplied`. Default `true`. */
+  allowIncomplete?: boolean;
+}
+
+function project(list: readonly Migration[], allowIncomplete: boolean) {
   const tables = new Map<string, Table>();
   const notApplied: object[] = [];
   // After raw SQL nobody knows what exists, so a later operation that does not fit is not an error.
@@ -132,14 +137,18 @@ function project(list: readonly Migration[]) {
     const fail = (reason: string) => new MigrationError("invalid", key, { cause: new Error(reason) });
 
     statements.forEach((statement, index) => {
-      const at = { migration: key, statement: index + 1 };
+      const leaveOut = (reason: string, entry: object) => {
+        if (!allowIncomplete)
+          throw new MigrationError("incomplete", key, { cause: new Error(`statement ${index + 1}: ${reason}`) });
+        notApplied.push({ migration: key, statement: index + 1, ...entry });
+      };
       if (typeof statement === "string") {
         unknown = true;
-        notApplied.push({ ...at, sql: statement });
+        leaveOut("the effect of raw SQL is known only to the database", { sql: statement });
         return;
       }
       const operation = JSON.parse(JSON.stringify(statement));
-      const skip = (reason: string) => notApplied.push({ ...at, reason, operation });
+      const skip = (reason: string) => leaveOut(reason, { reason, operation });
       /** The schema cannot follow this operation, nor anything that depends on it. */
       const opaque = (reason: string) => {
         unknown = true;
@@ -374,10 +383,11 @@ function format(value: any, depth = 0): string {
 
 /**
  * The content of `schema.json`: the tables that the migrations end with, for people and agents
- * to read. Needs no database. What cannot be computed, such as raw SQL, is listed in `notApplied`.
+ * to read. Needs no database. What cannot be computed, such as raw SQL, is listed in `notApplied`,
+ * or refused with `allowIncomplete: false`.
  */
-export function schemaJson(list: readonly Migration[], options: RawOptions = {}): string {
-  const { tables, notApplied } = project(ordered(list, options));
+export function schemaJson(list: readonly Migration[], options: SchemaOptions = {}): string {
+  const { tables, notApplied } = project(ordered(list, options), options.allowIncomplete ?? true);
   const sorted = tables
     .map((table) => ({ ...table, indexes: table.indexes.map((index) => toIndex(index)).sort(byName) }))
     .sort(byName);
