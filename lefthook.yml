@@ -1,0 +1,9 @@
+# Installed by `npm install` in the root. Skip it once with `git commit --no-verify`.
+pre-commit:
+  jobs:
+    - name: lint
+      glob: "*.{ts,tsx,js,mjs,json,css}"
+      # Without installed dependencies there is nothing to run; CI still checks.
+      skip:
+        - run: test ! -e node_modules/.bin/biome
+      run: npx --no -- biome lint --error-on-warnings --no-errors-on-unmatched {staged_files}

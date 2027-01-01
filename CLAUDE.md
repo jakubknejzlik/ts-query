@@ -21,6 +21,12 @@ npm run test:watch # Run tests in watch mode
 jest src/Query.test.ts  # Run a specific test file
 ```
 
+### Linting
+```bash
+npm run lint       # Biome, for the whole repository including packages/
+```
+CI runs the same check. `npm install` in the root also sets up a pre-commit hook (Lefthook) that lints only the staged files. Biome does not format code here. The rules switched off in `biome.json` had findings when the linter was added; to enable one, fix its findings in the same pull request.
+
 ### Documentation/Storybook
 ```bash
 npm run storybook  # Start Storybook dev server on port 6006

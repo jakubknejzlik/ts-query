@@ -114,6 +114,7 @@ export function MigrationGuide({ height = 680 }: { height?: number | string }) {
         {broken && <p role="alert">SQLite could not start in this browser.</p>}
         {!result && !broken && <p>Starting the database…</p>}
         {result && view === "schema" && (
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard needs focus to scroll it
           <pre className="guide-schema" tabIndex={0} aria-label="schema.json">
             {result.schema}
           </pre>
