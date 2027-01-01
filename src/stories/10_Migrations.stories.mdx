@@ -154,6 +154,51 @@ To keep the schema [in one file](#the-current-schema-in-one-file) without except
 - **The previous version of the application runs against the new schema** for a moment, and for longer after the application is rolled back. Add first, switch the application, and remove the old column in a later release.
 - **Going back to an older version** of the application does not take migrations back. The older version does not know the newest migrations, so its `migrate` stops with `missing`. Deploy it without the migration step, or revert the application code and keep the migration files.
 
+## Migrations from several packages
+
+_Since version 0.3.0._
+
+A package can bring its own tables, and a project can add to them. `composeMigrations` joins their migrations into one list:
+
+```ts
+// migrations/index.ts
+import { composeMigrations } from "@jakub.knejzlik/ts-query-migrations";
+import { migrations as shared } from "@example/shared/migrations";
+import addOrderNote from "./20260110090000_add_order_note";
+
+export const migrations = composeMigrations([
+  { name: "shared", migrations: shared },
+  { name: "local", migrations: [addOrderNote], requires: ["shared"] },
+]);
+```
+
+The result is an ordinary list for `migrate`, `verify` and [`schemaJson`](#the-current-schema-in-one-file), in the order in which it runs. The order of packages does not matter and nothing in the migrations changes, so a project that joined the lists by hand can switch to it at any time.
+
+Without a database, it throws when:
+
+- **Two packages use the same key.** The error names both.
+- **A package uses a table of another one without `requires`.** That covers changing, indexing or dropping the table, a foreign key to it, and reading or changing its rows. A table belongs to the package that created it. `requires` is not inherited: a package lists every package whose tables it uses.
+- **A migration uses a table that another package creates later.** `requires` does not change the order, keys do. Give the migration a later key, before it is merged.
+- **A required package is missing** in the list, or packages require each other.
+
+It does not look into raw SQL. [Forbid it](#forbid-raw-sql) to have everything checked. Names of tables must match exactly, `orders` and `public.orders` are two tables here.
+
+All packages share one ledger, so:
+
+- **Pass all of them in every deployment.** When one is left out, `migrate` stops with `missing`.
+- **Keep the migrations of a package that you no longer use** and remove its tables with a new migration.
+- **Let the lockfile hold the versions.** A new version of a package may only add migrations. An edited one stops `migrate` with `changed`.
+
+A new version of `shared` can bring a migration that is older than the newest one of the project. It still runs, only in a different order than in a new database, which is what the [check in CI](#check-in-ci) is for. There, install the dependencies of the main branch in its own folder. Otherwise `base` gets the new version of `shared` too, and the check does not see the upgrade:
+
+```yaml
+- run: git worktree add --detach .main "$BASE"
+  env:
+    BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+- run: npm ci
+  working-directory: .main
+```
+
 ## The ledger
 
 The table `_migrations` has a row for each applied migration: its `name`, the `checksum` of its definition and the time in `applied_at`.
@@ -167,7 +212,8 @@ The table `_migrations` has a row for each applied migration: its `name`, the `c
 | `changed` | An applied migration was edited | Restore it and write a new migration |
 | `missing` | An applied migration was deleted or renamed, the database belongs to another branch, or an older version of the application is being deployed | Restore it, use a separate database for each branch, or [skip the migration step](#write-a-migration) |
 | `unfinished` | A MySQL run was interrupted | See [MySQL](#mysql) |
-| `duplicate` | Two migrations in the list have the same key | Change one of them |
+| `duplicate` | Two migrations in the list have the same key | Change the one that was not applied yet |
+| `dependency` | `composeMigrations` found a package that uses a table of another one without requiring it, or before it exists | See [Migrations from several packages](#migrations-from-several-packages) |
 | `not_empty`, `empty` | The database cannot get a [baseline](#start-in-an-existing-project) | Use `migrate` |
 | `raw` | A migration contains raw SQL and `allowRaw` is `false` | See [Forbid raw SQL](#forbid-raw-sql) |
 | `invalid` | `schemaJson` found a change that does not fit the migrations before it | See [schema.json](#the-current-schema-in-one-file) |
@@ -233,7 +279,7 @@ Commit the file and leave it out of your code formatter. In CI, run the script a
 git diff --exit-code schema.json
 ```
 
-Migrations from several packages go into one list, `schemaJson([...shared, ...local])`, the same one that `migrate` gets. Their order in the list does not matter.
+Migrations [from several packages](#migrations-from-several-packages) go into one list, the same one that `migrate` gets.
 
 ```json
 {
